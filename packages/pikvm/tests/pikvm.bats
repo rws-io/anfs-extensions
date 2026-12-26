@@ -167,13 +167,13 @@ Addresses:
 }
 
 @test "PIKVM_HOST from pikvm.local.env, over pikvm.env; the environment wins" {
-  mkdir -p "$XDG_CONFIG_HOME/pikvm"
-  printf '#PIKVM_HOST=root@pikvm\nPIKVM_HOST=shipped@kvm\n' > "$XDG_CONFIG_HOME/pikvm/pikvm.env"
-  printf 'PIKVM_HOST=local@kvm\n' > "$XDG_CONFIG_HOME/pikvm/pikvm.local.env"
+  mkdir -p "$XDG_CONFIG_HOME/anfs/tools/pikvm"
+  printf '#PIKVM_HOST=root@pikvm\nPIKVM_HOST=shipped@kvm\n' > "$XDG_CONFIG_HOME/anfs/tools/pikvm/pikvm.env"
+  printf 'PIKVM_HOST=local@kvm\n' > "$XDG_CONFIG_HOME/anfs/tools/pikvm/pikvm.local.env"
   run "$PIKVM" status
   [ "$(sed -n 1p "$ARGV")" = "connect local@kvm" ]
   : > "$ARGV"
-  rm "$XDG_CONFIG_HOME/pikvm/pikvm.local.env"
+  rm "$XDG_CONFIG_HOME/anfs/tools/pikvm/pikvm.local.env"
   run "$PIKVM" status
   [ "$(sed -n 1p "$ARGV")" = "connect shipped@kvm" ]
   : > "$ARGV"
@@ -336,8 +336,8 @@ Addresses:
   run "$PIKVM" help status
   [ "$status" -eq 0 ]
   if [[ -f "$HOME/.local/lib/anfs/config.sh" ]]; then
-    mkdir -p "$XDG_CONFIG_HOME/pikvm"
-    cp "$BATS_TEST_DIRNAME/../home/.config/pikvm/pikvm.env" "$XDG_CONFIG_HOME/pikvm/"
+    mkdir -p "$XDG_CONFIG_HOME/anfs/tools/pikvm"
+    cp "$BATS_TEST_DIRNAME/../home/.config/anfs/tools/pikvm/pikvm.env" "$XDG_CONFIG_HOME/anfs/tools/pikvm/"
     run "$PIKVM" config list
     [ "$status" -eq 0 ]
     run "$PIKVM" config show PIKVM_HOST
@@ -351,14 +351,14 @@ Addresses:
 
 @test "pikvm config: list, set and get on a temp home (core's lib/anfs/config.sh)" {
   [[ -f "$HOME/.local/lib/anfs/config.sh" ]] || skip "this core's lib/anfs has no config.sh"
-  mkdir -p "$XDG_CONFIG_HOME/pikvm"
-  cp "$BATS_TEST_DIRNAME/../home/.config/pikvm/pikvm.env" "$XDG_CONFIG_HOME/pikvm/"
+  mkdir -p "$XDG_CONFIG_HOME/anfs/tools/pikvm"
+  cp "$BATS_TEST_DIRNAME/../home/.config/anfs/tools/pikvm/pikvm.env" "$XDG_CONFIG_HOME/anfs/tools/pikvm/"
   run "$PIKVM" config list
   [ "$status" -eq 0 ]
   [[ "$output" == *"PIKVM_HOST"$'\t'"root@pikvm"$'\t'"default"* ]]
   run "$PIKVM" config set PIKVM_HOST=root@kvm2
   [ "$status" -eq 0 ]
-  grep -qx "PIKVM_HOST=root@kvm2" "$XDG_CONFIG_HOME/pikvm/pikvm.local.env"
+  grep -qx "PIKVM_HOST=root@kvm2" "$XDG_CONFIG_HOME/anfs/tools/pikvm/pikvm.local.env"
   run "$PIKVM" config show PIKVM_HOST
   [ "$output" = "root@kvm2" ]
 }

@@ -19,7 +19,7 @@
 # account cim runs as, here), with that account's pcm and its stack source (telemetry 0.4.0 or
 # later):
 #   1. lingering on for the account, so its containers outlive a session (loginctl, with sudo)
-#   2. ~/.config/pcm/containers/telemetry/local.env (0600): TELEMETRY_LISTEN, GRAFANA_ANONYMOUS
+#   2. ~/.config/anfs/tools/pcm/containers/telemetry/local.env (0600): TELEMETRY_LISTEN, GRAFANA_ANONYMOUS
 #      false, GRAFANA_ADMIN_PASSWORD (cim's), the retentions; a line of the person's is kept
 #   3. $PCM_VOLUMES_HOME/telemetry/scrape.d/cim-<site>.yml: node_exporter (:9100) on every
 #      Debian host of the site (debian, proxmox), labelled host=<name>, and on every VM a network

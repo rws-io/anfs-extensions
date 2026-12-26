@@ -1,12 +1,12 @@
 # cim: the paths, and cim's settings. Sourced by cim.sh; functions only.
 #
-#   CIM_SITES_DIR  ~/.config/cim/sites unless set: the sites, what the person declares (each a
+#   CIM_SITES_DIR  ~/.config/anfs/tools/cim/sites unless set: the sites, what the person declares (each a
 #                  repo of its own), so CONFIG in core's XDG rule, like pmm's machines/
-#   CIM_STATE_DIR  ~/.local/state/cim: per site, what cim records (sites/<site>/: discovered.yml,
+#   CIM_STATE_DIR  ~/.local/state/anfs/tools/cim: per site, what cim records (sites/<site>/: discovered.yml,
 #                  entries/, ssh/, logs/runs/, logs/hosts/, media/, tofu/)
-#   CIM_DATA_DIR   ~/.local/share/cim: per site, the key (sites/<site>/ssh/); beside sites/, the
+#   CIM_DATA_DIR   ~/.local/share/anfs/tools/cim: per site, the key (sites/<site>/ssh/); beside sites/, the
 #                  toolchain (venv/, collections/, plugins/)
-#   CIM_CACHE_DIR  ~/.cache/cim: per site, what a plan makes (sites/<site>/: logs/runs/, the run
+#   CIM_CACHE_DIR  ~/.cache/anfs/tools/cim: per site, what a plan makes (sites/<site>/: logs/runs/, the run
 #                  directories it plans in, tofu/ and runs/, with the plan apply uses, tfplan;
 #                  what its check runs found, cluster/), so a plan changes nothing in the state;
 #                  safe to remove (apply plans again)
@@ -23,7 +23,7 @@ cim_runtime_live() {
 }
 
 # cim's settings and the paths. The settings are read for any tool that sources the library
-# (ctm): the environment, else ~/.config/cim/cim.local.env, else cim.env (anfs_conf_value), else
+# (ctm): the environment, else ~/.config/anfs/tools/cim/cim.local.env, else cim.env (anfs_conf_value), else
 # the default. CIM_CONF_FILLED names those read here from a file. Safe to call again.
 cim_paths() {
   local name
@@ -40,15 +40,15 @@ cim_paths() {
   # (kept from an earlier call: by then CIM_SITES_DIR is set)
   : "${CIM_SITES_DEFAULT:=false}"
   if [[ -z "$CIM_SITES_DIR" ]]; then
-    CIM_SITES_DIR="${CIM_CONFIG_HOME:-${XDG_CONFIG_HOME:-$HOME/.config}/cim}/sites"
+    CIM_SITES_DIR="${CIM_CONFIG_HOME:-${XDG_CONFIG_HOME:-$HOME/.config}/anfs/tools/cim}/sites"
     CIM_SITES_DEFAULT=true
   fi
   [[ -n "$CIM_AGENT_LIFETIME" ]] || CIM_AGENT_LIFETIME=8h
   [[ -n "$CIM_PYTHON" ]] || CIM_PYTHON=3.13
   [[ -n "$CIM_UV_VERSION" ]] || CIM_UV_VERSION=0.13.8
-  CIM_STATE_DIR="${CIM_STATE_HOME:-${XDG_STATE_HOME:-$HOME/.local/state}/cim}"
-  CIM_DATA_DIR="${CIM_DATA_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/cim}"
-  CIM_CACHE_DIR="${CIM_CACHE_HOME:-${XDG_CACHE_HOME:-$HOME/.cache}/cim}"
+  CIM_STATE_DIR="${CIM_STATE_HOME:-${XDG_STATE_HOME:-$HOME/.local/state}/anfs/tools/cim}"
+  CIM_DATA_DIR="${CIM_DATA_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/anfs/tools/cim}"
+  CIM_CACHE_DIR="${CIM_CACHE_HOME:-${XDG_CACHE_HOME:-$HOME/.cache}/anfs/tools/cim}"
   CIM_RUNTIME="${CIM_RUNTIME_DIR:-}"
   if [[ -z "$CIM_RUNTIME" ]]; then
     if [[ "$(uname -s)" == Linux && -n "${XDG_RUNTIME_DIR:-}" && -d "$XDG_RUNTIME_DIR" ]]; then

@@ -52,7 +52,7 @@ source "$ANFS_LIB_DIR/record.sh"
 # The config group (lib/anfs/config.sh), when core has it
 # shellcheck source=/dev/null
 if [[ -f "$ANFS_LIB_DIR/config.sh" ]]; then source "$ANFS_LIB_DIR/config.sh"; fi
-# cim's directories and settings (~/.config/cim/cim.env, cim.local.env)
+# cim's directories and settings (~/.config/anfs/tools/cim/cim.env, cim.local.env)
 anfs_tool_paths cim
 
 # The library, the commands, the Ansible, the kinds and the site skeleton: beside this script, so
@@ -109,7 +109,7 @@ and kept: apply uses it while nothing it was made from has changed. For the host
 cluster it is a check run, a best guess, and says so. A layer above one that is not ok is
 said to be blocked. Changes nothing: no record, nothing in the site's state, no discovery (an
 old one is said; apply discovers). It takes the site's lock while it runs, and what it makes
-goes to cim's cache, ~/.cache/cim/sites/<site> (its logs, the check runs' findings, the run
+goes to cim's cache, ~/.cache/anfs/tools/cim/sites/<site> (its logs, the check runs' findings, the run
 directories it plans in, with the plan apply uses), safe to remove. One layer: cim host plan,
 cim network plan, ..." "${_site[@]}" \
 --example "cim plan" \
@@ -141,7 +141,7 @@ truenas, a NAS through its API). --json adds the directory." \
 cli_cmd setup "This machine's toolchain, made or checked
 
 The tools cim runs (uv and OpenTofu through mise, nmap, yq, ssh-keygen, ssh-agent); cim's own
-Ansible venv and collections in ~/.local/share/cim/ (pinned: made again when the pins change);
+Ansible venv and collections in ~/.local/share/anfs/tools/cim/ (pinned: made again when the pins change);
 the providers' cache. Nothing of any site's, and never a key." \
   --opt "-n --dry-run: Say what would be done, do nothing" \
   --table "ITEM:item STATUS:status DETAIL:detail" \
@@ -149,13 +149,13 @@ the providers' cache. Nothing of any site's, and never a key." \
 
 cli_group site "The sites: a new one, the one cim uses, its key and agent
 
-A site is a directory with a site.yml, in CIM_SITES_DIR (default ~/.config/cim/sites: what
+A site is a directory with a site.yml, in CIM_SITES_DIR (default ~/.config/anfs/tools/cim/sites: what
 you declare). The one a command works on: --site,
 else the site directory you are in, else CIM_SITE (\`cim site use\` sets it), else the only
 one there. Every list and \`cim status\` name it first, on stderr."
 cli_cmd "site new" "A new site's files and its key
 
-The whole site in \$CIM_SITES_DIR (default ~/.config/cim/sites, made here), from cim's
+The whole site in \$CIM_SITES_DIR (default ~/.config/anfs/tools/cim/sites, made here), from cim's
 skeleton: site.yml, the inventory (hosts.yml, zz-groups.yml, group_vars), cluster.yml,
 network.yml, services.yml, ssh/authorized_keys; then its key (unless CIM_SSH_PRIVATE_KEY
 has one), its public half added to ssh/authorized_keys. What is not given comes from this
@@ -196,16 +196,16 @@ network and service entries publish (--json: outputs.network, outputs.services).
   --example "cim site show --site roc --json"
 cli_cmd "site use" "The site cim uses when none is named; none: which, and why
 
-Sets CIM_SITE in cim's settings (~/.config/cim/cim.local.env, as cim config set does). A site
+Sets CIM_SITE in cim's settings (~/.config/anfs/tools/cim/cim.local.env, as cim config set does). A site
 directory you are in still wins, and --site over both. With no name, the site a command here
 works on and where that comes from: --site, the directory, CIM_SITE, the only site." \
   --arg "[site]: A site in CIM_SITES_DIR" \
   --example "cim site use sg" \
-  --example "cim site use  # sg (from CIM_SITE in ~/.config/cim/cim.local.env)"
+  --example "cim site use  # sg (from CIM_SITE in ~/.config/anfs/tools/cim/cim.local.env)"
 cli_cmd "site key" "The site key: where it comes from, whether it's authorized
 
 One key pair per site. The private key is CIM_SSH_PRIVATE_KEY when set (from 1Password, by
-fnox), else ~/.local/share/cim/sites/<site>/ssh/id_ed25519. Its public half has to be in the
+fnox), else ~/.local/share/anfs/tools/cim/sites/<site>/ssh/id_ed25519. Its public half has to be in the
 site's ssh/authorized_keys, the keys cim installs on its hosts: otherwise cim would lock itself
 out, and this exits 1. With neither, --generate makes the file and adds its public key to
 ssh/authorized_keys, for you to commit. Nothing else makes a key." \
@@ -261,7 +261,7 @@ cli_cmd "device discover" "What is on the LAN
 
 nmap -sn -PR under sudo, on the site's lan_cidr (this machine has to have an address in it).
 Each MAC found is matched against the site's hosts.yml; the result is the site's
-discovered.yml (~/.local/state/cim/sites/<site>/), which Ansible reads beside the inventory. A
+discovered.yml (~/.local/state/anfs/tools/cim/sites/<site>/), which Ansible reads beside the inventory. A
 MAC a network or service entry put on the LAN is that entry's, not unknown." \
   --opt "--from FILE: Read saved nmap -sn -PR output instead of scanning" "${_site[@]}" \
   --example "cim device discover" \
@@ -404,7 +404,7 @@ site.yml --check --diff for the hosts named, else every host: a ~ line for each 
 would change on, then the counts. Approximate: a check run cannot know all a task will
 change. A host with nothing to change whose last apply was made from another fingerprint is
 said: its apply records it. Changes nothing: its run's log is in cim's cache
-(~/.cache/cim/sites/<site>/logs/runs), not in the hosts' logs (cim plan says more)." \
+(~/.cache/anfs/tools/cim/sites/<site>/logs/runs), not in the hosts' logs (cim plan says more)." \
   --arg "[host...]: Enrolled hosts (default: every host)" "${_site[@]}" \
 --example "cim host plan" \
   --example "cim host plan node2 kvm1"
@@ -448,7 +448,7 @@ apply refuses. Then, the cluster running, the guests' replication and HA (cluste
 replication and ha): + a job or an HA resource to make, ~ a schedule, - one of cim's no longer
 declared. Without a check run, the members against the last apply's. Says so when the hosts
 below are not all ok. Changes nothing: what the check run found, and its log, are in cim's
-cache, ~/.cache/cim/sites/<site> (cim plan says more)." "${_site[@]}" \
+cache, ~/.cache/anfs/tools/cim/sites/<site> (cim plan says more)." "${_site[@]}" \
 --example "cim cluster plan"
 cli_cmd "cluster apply" "Make the cluster so: cluster.yml, behind the gate
 
@@ -496,7 +496,7 @@ Writes nothing: the run directory is made by plan (in cim's cache) and apply." \
 cli_cmd "network plan" "What network apply would change, exact and kept
 
 Each entry named, else every one: tofu plan -out, made and kept in its run directory in cim's
-cache (~/.cache/cim/sites/<site>/tofu/network/<entry>), which apply uses while nothing it was
+cache (~/.cache/anfs/tools/cim/sites/<site>/tofu/network/<entry>), which apply uses while nothing it was
 made from has changed. Says so when the cluster below is not ok. Changes nothing in the site's
 state (cim plan says more)." \
   --arg "[entry...]: Entries of network.yml (default: every one)" "${_site[@]}" \
@@ -551,7 +551,7 @@ Writes nothing: the run directory is made by plan (in cim's cache) and apply." \
 cli_cmd "service plan" "What service apply would change, exact and kept
 
 Each service named, else every one: tofu plan -out, made and kept in its run directory in cim's
-cache (~/.cache/cim/sites/<site>/tofu/services/<entry>), which apply uses while nothing it was
+cache (~/.cache/anfs/tools/cim/sites/<site>/tofu/services/<entry>), which apply uses while nothing it was
 made from has changed; a playbook's kind (truenas), its check run, there too. Says so when the
 network below is not ok. Changes nothing in the site's state (cim plan says more)." \
   --arg "[entry...]: Entries of services.yml (default: every one)" "${_site[@]}" \
@@ -636,12 +636,12 @@ cli_topic sites "A site's directory, what cim records for it, and the layers"
 topic_sites() {
   cat <<'TOPIC'
 A site is a directory with a site.yml, in CIM_SITES_DIR (default
-~/.config/cim/sites; each a repo of its own): site.yml, inventory/ (hosts.yml, group_vars/),
+~/.config/anfs/tools/cim/sites; each a repo of its own): site.yml, inventory/ (hosts.yml, group_vars/),
 cluster.yml, network.yml, services.yml, ssh/authorized_keys. What cim records
-for a site is in ~/.local/state/cim/sites/<site>/ (discovered.yml, entries/,
+for a site is in ~/.local/state/anfs/tools/cim/sites/<site>/ (discovered.yml, entries/,
 ssh/, logs/runs/, logs/hosts/, media/, tofu/); its key in
-~/.local/share/cim/sites/<site>/; the toolchain in
-~/.local/share/cim/{venv,collections,plugins}.
+~/.local/share/anfs/tools/cim/sites/<site>/; the toolchain in
+~/.local/share/anfs/tools/cim/{venv,collections,plugins}.
 
 The layers, in order: host, cluster, network, service; each takes plan, apply
 and test, and cim plan, apply and test take every layer.
@@ -649,7 +649,7 @@ and test, and cim plan, apply and test take every layer.
 The site is --site, else the current directory's, else CIM_SITE (cim site
 use). Secrets come from the environment: CIM_SSH_PRIVATE_KEY,
 CIM_PROXMOX_API_TOKEN (else the token cim cluster apply keeps in the site's
-state). The other settings are ~/.config/cim/cim.env's: cim
+state). The other settings are ~/.config/anfs/tools/cim/cim.env's: cim
 config ls shows them.
 TOPIC
 }

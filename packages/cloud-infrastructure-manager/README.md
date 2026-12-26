@@ -8,15 +8,15 @@ telemetry `docs/cim-network.md` and `docs/cim-services.md`.
 ## A site
 
 A directory with a `site.yml`, in `$CIM_SITES_DIR` (`cim site new <site>` makes one, from
-`~/.local/lib/cim/skel/site/`, with its key). `CIM_SITES_DIR` defaults to `~/.config/cim/sites`
-(`$XDG_CONFIG_HOME/cim/sites`), made by the first `cim site new`; set it to keep the sites
+`~/.local/lib/cim/skel/site/`, with its key). `CIM_SITES_DIR` defaults to `~/.config/anfs/tools/cim/sites`
+(`$XDG_CONFIG_HOME/anfs/tools/cim/sites`), made by the first `cim site new`; set it to keep the sites
 elsewhere (`cim config set CIM_SITES_DIR=~/lab/cim`).
 
 Why CONFIG, not a data directory: a site is what the person declares (the hosts, the cluster, the
 network; each site a git repo of its own), and core's "Where files go" puts what the person
-declares under `$XDG_CONFIG_HOME/<tool>`, like pmm's `machines/` and pcm's `containers/`. What
+declares under `$XDG_CONFIG_HOME/anfs/tools/<tool>`, like pmm's `machines/` and pcm's `containers/`. What
 cim learns or makes for a site is not in it: its records, discovery and logs are STATE
-(`~/.local/state/cim/sites/<site>/`), and its key is DATA (`~/.local/share/cim/sites/<site>/ssh/`,
+(`~/.local/state/anfs/tools/cim/sites/<site>/`), and its key is DATA (`~/.local/share/anfs/tools/cim/sites/<site>/ssh/`,
 unless `CIM_SSH_PRIVATE_KEY`), so the site's repo never holds a private key.
 
 | File | Declares | Layer (noun) |
@@ -119,7 +119,7 @@ VM.PowerMgmt`, `VM.GuestAgent.Audit` (PVE 9; `VM.Monitor` on PVE 8), `Datastore.
 `SDN.{Use,Audit}`, `Sys.{Audit,Modify}` (download-url, the metric server); derived from their
 calls, not yet exercised on a real cluster (`roles/cluster/filter_plugins/apitoken.py`). A role
 that differs is set back. Proxmox shows a token's secret once, when it is made: cim keeps it in
-`~/.local/state/cim/sites/<site>/secrets/cluster/proxmox-api-token` (0600, user@realm!name=secret),
+`~/.local/state/anfs/tools/cim/sites/<site>/secrets/cluster/proxmox-api-token` (0600, user@realm!name=secret),
 never printed. A credential cim makes is its own and is made again on a restore: a token that
 exists while cim keeps no secret for it is deleted and made again, a `-` line in `cim cluster
 plan` (apply asks; a copy elsewhere stops working). The OpenTofu layers take
@@ -133,7 +133,7 @@ site with no router of cim's yet, the lab whose NAS is its first service): the g
 empty network, never an empty cluster.
 
 The site a command works on: `--site`, else the site directory you are in, else `CIM_SITE`
-(the environment, or `cim site use <site>`, which writes it to `~/.config/cim/cim.local.env`),
+(the environment, or `cim site use <site>`, which writes it to `~/.config/anfs/tools/cim/cim.local.env`),
 else the only site in `CIM_SITES_DIR`. Every list and `cim status` name it first, on stderr
 (`site sg · RJ - SG`; not in `--json`).
 
@@ -218,8 +218,8 @@ first, once:
 member's `target_ip`) or `storage` (its `.N` on `storage_cidr`); default `[compute]`. cim checks
 both before any play. The plan's check run reads each member's corosync configuration
 (`/etc/pve/corosync.conf`: the cluster's name, its members, each link's addresses) and compares
-it with `cluster.yml` (left in `cluster/observed.json`: a plan's in `~/.cache/cim/sites/<site>/`,
-an apply's in `~/.local/state/cim/sites/<site>/`):
+it with `cluster.yml` (left in `cluster/observed.json`: a plan's in `~/.cache/anfs/tools/cim/sites/<site>/`,
+an apply's in `~/.local/state/anfs/tools/cim/sites/<site>/`):
 
 | What runs | `cim cluster plan` | `cim cluster apply` |
 |---|---|---|
@@ -286,13 +286,13 @@ record (applied, fingerprint unchanged, no failed run since); else 75, with the 
 block it and their NEXT. A host's fingerprint is its entry in hosts.yml, the group_vars of `all`,
 its role, its os (and `storage_network` for a node or nas), its host_vars, cim's version and its
 plays and roles: any of them changed, the host is `changed`.
-**One run at a time** changes a site (`~/.local/state/cim/sites/<site>/run.lock`, lib/anfs's
+**One run at a time** changes a site (`~/.local/state/anfs/tools/cim/sites/<site>/run.lock`, lib/anfs's
 record.sh): a second is 75, naming the first's pid; a plan takes it too. Reads (status, list,
 show) take no lock and write nothing: an entry's fingerprint is made in memory, its run
 directory left to the runs that hold the lock.
 **A plan changes nothing** in the site's state: no record (a host with nothing to change whose
 last apply was made from another fingerprint is a note: its apply records it), no discovery (an
-old one is said), no host log. What it makes goes to cim's cache, `~/.cache/cim/sites/<site>/`
+old one is said), no host log. What it makes goes to cim's cache, `~/.cache/anfs/tools/cim/sites/<site>/`
 (`CIM_CACHE_HOME`): its run logs (`logs/runs/`), the vars files its plays get, what the
 cluster's check run found (`cluster/`), and each entry's run directory it plans in
 (`tofu/<layer>/<entry>/`, `runs/<layer>/<entry>/`), with the plan apply uses (`tfplan`,
@@ -313,7 +313,7 @@ none is 77.
 
 ## Logs
 
-Every run's whole output is a run log, `~/.local/state/cim/sites/<site>/logs/runs/<stamp>-<action>.log`.
+Every run's whole output is a run log, `~/.local/state/anfs/tools/cim/sites/<site>/logs/runs/<stamp>-<action>.log`.
 Each host has its own, `logs/hosts/<host>.log`: every Ansible run that touched it (a line with
 when, the command as typed and the run log; its tasks with its results only, a failure's
 `[ERROR]` and `{...}` blocks with it; then `passed` or `failed` and its PLAY RECAP counts; a
@@ -327,13 +327,13 @@ a failed host names the failed task and its run.
 | What | Where |
 |---|---|
 | The library, the commands, the Ansible, the kinds, the skeleton | `~/.local/lib/cim/` (`sh/`, `sh/cmd/`, `ansible/`, `kinds/`, `skel/`) |
-| Per site | `~/.local/state/cim/sites/<site>/`: `discovered.yml`, `entries/<layer>/<name>.state`, `ssh/`, `logs/runs/`, `logs/hosts/`, `media/`, `tofu/<layer>/<entry>/`, `runs/<layer>/<entry>/` (a playbook kind's), `secrets/<layer>/<entry>/` (0700: the NAS's API key, Grafana's admin password and token; masked in every run of the kind), `secrets/cluster/proxmox-api-token` (0600: cim's API token), `cluster/{observed,guests,telemetry,storage,token}.json` (the check run of an apply's cluster plan), `telemetry.json`, `nfs-shares.json` (for the plays) |
-| What a plan makes | `~/.cache/cim/sites/<site>/` (`CIM_CACHE_HOME`): `logs/runs/`, `tofu/<layer>/<entry>/` (with the kept `tfplan`), `runs/<layer>/<entry>/`, `cluster/*.json`, `telemetry.json`, `nfs-shares.json`; safe to remove |
-| The site key | `~/.local/share/cim/sites/<site>/ssh/id_ed25519`, unless `CIM_SSH_PRIVATE_KEY` |
-| The toolchain | `~/.local/share/cim/{venv,collections,plugins}` |
+| Per site | `~/.local/state/anfs/tools/cim/sites/<site>/`: `discovered.yml`, `entries/<layer>/<name>.state`, `ssh/`, `logs/runs/`, `logs/hosts/`, `media/`, `tofu/<layer>/<entry>/`, `runs/<layer>/<entry>/` (a playbook kind's), `secrets/<layer>/<entry>/` (0700: the NAS's API key, Grafana's admin password and token; masked in every run of the kind), `secrets/cluster/proxmox-api-token` (0600: cim's API token), `cluster/{observed,guests,telemetry,storage,token}.json` (the check run of an apply's cluster plan), `telemetry.json`, `nfs-shares.json` (for the plays) |
+| What a plan makes | `~/.cache/anfs/tools/cim/sites/<site>/` (`CIM_CACHE_HOME`): `logs/runs/`, `tofu/<layer>/<entry>/` (with the kept `tfplan`), `runs/<layer>/<entry>/`, `cluster/*.json`, `telemetry.json`, `nfs-shares.json`; safe to remove |
+| The site key | `~/.local/share/anfs/tools/cim/sites/<site>/ssh/id_ed25519`, unless `CIM_SSH_PRIVATE_KEY` |
+| The toolchain | `~/.local/share/anfs/tools/cim/{venv,collections,plugins}` |
 | The agent | `$XDG_RUNTIME_DIR/cim/sites/<site>/agent.sock` (a reboot clears it: `ssh <host>.<site>` then stops at once and says `cim site agent`; cim's own commands start it from the key) |
-| The sites | `$CIM_SITES_DIR`, default `~/.config/cim/sites/<site>/` (each a repo of its own) |
-| Settings | `~/.config/cim/cim.env`: `CIM_SITES_DIR`, `CIM_SITE` (`cim site use`), `CIM_AGENT_LIFETIME`, `CIM_PYTHON`, `CIM_UV_VERSION`; secrets from the environment, which anfs/fnox puts there (`meta.fnox.wrap`): `CIM_SSH_PRIVATE_KEY`, `CIM_PROXMOX_API_TOKEN` (else cim's own token, the cluster layer's) |
+| The sites | `$CIM_SITES_DIR`, default `~/.config/anfs/tools/cim/sites/<site>/` (each a repo of its own) |
+| Settings | `~/.config/anfs/tools/cim/cim.env`: `CIM_SITES_DIR`, `CIM_SITE` (`cim site use`), `CIM_AGENT_LIFETIME`, `CIM_PYTHON`, `CIM_UV_VERSION`; secrets from the environment, which anfs/fnox puts there (`meta.fnox.wrap`): `CIM_SSH_PRIVATE_KEY`, `CIM_PROXMOX_API_TOKEN` (else cim's own token, the cluster layer's) |
 
 A record is one line per fact, `<fact> <epoch> <detail>`: `enrolled <fp>` (a host), `applied
 <fp>`, `failed <run>…` (apply, verify, update: the runs whose last one failed), `verified -`,
@@ -374,4 +374,4 @@ ansible-playbook, OpenTofu (through a mise stand-in), pikvm and sudo. The Ansibl
 and the plays run for real (the pcm-telemetry kind against a fake pcm and `tests/fake-telemetry.py`,
 the pcm-dnsmasq kind against a fake pcm and `tests/fake-dnsmasq.py`,
 the cluster's telemetry against `tests/fake-pvesh.py`, cim's API token against `tests/fake-pveum.py`) use `CIM_TEST_VENV` (and
-`CIM_TEST_COLLECTIONS`), else `~/.local/share/cim/venv`, when there is one; they run on a Mac too.
+`CIM_TEST_COLLECTIONS`), else `~/.local/share/anfs/tools/cim/venv`, when there is one; they run on a Mac too.

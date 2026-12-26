@@ -8,7 +8,7 @@
 #
 # A host's log:
 #
-#   == 2026-11-28 14:03:12 · cim host apply node2 · run ~/.local/state/cim/sites/sg/logs/runs/<stamp>-apply-hosts-node2.log
+#   == 2026-11-28 14:03:12 · cim host apply node2 · run ~/.local/state/anfs/tools/cim/sites/sg/logs/runs/<stamp>-apply-hosts-node2.log
 #   TASK [bootstrap : The automation account]
 #   ok: [node2]
 #   TASK [...]

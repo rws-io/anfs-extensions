@@ -8,7 +8,7 @@ environment: production         # lab, staging or production: its telemetry's de
 discover:
   max_age_minutes: 10           # host commands re-run discovery first when it is older than this
 
-# Where the network's and the services' state is kept: local (under ~/.local/state/cim/sites/<site>/
+# Where the network's and the services' state is kept: local (under ~/.local/state/anfs/tools/cim/sites/<site>/
 # tofu/: it holds secrets, and is the only record of what exists), s3, pg or http, e.g.
 #   tofu:
 #     backend: {type: s3, config: {bucket: "cim-{site}", region: us-east-1}}

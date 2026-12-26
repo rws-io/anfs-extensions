@@ -9,7 +9,7 @@
 #     address: 10.40.0.20          # its API, wss://<address>/api/current (or its name in hosts.yml)
 #     admin:                       # first contact only: then cim's own API key (secrets_dir)
 #       user: truenas_admin
-#       password_file: ~/.local/state/pmm/installs/truenas/admin-password   # 0600 (the lab's)
+#       password_file: ~/.local/state/anfs/tools/pmm/installs/truenas/admin-password   # 0600 (the lab's)
 #     storage_address: 10.41.0.20  # its address on the storage network, a static alias
 #     # mgmt: static | dhcp        # unset: either, while it is at address (a DHCP reservation)
 #     # mac, storage_mac: its ports' MACs; default: hosts.yml's mac_address and storage_mac

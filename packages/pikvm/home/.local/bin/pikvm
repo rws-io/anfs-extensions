@@ -41,7 +41,7 @@ source "$ANFS_LIB_DIR/table.sh"
 # The config group (lib/anfs/config.sh), when core has it
 # shellcheck source=/dev/null
 if [[ -f "$ANFS_LIB_DIR/config.sh" ]]; then source "$ANFS_LIB_DIR/config.sh"; fi
-# pikvm's directories and settings (~/.config/pikvm/pikvm.env, pikvm.local.env)
+# pikvm's directories and settings (~/.config/anfs/tools/pikvm/pikvm.env, pikvm.local.env)
 anfs_tool_paths pikvm
 
 : "${PIKVM_HOST:=root@pikvm}"
@@ -115,8 +115,8 @@ msd talks to kvmd over its unix socket as root: kvmd's auth.usc.users must inclu
 web UI password is needed. pikvm msd setup adds it (/etc/kvmd/override.d/50-usc-root.yaml);
 pikvm status says whether it is there (msd auth).
 
-Settings (~/.config/pikvm/pikvm.env documents them; this machine's in pikvm.local.env; the
-environment wins):
+Settings (~/.config/anfs/tools/pikvm/pikvm.env documents them; this machine's in
+pikvm.local.env; the environment wins):
   PIKVM_HOST       Default target (root@pikvm)
   PIKVM_SSH_OPTS   Extra ssh options, e.g. "-p 2222 -o StrictHostKeyChecking=accept-new"
   PIKVM_MSD_IMAGE  Image for msd connect (default ventoy/ventoy.img: <storage dir>/<file>)

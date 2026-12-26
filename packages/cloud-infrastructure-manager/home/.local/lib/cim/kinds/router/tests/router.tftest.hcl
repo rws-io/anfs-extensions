@@ -203,7 +203,7 @@ run "one_router" {
     entry = {
       name    = "router"
       kind    = "router"
-      image   = { path = "~/.local/share/pmm/exports/router-amd64-171ab4a72356b26d.qcow2" }
+      image   = { path = "~/.local/share/anfs/tools/pmm/exports/router-amd64-171ab4a72356b26d.qcow2" }
       members = { router1 = { node = "pve1" } }
     }
   }
@@ -236,7 +236,7 @@ run "one_router" {
     error_message = "a path is uploaded to each member's node, content type import"
   }
   assert {
-    condition     = endswith(proxmox_virtual_environment_file.image["pve1"].source_file[0].path, "/.local/share/pmm/exports/router-amd64-171ab4a72356b26d.qcow2") && !startswith(proxmox_virtual_environment_file.image["pve1"].source_file[0].path, "~")
+    condition     = endswith(proxmox_virtual_environment_file.image["pve1"].source_file[0].path, "/.local/share/anfs/tools/pmm/exports/router-amd64-171ab4a72356b26d.qcow2") && !startswith(proxmox_virtual_environment_file.image["pve1"].source_file[0].path, "~")
     error_message = "the path is the site host's, ~ expanded"
   }
   assert {

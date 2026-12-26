@@ -30,8 +30,8 @@ which cim configures locally, the account cim runs as), with that account's pcm 
 
 1. lingering for the account (`loginctl enable-linger`, with sudo), so its containers outlive its
    sessions;
-2. `~/.config/pcm/containers/telemetry/local.env` (0600): `TELEMETRY_LISTEN`, `GRAFANA_ANONYMOUS`,
-   `GRAFANA_ADMIN_PASSWORD` (cim's, made once in `~/.local/state/cim/sites/<site>/secrets/services/<entry>/grafana-admin-password`, 0600),
+2. `~/.config/anfs/tools/pcm/containers/telemetry/local.env` (0600): `TELEMETRY_LISTEN`, `GRAFANA_ANONYMOUS`,
+   `GRAFANA_ADMIN_PASSWORD` (cim's, made once in `~/.local/state/anfs/tools/cim/sites/<site>/secrets/services/<entry>/grafana-admin-password`, 0600),
    `TEMPO_RETENTION`, `VM_RETENTION`, `VL_RETENTION`; a line of the person's is kept;
 3. `$PCM_VOLUMES_HOME/telemetry/scrape.d/cim-<site>.yml`: node_exporter on every Debian host,
    job `cim-node`, labelled `host=<name>` (the file the container documents; VictoriaMetrics reads
@@ -73,7 +73,7 @@ refuses: serve cannot reach a socket inside podman machine). What changes, on th
   are not run or planned. Instead cim keeps a service-account token of Grafana's: the account
   `cim` (Viewer), made through the socket inside the container (`pcm exec telemetry -s grafana`,
   curl over `GF_SERVER_SOCKET` as `GF_SECURITY_ADMIN_USER` by the proxy header), its token in
-  `~/.local/state/cim/sites/<site>/secrets/services/<entry>/grafana-token` (0600, never
+  `~/.local/state/anfs/tools/cim/sites/<site>/secrets/services/<entry>/grafana-token` (0600, never
   printed: no_log, curl takes it on stdin, and every run of the kind masks the entry's secrets,
   `<CIM_SECRET_GRAFANA_TOKEN>`). Verify signs in with it over the socket (`/api/search`, the
   dashboards). Grafana's database is not kept across a recreate, so after a `pcm up` that
@@ -84,8 +84,8 @@ refuses: serve cannot reach a socket inside podman machine). What changes, on th
 
 ```sh
 podman unshare python3 "$(pcm path telemetry)/dashboards/check" --quiet \
-  --socket ~/.local/share/pcm/volumes/telemetry/grafana-run/grafana.sock \
-  --token-file ~/.local/state/cim/sites/<site>/secrets/services/telemetry/grafana-token
+  --socket ~/.local/share/anfs/tools/pcm/volumes/telemetry/grafana-run/grafana.sock \
+  --token-file ~/.local/state/anfs/tools/cim/sites/<site>/secrets/services/telemetry/grafana-token
 ```
 
 `cim service show telemetry --json` publishes `grafana` (the root URL), `grafana_socket` and

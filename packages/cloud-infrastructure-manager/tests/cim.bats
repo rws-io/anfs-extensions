@@ -153,7 +153,7 @@ teardown_file() {
   cim_test_reap_agents "$BATS_RUN_TMPDIR"
 }
 
-STATE_SG() { printf '%s\n' "$XDG_STATE_HOME/cim/sites/sg"; }
+STATE_SG() { printf '%s\n' "$XDG_STATE_HOME/anfs/tools/cim/sites/sg"; }
 
 # A site: <name> [display name] [lan] [index]
 site() {
@@ -248,7 +248,7 @@ discover() {
 # $STUB_TELEMETRY as the telemetry's, $STUB_STORAGE as the local storage's and $STUB_TOKEN as cim's API token's, when they are set; a kind's playbook's check run leaves
 # $STUB_PLAY_PLAN as its plan.json.
 stub_venv() {
-  local bin="$XDG_DATA_HOME/cim/venv/bin"
+  local bin="$XDG_DATA_HOME/anfs/tools/cim/venv/bin"
   mkdir -p "$bin"
   cat > "$bin/ansible-playbook" <<'SH'
 #!/usr/bin/env bash
@@ -300,7 +300,7 @@ SH
 
 # The stand-in ansible-playbook's PLAY RECAP: one line per argument
 stub_recap() {
-  local bin="$XDG_DATA_HOME/cim/venv/bin" line
+  local bin="$XDG_DATA_HOME/anfs/tools/cim/venv/bin" line
   sed -i '/^echo "PLAY RECAP stub"$/,/^exit/{/^exit/!d}' "$bin/ansible-playbook"
   { echo 'echo "PLAY RECAP stub"'
     for line in "$@"; do printf 'echo %q\n' "$line"; done
@@ -310,7 +310,7 @@ stub_recap() {
 
 # Hosts the site has enrolled (what a passing cim device enroll records)
 enrolled() {
-  local h d="$XDG_STATE_HOME/cim/sites/sg/entries/hosts"
+  local h d="$XDG_STATE_HOME/anfs/tools/cim/sites/sg/entries/hosts"
   mkdir -p "$d"
   for h in "$@"; do echo "enrolled 1 test" > "$d/$h.state"; done
 }
@@ -551,7 +551,7 @@ kvm_stubs() {
   [ "$(yq -o json -I0 '.links' "$pkg")" = '[".local/lib/cim/"]' ]
   [ "$(yq -o json -I0 '.depends' "$pkg")" = '["network-tools","ssh","ventoy","pikvm"]' ]
   ! grep -q sshpass <(yq '.system, .brew, .depends' "$pkg")
-  grep -qx 'Include ~/.local/state/cim/sites/\*/ssh/config' "$BATS_TEST_DIRNAME/../home/.ssh/config.d/05-cim.conf"
+  grep -qx 'Include ~/.local/state/anfs/tools/cim/sites/\*/ssh/config' "$BATS_TEST_DIRNAME/../home/.ssh/config.d/05-cim.conf"
   grep -qx 'anfs_complete cim' "$BATS_TEST_DIRNAME/../home/.config/sh/20-tools/cim.sh"
   # one tool: nothing registers in another's directory, no published hosts
   [ ! -e "$BATS_TEST_DIRNAME/../home/.local/lib/cm.d" ] && [ ! -e "$BATS_TEST_DIRNAME/../home/.local/lib/cim.d" ]
@@ -581,8 +581,8 @@ kvm_stubs() {
 
 @test "config: the settings, from cim.env (core's lib/anfs/config.sh); the secrets are named, never settings" {
   [[ -f "$HOME/.local/lib/anfs/config.sh" ]] || skip "core has no config.sh"
-  mkdir -p "$XDG_CONFIG_HOME/cim"
-  cp "$BATS_TEST_DIRNAME/../home/.config/cim/cim.env" "$XDG_CONFIG_HOME/cim/cim.env"
+  mkdir -p "$XDG_CONFIG_HOME/anfs/tools/cim"
+  cp "$BATS_TEST_DIRNAME/../home/.config/anfs/tools/cim/cim.env" "$XDG_CONFIG_HOME/anfs/tools/cim/cim.env"
   run "$CIM" config set CIM_SITE=sg
   [ "$status" -eq 0 ]
   run "$CIM" config show CIM_SITE
@@ -592,10 +592,10 @@ kvm_stubs() {
   [ "$output" = 3.12 ]
   run "$CIM" config list
   for s in CIM_SITES_DIR CIM_SITE CIM_AGENT_LIFETIME CIM_PYTHON CIM_UV_VERSION; do [[ "$output" == *$s* ]]; done
-  [ "$(grep -c '^#\?CIM_[A-Z_]*=' "$XDG_CONFIG_HOME/cim/cim.env")" -eq 5 ]
-  ! grep -q '^#\?CIM_SSH_PRIVATE_KEY=\|^#\?CIM_PROXMOX_API_TOKEN=' "$XDG_CONFIG_HOME/cim/cim.env"
-  grep -q 'CIM_SSH_PRIVATE_KEY' "$XDG_CONFIG_HOME/cim/cim.env"
-  grep -q 'CIM_PROXMOX_API_TOKEN' "$XDG_CONFIG_HOME/cim/cim.env"
+  [ "$(grep -c '^#\?CIM_[A-Z_]*=' "$XDG_CONFIG_HOME/anfs/tools/cim/cim.env")" -eq 5 ]
+  ! grep -q '^#\?CIM_SSH_PRIVATE_KEY=\|^#\?CIM_PROXMOX_API_TOKEN=' "$XDG_CONFIG_HOME/anfs/tools/cim/cim.env"
+  grep -q 'CIM_SSH_PRIVATE_KEY' "$XDG_CONFIG_HOME/anfs/tools/cim/cim.env"
+  grep -q 'CIM_PROXMOX_API_TOKEN' "$XDG_CONFIG_HOME/anfs/tools/cim/cim.env"
 }
 
 @test "a command is printed as a person would type it: quoted only where it has to be; ~/ for HOME" {
@@ -625,11 +625,11 @@ kvm_stubs() {
   [ "$(echo "$output" | yq -p json '.[] | select(.site == "roc") | .current')" = null ]
   run "$CIM" site list --current=true
   [ "${#lines[@]}" -eq 1 ] && [[ "${lines[0]}" == sg$'\t'* ]]
-  # none set: the default, ~/.config/cim/sites
+  # none set: the default, ~/.config/anfs/tools/cim/sites
   unset CIM_SITES_DIR
   cd "$HOME"
   run "$CIM" site list
-  [[ "$output" == *"no sites in ~/.config/cim/sites"* ]]
+  [[ "$output" == *"no sites in ~/.config/anfs/tools/cim/sites"* ]]
 }
 
 @test "the site: --site, else the directory it is run in, else CIM_SITE, else the only one" {
@@ -669,26 +669,26 @@ kvm_stubs() {
   site venv
   run "$CIM" site show --site venv --json
   [ "$status" -eq 0 ]
-  [ "$(echo "$output" | yq -p json .state)" = "$XDG_STATE_HOME/cim/sites/venv" ]
+  [ "$(echo "$output" | yq -p json .state)" = "$XDG_STATE_HOME/anfs/tools/cim/sites/venv" ]
 }
 
 @test "site use: CIM_SITE in cim.local.env, as config set writes it; no name: which, and why; the directory still wins" {
   [[ -f "$HOME/.local/lib/anfs/config.sh" ]] || skip "core has no config.sh"
-  mkdir -p "$XDG_CONFIG_HOME/cim"
-  cp "$BATS_TEST_DIRNAME/../home/.config/cim/cim.env" "$XDG_CONFIG_HOME/cim/cim.env"
+  mkdir -p "$XDG_CONFIG_HOME/anfs/tools/cim"
+  cp "$BATS_TEST_DIRNAME/../home/.config/anfs/tools/cim/cim.env" "$XDG_CONFIG_HOME/anfs/tools/cim/cim.env"
   site sg "RJ - SG"
   site roc
   run "$CIM" site use
   [ "$status" -eq 2 ]
   run "$CIM" site use roc
   [ "$status" -eq 0 ]
-  [[ "$output" == *"cim uses roc when no site is named (~/.config/cim/cim.local.env: CIM_SITE=roc)"* ]]
-  grep -qx 'CIM_SITE=roc' "$XDG_CONFIG_HOME/cim/cim.local.env"
+  [[ "$output" == *"cim uses roc when no site is named (~/.config/anfs/tools/cim/cim.local.env: CIM_SITE=roc)"* ]]
+  grep -qx 'CIM_SITE=roc' "$XDG_CONFIG_HOME/anfs/tools/cim/cim.local.env"
   run "$CIM" config show CIM_SITE
   [ "$output" = roc ]
   run "$CIM" site use
   [ "$status" -eq 0 ]
-  [ "$output" = "roc (from CIM_SITE in ~/.config/cim/cim.local.env (cim site use))" ]
+  [ "$output" = "roc (from CIM_SITE in ~/.config/anfs/tools/cim/cim.local.env (cim site use))" ]
   run env -u ANFS_TABLE "$CIM" status --json
   [ "$(echo "$output" | yq -p json .site)" = roc ]
   run "$CIM" site list
@@ -710,7 +710,7 @@ kvm_stubs() {
   [[ "$output" == *"no site nope in ~/sites; the sites: roc sg"* ]]
   run "$CIM" site use Bad
   [ "$status" -eq 64 ]
-  grep -qx 'CIM_SITE=roc' "$XDG_CONFIG_HOME/cim/cim.local.env"
+  grep -qx 'CIM_SITE=roc' "$XDG_CONFIG_HOME/anfs/tools/cim/cim.local.env"
 }
 
 @test "the site's line: every list and status name it first, on stderr; never in --json, the rows or completion" {
@@ -738,11 +738,11 @@ kvm_stubs() {
 @test "CIM_SITE from cim.local.env; no CIM_SITES_DIR: the site is still found from the directory" {
   site sg
   site roc
-  mkdir -p "$XDG_CONFIG_HOME/cim"
-  echo "CIM_SITE=roc" > "$XDG_CONFIG_HOME/cim/cim.local.env"
+  mkdir -p "$XDG_CONFIG_HOME/anfs/tools/cim"
+  echo "CIM_SITE=roc" > "$XDG_CONFIG_HOME/anfs/tools/cim/cim.local.env"
   run "$CIM" site show --json
   [ "$(echo "$output" | yq -p json .site)" = roc ]
-  rm "$XDG_CONFIG_HOME/cim/cim.local.env"
+  rm "$XDG_CONFIG_HOME/anfs/tools/cim/cim.local.env"
   unset CIM_SITES_DIR
   cd "$SITES/sg"
   run "$CIM" site show --json
@@ -751,7 +751,7 @@ kvm_stubs() {
   cd "$HOME"
   run "$CIM" site show
   [ "$status" -eq 1 ]
-  [[ "$output" == *"no sites in ~/.config/cim/sites"*"next: cim site new <name>"* ]]
+  [[ "$output" == *"no sites in ~/.config/anfs/tools/cim/sites"*"next: cim site new <name>"* ]]
 }
 
 @test "a site is a directory with a site.yml: cm.yml is not one, CM_SITES_DIR is not read" {
@@ -767,7 +767,7 @@ kvm_stubs() {
   [ "$status" -eq 64 ]
   unset CIM_SITES_DIR
   CM_SITES_DIR="$SITES" run "$CIM" site list
-  [[ "$output" == *"no sites in ~/.config/cim/sites"* ]]
+  [[ "$output" == *"no sites in ~/.config/anfs/tools/cim/sites"* ]]
 }
 
 @test "site show: the site, why it is the one, its files, state, discovery, key and agent" {
@@ -778,11 +778,11 @@ kvm_stubs() {
   [[ "$output" == *"Display name: RJ - SG"* && "$output" == *"Hosts declared: 1"* && "$output" == *"Discovery: none yet (cim device discover)"* ]]
   [[ "$output" == *"From: the only site in ~/sites"* ]]
   [[ "$output" == *"Services: ~/sites/sg/services.yml (0 entries)"* && "$output" == *"Cluster: ~/sites/sg/cluster.yml (none yet)"* ]]
-  [[ "$output" == *"State: ~/.local/state/cim/sites/sg"* && "$output" == *"Data: ~/.local/share/cim/sites/sg"* ]]
+  [[ "$output" == *"State: ~/.local/state/anfs/tools/cim/sites/sg"* && "$output" == *"Data: ~/.local/share/anfs/tools/cim/sites/sg"* ]]
   [[ "$output" == *"Agent: not running"* ]]
   [[ "$output" != *"Outputs:"* ]]                                  # nothing published: no section
-  mkdir -p "$XDG_STATE_HOME/cim/sites/sg"
-  echo "all: {}" > "$XDG_STATE_HOME/cim/sites/sg/discovered.yml"
+  mkdir -p "$XDG_STATE_HOME/anfs/tools/cim/sites/sg"
+  echo "all: {}" > "$XDG_STATE_HOME/anfs/tools/cim/sites/sg/discovered.yml"
   run "$CIM" site show --json
   [ "$(echo "$output" | yq -p json .discovered_age)" = "0 min" ]
   [ "$(echo "$output" | yq -p json .key_source)" = none ]
@@ -799,7 +799,7 @@ kvm_stubs() {
   [ "$status" -eq 0 ]
   [[ "$output" == *"index    1"* && "$output" == *"domain   roc.rws.internal"* && "$output" == *"pool     172.31.9.200-172.31.9.254"* ]]
   [ ! -e "$SITES/roc" ]
-  [ ! -e "$XDG_DATA_HOME/cim/sites/roc" ]
+  [ ! -e "$XDG_DATA_HOME/anfs/tools/cim/sites/roc" ]
   run "$CIM" site new roc --name "RJ - US - ROC" --lan 172.31.9.0/24 --gateway 172.31.9.1 --storage 172.31.10.0/24
   [ "$status" -eq 0 ]
   [[ "$output" == *"next: cim site use roc, cim site agent, then the devices: cim device discover"* ]]
@@ -827,7 +827,7 @@ kvm_stubs() {
   [ "$(yq .plugin "$SITES/roc/inventory/zz-groups.yml")" = ansible.builtin.constructed ]
   [ -f "$SITES/roc/inventory/group_vars/truenas.yml" ]
   # its key, made with it and authorized
-  [ -f "$XDG_DATA_HOME/cim/sites/roc/ssh/id_ed25519" ]
+  [ -f "$XDG_DATA_HOME/anfs/tools/cim/sites/roc/ssh/id_ed25519" ]
   [ "$(grep -cv '^#' "$SITES/roc/ssh/authorized_keys")" -eq 1 ]
   grep -q " cim@roc$" "$SITES/roc/ssh/authorized_keys"
   run "$CIM" site key --site roc
@@ -875,7 +875,7 @@ kvm_stubs() {
   [[ "$output" == *"exposed block .150-.210 is in the DHCP pool 10.40.0.200-10.40.0.254"* ]]
 }
 
-@test "site new refuses a bad name, a gateway outside the LAN, and no domain; CIM_SITES_DIR defaults to ~/.config/cim/sites" {
+@test "site new refuses a bad name, a gateway outside the LAN, and no domain; CIM_SITES_DIR defaults to ~/.config/anfs/tools/cim/sites" {
   run "$CIM" site new Bad --lan 10.0.0.0/24 --gateway 10.0.0.1 --domain x.internal
   [ "$status" -eq 64 ]
   [[ "$output" == *"'Bad' is not a site name (lowercase letters, digits and -)"* ]]
@@ -893,9 +893,9 @@ kvm_stubs() {
   unset CIM_SITES_DIR
   run "$CIM" site new lab --lan 10.0.0.0/24 --gateway 10.0.0.1 --domain x.internal
   [ "$status" -eq 0 ] || { echo "$output"; false; }
-  [ -f "$XDG_CONFIG_HOME/cim/sites/lab/site.yml" ]
+  [ -f "$XDG_CONFIG_HOME/anfs/tools/cim/sites/lab/site.yml" ]
   # the key stays DATA, beside the toolchain
-  [ -f "$XDG_DATA_HOME/cim/sites/lab/ssh/id_ed25519" ]
+  [ -f "$XDG_DATA_HOME/anfs/tools/cim/sites/lab/ssh/id_ed25519" ]
   run "$CIM" site list
   [[ "$output" == lab$'\t'ok* ]]
 }
@@ -924,7 +924,7 @@ kvm_stubs() {
   run --separate-stderr "$CIM" host ls --site lab
   [ "$status" -eq 0 ]
   [ -z "$output" ]
-  [ -f "$XDG_STATE_HOME/cim/sites/lab/ssh/config" ]
+  [ -f "$XDG_STATE_HOME/anfs/tools/cim/sites/lab/ssh/config" ]
 }
 
 @test "a site cim site new made has what the hosts need: the IP plan, the groups, the automation account" {
@@ -945,16 +945,16 @@ kvm_stubs() {
   site sg
   run "$CIM" site key
   [ "$status" -eq 1 ]
-  [[ "$output" == *"none: cim site key --generate makes ~/.local/share/cim/sites/sg/ssh/id_ed25519"* ]]
+  [[ "$output" == *"none: cim site key --generate makes ~/.local/share/anfs/tools/cim/sites/sg/ssh/id_ed25519"* ]]
   run "$CIM" site key --generate -n
   [ "$status" -eq 0 ]
-  [ ! -e "$XDG_DATA_HOME/cim/sites/sg/ssh/id_ed25519" ]
+  [ ! -e "$XDG_DATA_HOME/anfs/tools/cim/sites/sg/ssh/id_ed25519" ]
   [ ! -e "$SITES/sg/ssh/authorized_keys" ]
   run "$CIM" site key --generate
   [ "$status" -eq 0 ]
-  [ -f "$XDG_DATA_HOME/cim/sites/sg/ssh/id_ed25519" ]
-  [ "$(stat -c %a "$XDG_DATA_HOME/cim/sites/sg/ssh/id_ed25519")" = 600 ]
-  [ "$(stat -c %a "$XDG_DATA_HOME/cim/sites/sg/ssh")" = 700 ]
+  [ -f "$XDG_DATA_HOME/anfs/tools/cim/sites/sg/ssh/id_ed25519" ]
+  [ "$(stat -c %a "$XDG_DATA_HOME/anfs/tools/cim/sites/sg/ssh/id_ed25519")" = 600 ]
+  [ "$(stat -c %a "$XDG_DATA_HOME/anfs/tools/cim/sites/sg/ssh")" = 700 ]
   grep -q "cim@sg" "$SITES/sg/ssh/authorized_keys"
   [[ "$output" == *"in the site's ssh/authorized_keys (1 keys)"* ]]
   run "$CIM" site key --generate
@@ -964,10 +964,10 @@ kvm_stubs() {
 
 @test "key: a key the site does not allow is refused, so cim cannot lock itself out; status says so" {
   site sg
-  mkdir -p "$SITES/sg/ssh" "$XDG_DATA_HOME/cim/sites/sg/ssh"
+  mkdir -p "$SITES/sg/ssh" "$XDG_DATA_HOME/anfs/tools/cim/sites/sg/ssh"
   ssh-keygen -q -t ed25519 -N "" -C other -f "$HOME/other"
   cat "$HOME/other.pub" > "$SITES/sg/ssh/authorized_keys"
-  ssh-keygen -q -t ed25519 -N "" -C mine -f "$XDG_DATA_HOME/cim/sites/sg/ssh/id_ed25519"
+  ssh-keygen -q -t ed25519 -N "" -C mine -f "$XDG_DATA_HOME/anfs/tools/cim/sites/sg/ssh/id_ed25519"
   run "$CIM" site key
   [ "$status" -eq 1 ]
   [[ "$output" == *"NOT in the site's ssh/authorized_keys"* ]]
@@ -976,7 +976,7 @@ kvm_stubs() {
   [ "$(echo "$output" | yq -p json .next)" = "cim site key" ]
   [[ "$(echo "$output" | yq -p json .reason)" == "its public half is not in the site's ssh/authorized_keys"* ]]
   # with options before the key on its line, and a comment line, it is found
-  { echo "# operators"; echo "from=\"10.0.0.0/8\" $(cat "$XDG_DATA_HOME/cim/sites/sg/ssh/id_ed25519.pub")"; } >> "$SITES/sg/ssh/authorized_keys"
+  { echo "# operators"; echo "from=\"10.0.0.0/8\" $(cat "$XDG_DATA_HOME/anfs/tools/cim/sites/sg/ssh/id_ed25519.pub")"; } >> "$SITES/sg/ssh/authorized_keys"
   run "$CIM" site key --json
   [ "$status" -eq 0 ]
   [ "$(echo "$output" | yq -p json .result.authorized)" = true ]
@@ -1026,7 +1026,7 @@ kvm_stubs() {
   for c in status "site show" "setup -n" setup "device ls" "host ls" "site key"; do
     run "$CIM" $c
   done
-  [ ! -e "$XDG_DATA_HOME/cim/sites/sg/ssh/id_ed25519" ]
+  [ ! -e "$XDG_DATA_HOME/anfs/tools/cim/sites/sg/ssh/id_ed25519" ]
   [ ! -e "$SITES/sg/ssh/authorized_keys" ]
   [ ! -e "$HOME/ansible-run" ]
   run env -u ANFS_TABLE "$CIM" status --json
@@ -1050,9 +1050,9 @@ kvm_stubs() {
   sock="$CIM_RUNTIME_DIR/sites/sg/agent.sock"
   [ -S "$sock" ]
   [ "$(SSH_AUTH_SOCK="$sock" ssh-add -l | grep -c .)" -eq 1 ]
-  [ "$(stat -c %a "$XDG_STATE_HOME/cim/sites/sg/ssh")" = 700 ]
+  [ "$(stat -c %a "$XDG_STATE_HOME/anfs/tools/cim/sites/sg/ssh")" = 700 ]
   [ "$(stat -c %a "$CIM_RUNTIME_DIR/sites/sg")" = 700 ]
-  grep -q " cim@sg$" "$XDG_STATE_HOME/cim/sites/sg/ssh/site.pub"
+  grep -q " cim@sg$" "$XDG_STATE_HOME/anfs/tools/cim/sites/sg/ssh/site.pub"
   run "$CIM" site agent --status --json
   [ "$status" -eq 0 ]
   [ "$(echo "$output" | yq -p json .result.agent)" = running ]
@@ -1079,7 +1079,7 @@ kvm_stubs() {
   SSH_AUTH_SOCK="$sock" ssh-add -q "$HOME/stray"
   run "$CIM" site agent
   [ "$(SSH_AUTH_SOCK="$sock" ssh-add -l | grep -c .)" -eq 1 ]
-  SSH_AUTH_SOCK="$sock" ssh-add -l | grep -q "$(ssh-keygen -lf "$XDG_DATA_HOME/cim/sites/sg/ssh/id_ed25519.pub" | awk '{ print $2 }')"
+  SSH_AUTH_SOCK="$sock" ssh-add -l | grep -q "$(ssh-keygen -lf "$XDG_DATA_HOME/anfs/tools/cim/sites/sg/ssh/id_ed25519.pub" | awk '{ print $2 }')"
   CIM_RUNTIME_DIR="/tmp/cim-$(id -u)" run "$CIM" site agent
   [ "$status" -eq 1 ]
   [[ "$output" == *"refusing /tmp/cim-$(id -u) under a test"* ]]
@@ -1162,7 +1162,7 @@ kvm_stubs() {
   # nothing printed, nothing made, no command declared
   lib 'echo "commands: ${#CLI_NAMES[@]}"'
   [ "$output" = "commands: 0" ]
-  [ ! -e "$XDG_STATE_HOME/cim" ]
+  [ ! -e "$XDG_STATE_HOME/anfs/tools/cim" ]
 }
 
 @test "the library: cim_site's variables, cim_conf, the paths; several sites is 2" {
@@ -1177,13 +1177,13 @@ kvm_stubs() {
   [ "${lines[4]}" = "$SITES/sg/cluster.yml" ]
   [ "${lines[5]}" = "$SITES/sg/network.yml" ]
   [ "${lines[6]}" = "$SITES/sg/services.yml" ]
-  [ "${lines[7]}" = "$XDG_STATE_HOME/cim/sites/sg" ]
-  [ "${lines[8]}" = "$XDG_DATA_HOME/cim/sites/sg" ]
-  [ "${lines[9]}" = "$XDG_STATE_HOME/cim/sites/sg/discovered.yml" ]
-  [ "${lines[10]}" = "$XDG_STATE_HOME/cim/sites/sg/logs" ]
-  [ "${lines[11]}" = "$XDG_DATA_HOME/cim/venv" ]
-  [ "${lines[12]}" = "$XDG_DATA_HOME/cim/collections" ]
-  [ "${lines[13]}" = "$XDG_DATA_HOME/cim/plugins" ]
+  [ "${lines[7]}" = "$XDG_STATE_HOME/anfs/tools/cim/sites/sg" ]
+  [ "${lines[8]}" = "$XDG_DATA_HOME/anfs/tools/cim/sites/sg" ]
+  [ "${lines[9]}" = "$XDG_STATE_HOME/anfs/tools/cim/sites/sg/discovered.yml" ]
+  [ "${lines[10]}" = "$XDG_STATE_HOME/anfs/tools/cim/sites/sg/logs" ]
+  [ "${lines[11]}" = "$XDG_DATA_HOME/anfs/tools/cim/venv" ]
+  [ "${lines[12]}" = "$XDG_DATA_HOME/anfs/tools/cim/collections" ]
+  [ "${lines[13]}" = "$XDG_DATA_HOME/anfs/tools/cim/plugins" ]
   [ "${lines[14]}" = "RJ - SG" ]
   [ "${lines[15]}" = "$CIM_RUNTIME_DIR" ]
   site roc
@@ -1191,8 +1191,8 @@ kvm_stubs() {
   [ "$status" -eq 2 ]
   [[ "$output" == *"xm: several sites (roc, sg)"*"next: cim site use <site>"* ]]
   # cim's settings reach a tool that sources the library: from cim.local.env
-  mkdir -p "$XDG_CONFIG_HOME/cim"
-  printf 'CIM_SITE=roc\nCIM_AGENT_LIFETIME=30m\n' > "$XDG_CONFIG_HOME/cim/cim.local.env"
+  mkdir -p "$XDG_CONFIG_HOME/anfs/tools/cim"
+  printf 'CIM_SITE=roc\nCIM_AGENT_LIFETIME=30m\n' > "$XDG_CONFIG_HOME/anfs/tools/cim/cim.local.env"
   lib 'cim_site; echo "$SITE_NAME $CIM_AGENT_LIFETIME"'
   [ "$output" = "roc 30m" ]
 }
@@ -1227,7 +1227,7 @@ kvm_stubs() {
   sg_site
   discover
   [[ "$output" == *"reading saved nmap output"* && "$output" == *"Found 5 known and 1 unknown device(s)"* ]]
-  f="$XDG_STATE_HOME/cim/sites/sg/discovered.yml"
+  f="$XDG_STATE_HOME/anfs/tools/cim/sites/sg/discovered.yml"
   [ "$(yq '.all.hosts.node2.ansible_host' "$f")" = 172.31.1.41 ]
   [ "$(yq '.all.children.unknown.hosts.host_172_31_1_47.discovered_mac' "$f")" = "6A:00:11:22:33:44" ]
   [ "$(yq '.all.hosts.nas1.discovered_vendor' "$f")" = "Shenzhen AZW Technology" ]
@@ -1262,7 +1262,7 @@ SH
   [ "$status" -eq 0 ] || { echo "$output"; false; }
   grep -qx "sudo $BATS_TEST_TMPDIR/brew/bin/nmap -sn -PR 172.31.1.0/24" "$HOME/sudo-run"
   [[ "$output" == *"\$ sudo $BATS_TEST_TMPDIR/brew/bin/nmap -sn -PR 172.31.1.0/24"* ]]
-  f="$XDG_STATE_HOME/cim/sites/sg/discovered.yml"
+  f="$XDG_STATE_HOME/anfs/tools/cim/sites/sg/discovered.yml"
   [ "$(yq '.all.children.unknown.hosts.host_172_31_1_5.discovered_mac' "$f")" = "52:54:00:AA:BB:01" ]
   [ "$(yq '.all.children.unknown.hosts.host_172_31_1_5.discovered_local' "$f")" = true ]
   [ "$(yq '.all.hosts.node2.discovered_local // "none"' "$f")" = none ]
@@ -1273,7 +1273,7 @@ SH
 @test "device discover: a scan that fails leaves discovered.yml as it was" {
   sg_site
   discover
-  f="$XDG_STATE_HOME/cim/sites/sg/discovered.yml"
+  f="$XDG_STATE_HOME/anfs/tools/cim/sites/sg/discovered.yml"
   before="$(cat "$f")"
   net_stubs
   STUB_NMAP_RC=1 run "$CIM" device discover --site sg
@@ -1297,7 +1297,7 @@ SH
   } > "$BATS_TEST_TMPDIR/scan.txt"
   run "$CIM" device discover --site sg --from "$BATS_TEST_TMPDIR/scan.txt"
   [ "$status" -eq 0 ] || { echo "$output"; false; }
-  f="$XDG_STATE_HOME/cim/sites/sg/discovered.yml"
+  f="$XDG_STATE_HOME/anfs/tools/cim/sites/sg/discovered.yml"
   [ "$(yq '.all.children.unknown.hosts.host_172_31_1_5.discovered_mac' "$f")" = "52:54:00:AA:BB:01" ]
   [ "$(yq '.all.children.unknown.hosts.host_172_31_1_5.discovered_name' "$f")" = node9 ]
   # declared by that MAC, it is known by its name
@@ -1589,14 +1589,14 @@ SH
   run "$CIM" device enroll node2 -y
   [ "$status" -eq 77 ]
   [[ "$output" == *"has no key"* ]]
-  mkdir -p "$XDG_DATA_HOME/cim/sites/sg/ssh" "$SITES/sg/ssh"
-  ssh-keygen -q -t ed25519 -N "" -f "$XDG_DATA_HOME/cim/sites/sg/ssh/id_ed25519"
+  mkdir -p "$XDG_DATA_HOME/anfs/tools/cim/sites/sg/ssh" "$SITES/sg/ssh"
+  ssh-keygen -q -t ed25519 -N "" -f "$XDG_DATA_HOME/anfs/tools/cim/sites/sg/ssh/id_ed25519"
   echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOtheroperatorkeyonlyxxxxxxxxxxxxxxxxxxxxxx other" > "$SITES/sg/ssh/authorized_keys"
   run "$CIM" device enroll node2 -y
   [ "$status" -eq 1 ]
   [[ "$output" == *"lock itself out"* ]]
   [ ! -e "$HOME/ansible-run" ]
-  cat "$XDG_DATA_HOME/cim/sites/sg/ssh/id_ed25519.pub" >> "$SITES/sg/ssh/authorized_keys"
+  cat "$XDG_DATA_HOME/anfs/tools/cim/sites/sg/ssh/id_ed25519.pub" >> "$SITES/sg/ssh/authorized_keys"
   run "$CIM" device enroll node9 -y
   [ "$status" -eq 1 ]
   yq -i '.all.hosts.kvm2 = {"mac_address": "30:52:53:0E:90:B6", "target_ip": "172.31.1.22", "role": "kvm", "os": "jetkvm"}' "$SITES/sg/inventory/hosts.yml"
@@ -1612,9 +1612,9 @@ SH
   run "$CIM" device enroll kvm1 nas1 -y
   [[ "$output" == *'$ ansible-playbook -i '* && "$output" == *"enroll.yml -l kvm1,nas1"* ]]
   args="$(grep '^ARG ' "$HOME/ansible-run" | cut -c5- | paste -sd' ')"
-  [[ "$args" == "-i $SITES/sg/inventory -i $XDG_STATE_HOME/cim/sites/sg/discovered.yml "*"/ansible/playbooks/enroll.yml -l kvm1,nas1" ]]
+  [[ "$args" == "-i $SITES/sg/inventory -i $XDG_STATE_HOME/anfs/tools/cim/sites/sg/discovered.yml "*"/ansible/playbooks/enroll.yml -l kvm1,nas1" ]]
   grep -q "^ENV ANSIBLE_CONFIG=.*/lib/cim/ansible/ansible.cfg" "$HOME/ansible-run"
-  grep -q "^ENV ANSIBLE_COLLECTIONS_PATH=$XDG_DATA_HOME/cim/collections" "$HOME/ansible-run"
+  grep -q "^ENV ANSIBLE_COLLECTIONS_PATH=$XDG_DATA_HOME/anfs/tools/cim/collections" "$HOME/ansible-run"
   # kvm1 passed: a host; nas1 did not: still a device
   grep -q '^enrolled [0-9]* [0-9a-f]\{16\}$' "$(STATE_SG)/entries/hosts/kvm1.state"
   [ ! -e "$(STATE_SG)/entries/hosts/nas1.state" ]
@@ -1659,7 +1659,7 @@ SH
   [[ "$output" == *"First contact is by hand, once, in its web UI"* ]]
   [[ "$output" == *"https://172.31.1.161 (log in as truenas_admin)"* ]]
   [[ "$output" == *"Allow all sudo commands with no password"* ]]
-  [[ "$output" == *"$(awk '{ print $2 }' "$XDG_DATA_HOME/cim/sites/sg/ssh/id_ed25519.pub")"* ]]
+  [[ "$output" == *"$(awk '{ print $2 }' "$XDG_DATA_HOME/anfs/tools/cim/sites/sg/ssh/id_ed25519.pub")"* ]]
   [[ "$output" == *"Then run cim device enroll nas1 again"* ]]
   grep -q 'truenas_admin@172.31.1.161 true' "$HOME/ssh-run"
   [ ! -e "$HOME/ansible-run" ]
@@ -1840,7 +1840,7 @@ YAML
   sg_site
   printf 'automation_user: ansible\n' >> "$SITES/sg/inventory/group_vars/all.yml"
   discover
-  c="$XDG_STATE_HOME/cim/sites/sg/ssh/config"
+  c="$XDG_STATE_HOME/anfs/tools/cim/sites/sg/ssh/config"
   [ -f "$c" ]
   grep -q '^Host node2.sg node2.sg.rws.internal$' "$c"
   grep -A2 '^Host node2.sg ' "$c" | grep -q 'HostName 172.31.1.41'      # where it is now
@@ -1857,7 +1857,7 @@ YAML
   grep -q '^Host node4.sg ' "$c"
   # where 05-cim.conf's include reads it
   inc="$(sed -n 's/^Include //p' "$BATS_TEST_DIRNAME/../home/.ssh/config.d/05-cim.conf")"
-  [ "$inc" = "~/.local/state/cim/sites/*/ssh/config" ]
+  [ "$inc" = "~/.local/state/anfs/tools/cim/sites/*/ssh/config" ]
   compgen -G "$HOME/${inc#\~/}" | grep -qx "$c"
   grep -q "Included by ~/.ssh/config.d/05-cim.conf" "$c"
   grep -q "(cim site agent)" "$c"
@@ -1865,7 +1865,7 @@ YAML
 
 @test "an old discovery is run again first; live, that is sudo nmap, which needs a terminal" {
   ready_site
-  touch -d '2 hours ago' "$XDG_STATE_HOME/cim/sites/sg/discovered.yml"
+  touch -d '2 hours ago' "$XDG_STATE_HOME/anfs/tools/cim/sites/sg/discovered.yml"
   mkdir -p "$BATS_TEST_TMPDIR/bin"
   printf '#!/bin/sh\n[ "$1" = -n ] && exit 1\nexit 0\n' > "$BATS_TEST_TMPDIR/bin/sudo"
   chmod +x "$BATS_TEST_TMPDIR/bin/sudo"
@@ -1933,7 +1933,7 @@ YAML
   run "$CIM" host ls
   [[ "$output" == *$'kvm1\tfailed\tcim device enroll kvm1'* ]]
   # not on the LAN: missing
-  yq -i 'del(.all.hosts.kvm1)' "$XDG_STATE_HOME/cim/sites/sg/discovered.yml"
+  yq -i 'del(.all.hosts.kvm1)' "$XDG_STATE_HOME/anfs/tools/cim/sites/sg/discovered.yml"
   run "$CIM" host ls
   [[ "$output" == *$'kvm1\tmissing\tcim device discover'* ]]
 }
@@ -2003,7 +2003,7 @@ YAML
   enrolled node2
   printf '#!/bin/sh\necho "WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!" >&2\nexit 255\n' > "$STUBS/ssh"
   run "$CIM" host ls
-  [[ "$output" == *$'node2\tfailed\tssh-keygen -f ~/.local/state/cim/sites/sg/ssh/known_hosts -R 172.31.1.41\t'* ]]
+  [[ "$output" == *$'node2\tfailed\tssh-keygen -f ~/.local/state/anfs/tools/cim/sites/sg/ssh/known_hosts -R 172.31.1.41\t'* ]]
   run "$CIM" host show node2
   [[ "$output" == *"Next: ssh-keygen -f"*"-R 172.31.1.41 (its host key changed: reinstalled? then cim device enroll node2)"* ]]
   run "$CIM" host show kvm1
@@ -2018,17 +2018,17 @@ YAML
   sg_site
   discover
   enrolled node2
-  mkdir -p "$XDG_STATE_HOME/cim/sites/sg"
+  mkdir -p "$XDG_STATE_HOME/anfs/tools/cim/sites/sg"
   run "$CIM" host show node2
   [ "$status" -eq 0 ]
   [[ "${lines[0]}" == "Name: node2" && "$output" == *"FQDN: node2.sg.rws.internal"* && "$output" == *"Current: 172.31.1.41"* && "$output" == *"-l node2"* ]]
   [[ "$output" == *"Status: enrolled (enrolled; no apply has passed since)"* && "$output" == *"Next: cim host apply node2"* ]]
   [[ "$output" != *"Updated:"* ]]                                   # never updated: left out
-  [[ "$output" == *"Record file: ~/.local/state/cim/sites/sg/entries/hosts/node2.state"* && "$output" == *"  - enrolled "*" ago: test"* ]]
-  [[ "$output" == *"Log: ~/.local/state/cim/sites/sg/logs/hosts/node2.log (cim host log node2)"* ]]
-  [[ "$output" == *"CIM_STATE=~/.local/state/cim/sites/sg ANSIBLE_CONFIG="*"/lib/cim/ansible/ansible.cfg"* ]]
-  [[ "$output" == *"ANSIBLE_COLLECTIONS_PATH=~/.local/share/cim/collections ~/.local/share/cim/venv/bin/ansible-playbook"* ]]
-  [[ "$output" == *"-i ~/sites/sg/inventory -i ~/.local/state/cim/sites/sg/discovered.yml "*"/playbooks/site.yml -l node2"* ]]
+  [[ "$output" == *"Record file: ~/.local/state/anfs/tools/cim/sites/sg/entries/hosts/node2.state"* && "$output" == *"  - enrolled "*" ago: test"* ]]
+  [[ "$output" == *"Log: ~/.local/state/anfs/tools/cim/sites/sg/logs/hosts/node2.log (cim host log node2)"* ]]
+  [[ "$output" == *"CIM_STATE=~/.local/state/anfs/tools/cim/sites/sg ANSIBLE_CONFIG="*"/lib/cim/ansible/ansible.cfg"* ]]
+  [[ "$output" == *"ANSIBLE_COLLECTIONS_PATH=~/.local/share/anfs/tools/cim/collections ~/.local/share/anfs/tools/cim/venv/bin/ansible-playbook"* ]]
+  [[ "$output" == *"-i ~/sites/sg/inventory -i ~/.local/state/anfs/tools/cim/sites/sg/discovered.yml "*"/playbooks/site.yml -l node2"* ]]
   run env -u ANFS_TABLE "$CIM" host show node2 --json
   [ "$(echo "$output" | yq -p json .storage)" = 172.31.2.102 ]
   [ "$(echo "$output" | yq -p json .host)" = node2 ]
@@ -2072,7 +2072,7 @@ YAML
   run "$CIM" site agent
   [ "$status" -eq 0 ] || { echo "$output"; false; }
   discover
-  c="$XDG_STATE_HOME/cim/sites/sg/ssh/config" pub="$XDG_STATE_HOME/cim/sites/sg/ssh/site.pub"
+  c="$XDG_STATE_HOME/anfs/tools/cim/sites/sg/ssh/config" pub="$XDG_STATE_HOME/anfs/tools/cim/sites/sg/ssh/site.pub"
   # the real ssh, not setup's stand-in: -G connects nowhere, and the run below goes to 127.0.0.1:1
   local ssh="" p
   for p in $(type -aP ssh); do [[ "$p" == "$STUBS"/* ]] || { ssh="$p"; break; }; done
@@ -2196,7 +2196,7 @@ YAML
   grep -q 'TASK \[Ignored failure\]' "$run_log"
   k="$(STATE_SG)/logs/hosts/kvm1.log" n="$(STATE_SG)/logs/hosts/node2.log"
   # a header, the host's tasks and results only, its result line
-  head -1 "$k" | grep -q "^== [0-9-]* [0-9:]* · cim host apply kvm1 node2 -y · run ~/.local/state/cim/sites/sg/logs/runs/[0-9-]*-apply-hosts-kvm1-node2.log$"
+  head -1 "$k" | grep -q "^== [0-9-]* [0-9:]* · cim host apply kvm1 node2 -y · run ~/.local/state/anfs/tools/cim/sites/sg/logs/runs/[0-9-]*-apply-hosts-kvm1-node2.log$"
   [ "$(tail -1 "$k")" = "== failed · ok=4 changed=1 unreachable=0 failed=1 skipped=0 rescued=0 ignored=0" ]
   [ "$(tail -1 "$n")" = "== passed · ok=5 changed=1 unreachable=0 failed=0 skipped=0 rescued=0 ignored=1" ]
   ! grep -q 'node2' <(sed 1d "$k" | grep -v '^included: ')
@@ -2235,7 +2235,7 @@ EOF
   STUB_OUTPUT= run "$CIM" host plan node2
   [ "$status" -eq 0 ]
   ! grep -q 'cim host plan' "$n"
-  ls "$HOME"/.cache/cim/sites/sg/logs/runs/*-plan-hosts-node2.log >/dev/null
+  ls "$HOME"/.cache/anfs/tools/cim/sites/sg/logs/runs/*-plan-hosts-node2.log >/dev/null
   [ "$(grep -c '^== [0-9]' "$k")" -eq 1 ]
 }
 
@@ -2253,7 +2253,7 @@ EOF
   [ "$status" -eq 0 ]
   grep -A1 -x 'Failed runs:' <<< "$output" | grep -qx '  - apply'
   grep -A1 -x 'Failed tasks:' <<< "$output" | grep -qxF '  - TASK [Assert on kvm1]'
-  grep -qE '^Failed run: ~/.local/state/cim/sites/sg/logs/runs/.*-apply-hosts-kvm1-node2\.log \(cim host log kvm1 --failed\)$' <<< "$output"
+  grep -qE '^Failed run: ~/.local/state/anfs/tools/cim/sites/sg/logs/runs/.*-apply-hosts-kvm1-node2\.log \(cim host log kvm1 --failed\)$' <<< "$output"
   [[ "$output" != *"TASK [Ignored failure]"* ]]
   run env -u ANFS_TABLE "$CIM" host show kvm1 --json
   [ "$(echo "$output" | yq -p json -o json -I0 .failed_tasks)" = '["TASK [Assert on kvm1]"]' ]
@@ -2318,18 +2318,18 @@ EOF
   run "$CIM" device enroll kvm1 -y
   [ "$status" -eq 0 ]
   [ "$(grep -c '^KEY ' "$HOME/ansible-run")" -eq 1 ]
-  fp="$(ssh-keygen -lf "$XDG_DATA_HOME/cim/sites/sg/ssh/id_ed25519.pub" | awk '{ print $2 }')"
+  fp="$(ssh-keygen -lf "$XDG_DATA_HOME/anfs/tools/cim/sites/sg/ssh/id_ed25519.pub" | awk '{ print $2 }')"
   grep -q "^KEY .*$fp" "$HOME/ansible-run"
-  grep -q "^ENV ANSIBLE_SSH_COMMON_ARGS=-o IdentitiesOnly=yes -o UserKnownHostsFile=$XDG_STATE_HOME/cim/sites/sg/ssh/known_hosts -o BatchMode=yes$" "$HOME/ansible-run"
+  grep -q "^ENV ANSIBLE_SSH_COMMON_ARGS=-o IdentitiesOnly=yes -o UserKnownHostsFile=$XDG_STATE_HOME/anfs/tools/cim/sites/sg/ssh/known_hosts -o BatchMode=yes$" "$HOME/ansible-run"
   pub="$(sed -n 's/^ENV ANSIBLE_PRIVATE_KEY_FILE=//p' "$HOME/ansible-run")"
-  [ "$(awk '{ print $2 }' "$pub")" = "$(awk '{ print $2 }' "$XDG_DATA_HOME/cim/sites/sg/ssh/id_ed25519.pub")" ]
+  [ "$(awk '{ print $2 }' "$pub")" = "$(awk '{ print $2 }' "$XDG_DATA_HOME/anfs/tools/cim/sites/sg/ssh/id_ed25519.pub")" ]
   ! grep -q 'PRIVATE KEY' "$pub"
   # the site's agent, still there after the run, with the key, its files runtime
   [ -S "$CIM_RUNTIME_DIR/sites/sg/agent.sock" ]
   SSH_AUTH_SOCK="$CIM_RUNTIME_DIR/sites/sg/agent.sock" ssh-add -l | grep -q "$fp"
-  [ ! -e "$XDG_STATE_HOME/cim/sites/sg/ssh/agent.sock" ]
+  [ ! -e "$XDG_STATE_HOME/anfs/tools/cim/sites/sg/ssh/agent.sock" ]
   [ "$(stat -c %a "$CIM_RUNTIME_DIR/sites/sg")" = 700 ]
-  grep -q "IdentityAgent $CIM_RUNTIME_DIR/sites/sg/agent.sock" "$XDG_STATE_HOME/cim/sites/sg/ssh/config"
+  grep -q "IdentityAgent $CIM_RUNTIME_DIR/sites/sg/agent.sock" "$XDG_STATE_HOME/anfs/tools/cim/sites/sg/ssh/config"
   CIM_RUNTIME_DIR="/tmp/cim-$(id -u)" run "$CIM" device enroll kvm1 -y
   [ "$status" -eq 1 ]
   [[ "$output" == *"refusing /tmp/cim-$(id -u) under a test"* ]]
@@ -2347,7 +2347,7 @@ EOF
   STUB_SSH_OK=172.31.1.21 run "$CIM" device enroll kvm1 -y
   [ "$status" -eq 0 ]
   grep -q "^KEY .*$(ssh-keygen -lf "$HOME/envkey.pub" | awk '{ print $2 }')" "$HOME/ansible-run"
-  ! grep -rq 'PRIVATE KEY' "$XDG_STATE_HOME/cim"
+  ! grep -rq 'PRIVATE KEY' "$XDG_STATE_HOME/anfs/tools/cim"
 }
 
 @test "a run's agent: another key in it (the site key changed) is replaced by the site's" {
@@ -2360,7 +2360,7 @@ EOF
   STUB_SSH_OK=172.31.1.21 run "$CIM" device enroll kvm1 -y
   [ "$status" -eq 0 ]
   [ "$(SSH_AUTH_SOCK="$sock" ssh-add -l | grep -c .)" -eq 1 ]
-  SSH_AUTH_SOCK="$sock" ssh-add -l | grep -q "$(ssh-keygen -lf "$XDG_DATA_HOME/cim/sites/sg/ssh/id_ed25519.pub" | awk '{ print $2 }')"
+  SSH_AUTH_SOCK="$sock" ssh-add -l | grep -q "$(ssh-keygen -lf "$XDG_DATA_HOME/anfs/tools/cim/sites/sg/ssh/id_ed25519.pub" | awk '{ print $2 }')"
 }
 
 @test "the run is logged in the site's run logs with its command and exit, and ansible-playbook's status is cim's" {
@@ -2443,7 +2443,7 @@ EOF
   # the stack tools the play runs (pikvm) get the site key only
   grep -q '^ENV PIKVM_SSH_OPTS=-o IdentitiesOnly=yes -o IdentityFile=.*/site.pub' "$HOME/ansible-run"
   # the media role's staging is the site's state, not its repo
-  grep -qx "ENV CIM_STATE=$XDG_STATE_HOME/cim/sites/sg" "$HOME/ansible-run"
+  grep -qx "ENV CIM_STATE=$XDG_STATE_HOME/anfs/tools/cim/sites/sg" "$HOME/ansible-run"
   ! grep -qx 'ARG --tags' "$HOME/ansible-run"
   run "$CIM" media apply --boot-config -y
   [ "$status" -eq 0 ]
@@ -2858,8 +2858,8 @@ EOF
   ! grep -q '^apply' "$STUB_LOG"
   [ ! -e "$(STATE_SG)/entries/network" ]
   # the plan is kept in cim's cache, with what it was made from; nothing in the state
-  [ -f "$HOME/.cache/cim/sites/sg/tofu/network/router/tfplan" ]
-  [ "$(cut -d' ' -f2- "$HOME/.cache/cim/sites/sg/tofu/network/router/tfplan.fp")" = "1 0 0" ]
+  [ -f "$HOME/.cache/anfs/tools/cim/sites/sg/tofu/network/router/tfplan" ]
+  [ "$(cut -d' ' -f2- "$HOME/.cache/anfs/tools/cim/sites/sg/tofu/network/router/tfplan.fp")" = "1 0 0" ]
   # in the state, only what tofu's state lock leaves (plan_tofu_owns): no file
   [ -z "$(find "$(STATE_SG)/tofu" -type f)" ]
   grep -qx 'plan -input=false -out=tfplan' "$STUB_LOG"
@@ -2897,8 +2897,8 @@ EOF
   ! grep -q '^plan' "$STUB_LOG"
   # applied where it was made (the cache's run directory), then gone; what it put on the LAN
   # kept in the state's
-  [ -f "$HOME/.cache/cim/sites/sg/tofu/network/router/applied" ]
-  [ ! -e "$HOME/.cache/cim/sites/sg/tofu/network/router/tfplan" ]
+  [ -f "$HOME/.cache/anfs/tools/cim/sites/sg/tofu/network/router/applied" ]
+  [ ! -e "$HOME/.cache/anfs/tools/cim/sites/sg/tofu/network/router/tfplan" ]
   [ ! -e "$(STATE_SG)/tofu/network/router/tfplan" ]
   [ "$(yq -r '.hosts.vyos1.address' "$(STATE_SG)/tofu/network/router/lan_hosts.yml")" = 172.31.1.41 ]
   # applied, the state moved: the next apply plans again
@@ -3205,7 +3205,7 @@ router_wd() {
   [ "$(yq -r '.proxmox.insecure' "$wd/proxmox.auto.tfvars.json")" = false ]
   run "$CIM" network show router
   [[ "$output" == *"Definition: ~/sites/sg/network.yml (router)"* ]]
-  [[ "$output" == *'PROXMOX_VE_API_TOKEN=${CIM_PROXMOX_API_TOKEN:-$(cat ~/.local/state/cim/sites/sg/secrets/cluster/proxmox-api-token)} mise x opentofu@'*"-chdir=~/.local/state/cim/sites/sg/tofu/network/router plan"* ]]
+  [[ "$output" == *'PROXMOX_VE_API_TOKEN=${CIM_PROXMOX_API_TOKEN:-$(cat ~/.local/state/anfs/tools/cim/sites/sg/secrets/cluster/proxmox-api-token)} mise x opentofu@'*"-chdir=~/.local/state/anfs/tools/cim/sites/sg/tofu/network/router plan"* ]]
   run env -u ANFS_TABLE "$CIM" service show telemetry --json
   [ "$(yq -p=json -r .entry <<< "$output")" = telemetry ]
   [ "$(yq -p=json -r .definition <<< "$output")" = "$SITES/sg/services.yml" ]
@@ -3236,7 +3236,7 @@ router_wd() {
   sed -i 's|^echo "${args\[\*\]}" >> "$STUB_LOG"$|&\necho "TOKEN ${PROXMOX_VE_API_TOKEN:-}" >> "$STUB_LOG"|' "$STUBS/tofu"
   run "$CIM" service plan telemetry
   [ "$status" -eq 69 ]
-  [[ "$output" == *"no API token for the cluster: cim cluster apply makes cim's own (~/.local/state/cim/sites/sg/secrets/cluster/proxmox-api-token), or set CIM_PROXMOX_API_TOKEN"* ]]
+  [[ "$output" == *"no API token for the cluster: cim cluster apply makes cim's own (~/.local/state/anfs/tools/cim/sites/sg/secrets/cluster/proxmox-api-token), or set CIM_PROXMOX_API_TOKEN"* ]]
   CIM_PROXMOX_API_TOKEN='cim@pve!t=x' run "$CIM" service plan telemetry
   [ "$status" -eq 0 ]
   grep -q '^init -input=false -backend-config=backend.hcl' "$STUB_LOG"
@@ -3256,7 +3256,7 @@ router_wd() {
   ! grep -q 'TOKEN cim@pve!cim' "$STUB_LOG"
   # how to run it by hand says where the token is, not what
   run "$CIM" service show telemetry
-  [[ "$output" == *'PROXMOX_VE_API_TOKEN=${CIM_PROXMOX_API_TOKEN:-$(cat ~/.local/state/cim/sites/sg/secrets/cluster/proxmox-api-token)} mise x opentofu@'* ]]
+  [[ "$output" == *'PROXMOX_VE_API_TOKEN=${CIM_PROXMOX_API_TOKEN:-$(cat ~/.local/state/anfs/tools/cim/sites/sg/secrets/cluster/proxmox-api-token)} mise x opentofu@'* ]]
   [[ "$output" != *0f1e2d* ]]
 }
 
@@ -3288,8 +3288,8 @@ router_wd() {
   [ "$status" -ne 0 ]
   [[ "$output" != *fake-0f1e2d3c* ]]
   [[ "$output" == *"token <PROXMOX_VE_API_TOKEN>, secret <PROXMOX_VE_API_SECRET>"* ]]
-  ! grep -rq fake-0f1e2d3c "$XDG_STATE_HOME/cim" 2>/dev/null
-  grep -rq "token <PROXMOX_VE_API_TOKEN>" "$XDG_STATE_HOME/cim"
+  ! grep -rq fake-0f1e2d3c "$XDG_STATE_HOME/anfs/tools/cim" 2>/dev/null
+  grep -rq "token <PROXMOX_VE_API_TOKEN>" "$XDG_STATE_HOME/anfs/tools/cim"
 }
 
 @test "a pair is applied one member at a time, the backup before the master, then the rest" {
@@ -3512,7 +3512,7 @@ router_wd() {
   [[ "$output" == *$'hosts\tenrolled\t1 hosts: 1 enrolled (kvm1)\tcim host apply kvm1'* ]]
   [[ "$output" == *"next: cim host apply kvm1"* ]]
   # an old discovery comes before the layers
-  touch -d '2 hours ago' "$XDG_STATE_HOME/cim/sites/sg/discovered.yml"
+  touch -d '2 hours ago' "$XDG_STATE_HOME/anfs/tools/cim/sites/sg/discovered.yml"
   STUB_SSH_OK=172.31.1.21 run "$CIM" status
   [[ "$output" == *"next: cim device discover (the discovery is 2 h old)"* ]]
 }
@@ -3594,7 +3594,7 @@ router_wd() {
   [ "$(echo "$output" | yq -p json '.layers[0].next')" = "cim device define node3 -i" ]
   # node1 alone, with no MAC: its next has a placeholder, the command all the same
   yq -i 'del(.all.hosts.gw1) | del(.all.hosts.kvm1) | del(.all.hosts.nas1) | del(.all.hosts.node2) | del(.all.hosts.node3)' "$SITES/sg/inventory/hosts.yml"
-  yq -i 'del(.all.children)' "$XDG_STATE_HOME/cim/sites/sg/discovered.yml"
+  yq -i 'del(.all.children)' "$XDG_STATE_HOME/anfs/tools/cim/sites/sg/discovered.yml"
   run env -u ANFS_TABLE "$CIM" status --json
   [ "$(echo "$output" | yq -p json .next)" = "cim device define <MAC> node1" ]
   run "$CIM" status
@@ -3611,9 +3611,9 @@ router_wd() {
   [[ "$output" == *$'venv\twould be made'* && "$output" == *$'collections\twould be installed'* ]]
   [[ "$output" == *$'tofu\tok\tOpenTofu v1.13.9 (stand-in)'* && "$output" == *$'plugins\twould be made'* ]]
   [[ "$output" != *$'\nkey\t'* ]]
-  [ ! -e "$XDG_DATA_HOME/cim/venv" ]
-  [ ! -e "$XDG_DATA_HOME/cim/plugins" ]
-  [ ! -e "$XDG_DATA_HOME/cim/sites/sg" ]
+  [ ! -e "$XDG_DATA_HOME/anfs/tools/cim/venv" ]
+  [ ! -e "$XDG_DATA_HOME/anfs/tools/cim/plugins" ]
+  [ ! -e "$XDG_DATA_HOME/anfs/tools/cim/sites/sg" ]
 }
 
 # The venv the Ansible checks run with: CIM_TEST_VENV (and CIM_TEST_COLLECTIONS), else the one
@@ -3621,7 +3621,7 @@ router_wd() {
 test_venv() {
   local home
   home="$(getent passwd "$(id -un)" | cut -d: -f6)"
-  REPLY="${CIM_TEST_VENV:-$home/.local/share/cim/venv}"
+  REPLY="${CIM_TEST_VENV:-$home/.local/share/anfs/tools/cim/venv}"
   TEST_COLLECTIONS="${CIM_TEST_COLLECTIONS:-$(dirname "$REPLY")/collections}"
 }
 
@@ -3838,7 +3838,7 @@ observed() {
   unset STUB_OBSERVED
   run "$CIM" cluster plan
   [[ "$output" == *"No changes."* ]]
-  [ ! -e "$HOME/.cache/cim/sites/sg/cluster/observed.json" ]
+  [ ! -e "$HOME/.cache/anfs/tools/cim/sites/sg/cluster/observed.json" ]
 }
 
 @test "cluster.yml is checked first: its name, and its links the site's networks, each once" {
@@ -3901,11 +3901,11 @@ observed() {
   discover
   printf 'name: sg\nmembers: [node2, node3]\nqdevice: kvm1\nstorage: {nas: nas1}\n' > "$SITES/sg/cluster.yml"
   export ANSIBLE_CONFIG="$ans/ansible.cfg" ANSIBLE_COLLECTIONS_PATH="$cols" PYTHONDONTWRITEBYTECODE=1
-  local -a argv=("$venv/bin/ansible-playbook" -i "$SITES/sg/inventory" -i "$XDG_STATE_HOME/cim/sites/sg/discovered.yml"
+  local -a argv=("$venv/bin/ansible-playbook" -i "$SITES/sg/inventory" -i "$XDG_STATE_HOME/anfs/tools/cim/sites/sg/discovered.yml"
     "$ans/playbooks/cluster.yml" -e "cluster_file=$SITES/sg/cluster.yml")
   # the members here, as this machine (no ssh, no sudo), in a check run: none is in a cluster, so
   # the compare says create, and leaves it for the plan; the members' checks are skipped
-  export CIM_STATE="$XDG_STATE_HOME/cim/sites/sg"
+  export CIM_STATE="$XDG_STATE_HOME/anfs/tools/cim/sites/sg"
   run "${argv[@]}" --check --diff -e ansible_connection=local -e ansible_become=false -e "ansible_python_interpreter=$(command -v python3)"
   [ "$status" -eq 0 ] || { echo "$output"; false; }
   [[ "$output" == *"every declared host is at its target address"* ]]
@@ -4032,7 +4032,7 @@ print("\n".join(g.cluster_guests_verify(dict(p, lines=[["+", "replicate x"]]), {
   [[ "${PL[0]}" == "+ cluster"*"replicate vm 100 (vyos1) from node2 to node3, every */5 (job 100-0)" ]]
   [[ "${PL[1]}" == "+ cluster"*"ha vm:100 (vyos1): restarted on another member from its replica" ]]
   [[ "$output" == *"Plan: 2 to create, 0 to change, 0 to destroy."* && "$output" == *"vm 120 (x) is on pve9"* ]]
-  [ -f "$HOME/.cache/cim/sites/sg/cluster/guests.json" ]
+  [ -f "$HOME/.cache/anfs/tools/cim/sites/sg/cluster/guests.json" ]
   # a job cim made and no longer declares: a - line; apply with no terminal and no -y is 64
   printf '%s\n' '{"lines": [["-", "replication 100-0 (guest 100 to node3): no longer declared"]], "notes": []}' > "$BATS_TEST_TMPDIR/guests.json"
   run "$CIM" cluster plan
@@ -4046,7 +4046,7 @@ print("\n".join(g.cluster_guests_verify(dict(p, lines=[["+", "replicate x"]]), {
   unset STUB_GUESTS
   run "$CIM" cluster plan
   [[ "$output" != *replicat* ]]
-  [ ! -e "$HOME/.cache/cim/sites/sg/cluster/guests.json" ]
+  [ ! -e "$HOME/.cache/anfs/tools/cim/sites/sg/cluster/guests.json" ]
 }
 
 @test "cluster.yml's replication and ha are checked first: a map, a quoted schedule, the guests' selectors; ha needs replication" {
@@ -4386,13 +4386,13 @@ YML
   [[ "$output" == *"Plan: 2 to create, 1 to change, 0 to destroy."* && "$output" == *"service nas: nfs share /mnt/tank/old is no longer declared"* ]]
   grep -q "kinds/truenas/playbook.yml" "$HOME/ansible-run" && grep -qx 'ARG --check' "$HOME/ansible-run"
   # a plan's run directory is in cim's cache; its secrets the state's, which a plan does not make
-  grep -qx "ARG entry_dir=$HOME/.cache/cim/sites/sg/runs/services/nas" "$HOME/ansible-run"
+  grep -qx "ARG entry_dir=$HOME/.cache/anfs/tools/cim/sites/sg/runs/services/nas" "$HOME/ansible-run"
   grep -qx "ARG secrets_dir=$(STATE_SG)/secrets/services/nas" "$HOME/ansible-run"
   grep -qx "ARG cluster_file=$SITES/sg/cluster.yml" "$HOME/ansible-run"
   [ ! -e "$(STATE_SG)/secrets/services/nas" ]
   # the run directory: the entry, its address a host of the site, the storage network
-  [ "$(yq -p=json -r '.address' "$HOME/.cache/cim/sites/sg/runs/services/nas/entry.json")" = nas1 ]
-  [ "$(yq -p=json -r '.storage.cidr + " " + .hosts.nas1' "$HOME/.cache/cim/sites/sg/runs/services/nas/site.json")" = "172.31.2.0/24 172.31.1.31" ]
+  [ "$(yq -p=json -r '.address' "$HOME/.cache/anfs/tools/cim/sites/sg/runs/services/nas/entry.json")" = nas1 ]
+  [ "$(yq -p=json -r '.storage.cidr + " " + .hosts.nas1' "$HOME/.cache/anfs/tools/cim/sites/sg/runs/services/nas/site.json")" = "172.31.2.0/24 172.31.1.31" ]
   # apply: no API token asked for; recorded; what it publishes
   run "$CIM" service apply nas -y
   [ "$status" -eq 0 ] || { echo "$output"; false; }
@@ -4497,7 +4497,7 @@ YML
   [ "$(grep -A1 -x 'ARG -e' "$HOME/ansible-run" | grep -c "^ARG @$(STATE_SG)/telemetry.json$")" -eq 1 ]
   [ "$(yq -p=json -o=json -I0 '.cim_telemetry | [.kind, .address, .vl_http_port]' "$(STATE_SG)/telemetry.json")" = '["pcm-telemetry","172.31.1.102",9428]' ]
   run "$CIM" host show node2
-  [[ "$output" == *"-e @~/.local/state/cim/sites/sg/telemetry.json "*"/playbooks/site.yml -l node2"* ]]
+  [[ "$output" == *"-e @~/.local/state/anfs/tools/cim/sites/sg/telemetry.json "*"/playbooks/site.yml -l node2"* ]]
 }
 
 # Whether each entry named is as its last apply recorded (its fingerprint now the record's): a line
@@ -4710,7 +4710,7 @@ print(json.dumps([c[2] for c in r["run"]]), len(r["notes"]))'
   [ "${#PL[@]}" -eq 2 ]
   [[ "${PL[0]}" == "+ cluster"*"metric server cim-otlp: OpenTelemetry to 172.31.1.102:4318/v1/metrics, every node's" ]]
   [[ "${PL[1]}" == "+ cluster"*"notification webhook cim-events: every notification to VictoriaLogs"* ]]
-  [ -f "$HOME/.cache/cim/sites/sg/cluster/telemetry.json" ]
+  [ -f "$HOME/.cache/anfs/tools/cim/sites/sg/cluster/telemetry.json" ]
   printf '%s\n' '{"lines": [["-", "metric server cim-otlp: the site'"'"'s telemetry is no longer pcm-telemetry"]], "notes": []}' > "$BATS_TEST_TMPDIR/telemetry.json"
   run "$CIM" cluster plan
   [[ "$output" == *"0 to create, 0 to change, 1 to destroy"* ]]
@@ -4720,7 +4720,7 @@ print(json.dumps([c[2] for c in r["run"]]), len(r["notes"]))'
   unset STUB_TELEMETRY
   run "$CIM" cluster plan
   [[ "$output" != *"metric server"* ]]
-  [ ! -e "$HOME/.cache/cim/sites/sg/cluster/telemetry.json" ]
+  [ ! -e "$HOME/.cache/anfs/tools/cim/sites/sg/cluster/telemetry.json" ]
 }
 
 @test "cluster plan: local storage's content types from the check run (anfs-gdchr); none to add, no line" {
@@ -4845,7 +4845,7 @@ YML
   [ "$(grep -A1 -x 'ARG -e' "$HOME/ansible-run" | grep -c "^ARG @$(STATE_SG)/nfs-shares.json$")" -eq 1 ]
   [ "$(yq -p=json -r '.cim_nfs_shares."nas/snapshots".server' "$(STATE_SG)/nfs-shares.json")" = 10.41.0.21 ]
   run "$CIM" host show node2
-  [[ "$output" == *"-e @~/.local/state/cim/sites/sg/nfs-shares.json "*"/playbooks/site.yml -l node2"* ]]
+  [[ "$output" == *"-e @~/.local/state/anfs/tools/cim/sites/sg/nfs-shares.json "*"/playbooks/site.yml -l node2"* ]]
   # none: {}
   printf '{}\n' > "$SITES/sg/services.yml"
   lib 'cim_site sg; cim_nfs_shares_json'
@@ -5202,7 +5202,7 @@ resolvers_vars() {
   plan_lines
   [[ "${PL[0]}" == "~ service telemetry"*"local.env: TELEMETRY_LISTEN=172.31.1.102" ]]
   grep -q "kinds/pcm-telemetry/playbook.yml" "$HOME/ansible-run"
-  [ "$(yq -p=json -o=json -I0 '.telemetry | [.kind, .address]' "$HOME/.cache/cim/sites/sg/runs/services/telemetry/site.json")" = '["pcm-telemetry","172.31.1.102"]' ]
+  [ "$(yq -p=json -o=json -I0 '.telemetry | [.kind, .address]' "$HOME/.cache/anfs/tools/cim/sites/sg/runs/services/telemetry/site.json")" = '["pcm-telemetry","172.31.1.102"]' ]
   run "$CIM" service apply telemetry -y
   [ "$status" -eq 0 ] || { echo "$output"; false; }
   run "$CIM" service test telemetry
@@ -5270,7 +5270,7 @@ case "\$1" in
   path) echo "$FAKE/def" ;;
   ps) if [ -f "$FAKE/up" ]; then echo '[{"service":"tempo"},{"service":"victoriametrics"},{"service":"victorialogs"},{"service":"otel-collector"},{"service":"grafana"}]'; else echo '[]'; fi ;;
   up) touch "$FAKE/up" ;;
-  exec) sed -n 's/^GRAFANA_ADMIN_PASSWORD=//p' "$HOME/.config/pcm/containers/telemetry/local.env" > "$FAKE/grafana-password" ;;
+  exec) sed -n 's/^GRAFANA_ADMIN_PASSWORD=//p' "$HOME/.config/anfs/tools/pcm/containers/telemetry/local.env" > "$FAKE/grafana-password" ;;
 esac
 SH
   chmod +x "$HOME/.local/bin/pcm"
@@ -5297,7 +5297,7 @@ YML
 
 @test "pcm-telemetry's play runs: local.env, the scrape file, pcm up, Grafana's password; idempotent; verify wants data from every host" {
   pcm_telemetry_play
-  local env="$HOME/.config/pcm/containers/telemetry/local.env" scrape="$HOME/.local/share/pcm/volumes/telemetry/scrape.d/cim-sg.yml"
+  local env="$HOME/.config/anfs/tools/pcm/containers/telemetry/local.env" scrape="$HOME/.local/share/anfs/tools/pcm/volumes/telemetry/scrape.d/cim-sg.yml"
   printf 'MY_OWN=kept\nVM_RETENTION=1d\n' > "$BATS_TEST_TMPDIR/person.env"
   mkdir -p "${env%/*}" && cp "$BATS_TEST_TMPDIR/person.env" "$env"
   # plan: what it would do, nothing done, no secret made
@@ -5368,7 +5368,7 @@ YML
 
 @test "pcm-telemetry's play: a router's members (lan_agents) are scraped, and verify wants their node_* and logs" {
   pcm_telemetry_play
-  local scrape="$HOME/.local/share/pcm/volumes/telemetry/scrape.d/cim-sg.yml"
+  local scrape="$HOME/.local/share/anfs/tools/pcm/volumes/telemetry/scrape.d/cim-sg.yml"
   printf '{"name": "sg", "hosts": {"node2": "127.0.0.1", "pve1": "10.40.0.11"}, "lan_agents": [{"name": "router1", "address": "172.31.1.41", "port": 9100, "entry": "network/router"}]}\n' > "$ENTRY/site.json"
   run "${PLAY[@]}" --check </dev/null
   [ "$status" -eq 0 ] || { echo "$output"; false; }
@@ -5441,7 +5441,7 @@ SH
 
 @test "pcm-telemetry's play, grafana.socket: local.env, serve.yml, tsm serve apply, the socket checked as root sees it, a token for the password" {
   pcm_telemetry_socket_play
-  local env="$HOME/.config/pcm/containers/telemetry/local.env" serve="$HOME/.config/tailscale/serve.yml"
+  local env="$HOME/.config/anfs/tools/pcm/containers/telemetry/local.env" serve="$HOME/.config/tailscale/serve.yml"
   local url=https://node2.example.ts.net/grafana/ token="$BATS_TEST_TMPDIR/secrets/grafana-token"
   mkdir -p "${serve%/*}"
   printf '# the ui\n443:\n  /: http://127.0.0.1:9292\n' > "$serve"
@@ -5588,10 +5588,10 @@ pcm_openbao_play() {
   ans="$CIM_LIB/ansible"
   FAKE="$BATS_TEST_TMPDIR/fake" ENTRY="$BATS_TEST_TMPDIR/entry" SNAPS="$BATS_TEST_TMPDIR/nas/snapshots"
   mkdir -p "$FAKE/def" "$ENTRY" "$SNAPS" "$HOME/.local/bin" "$BATS_TEST_TMPDIR/linger" "$BATS_TEST_TMPDIR/secrets" \
-    "$HOME/.local/share/pcm/volumes/openbao/state/tls"
+    "$HOME/.local/share/anfs/tools/pcm/volumes/openbao/state/tls"
   chmod 700 "$BATS_TEST_TMPDIR/secrets"
   touch "$BATS_TEST_TMPDIR/linger/$(id -un)"
-  cp "$BATS_TEST_DIRNAME/fixtures/openbao-tls/ca.pem" "$HOME/.local/share/pcm/volumes/openbao/state/tls/ca.pem"
+  cp "$BATS_TEST_DIRNAME/fixtures/openbao-tls/ca.pem" "$HOME/.local/share/anfs/tools/pcm/volumes/openbao/state/tls/ca.pem"
   python3 -B "$BATS_TEST_DIRNAME/fake-openbao.py" "$FAKE" >/dev/null 2>&1 3>&- &
   FAKE_PID=$!
   local i
@@ -5644,7 +5644,7 @@ YML
 
 @test "pcm-openbao's play runs: local.env, podman-restart, pcm up, TLS health; idempotent; verify wants NFS, a fresh snapshot and the drill" {
   pcm_openbao_play
-  local env="$HOME/.config/pcm/containers/openbao/local.env" port
+  local env="$HOME/.config/anfs/tools/pcm/containers/openbao/local.env" port
   port="$(cat "$FAKE/port")"
   mkdir -p "${env%/*}" && printf 'MY_OWN=kept\n' > "$env"
   # plan: what it would do, nothing done
@@ -5706,7 +5706,7 @@ YML
   run "${PLAY[@]}" </dev/null
   [ "$status" -eq 0 ] || { echo "$output"; false; }
   [ -d "$SNAPS/openbao" ] && [ "$(file_mode "$SNAPS/openbao")" = 700 ]
-  grep -qx "OPENBAO_SNAPSHOT_DIR=$SNAPS/openbao" "$HOME/.config/pcm/containers/openbao/local.env"
+  grep -qx "OPENBAO_SNAPSHOT_DIR=$SNAPS/openbao" "$HOME/.config/anfs/tools/pcm/containers/openbao/local.env"
   run "${PLAY[@]}" --check </dev/null
   [ "$(yq -p=json -o=json -I0 '.lines' "$ENTRY/plan.json")" = '[]' ]
 }
@@ -5754,11 +5754,11 @@ YML
   grep -q "kinds/pcm-dnsmasq/playbook.yml" "$HOME/ansible-run"
   # its run directory has the services and network entries; another kind's has none
   local wd
-  wd="$HOME/.cache/cim/sites/sg/runs/services/dns"
+  wd="$HOME/.cache/anfs/tools/cim/sites/sg/runs/services/dns"
   [ "$(yq -p=json -r '.services.openbao.names[0] + " " + .services.dns.listen + " " + (.network | keys | length | tostring) + " " + (.lan_hosts | length | tostring)' "$wd/entries.json")" = "vault 172.31.1.102 0 0" ]
   run "$CIM" service plan openbao
   [ "$status" -eq 0 ] || { echo "$output"; false; }
-  [ ! -e "$HOME/.cache/cim/sites/sg/runs/services/openbao/entries.json" ]
+  [ ! -e "$HOME/.cache/anfs/tools/cim/sites/sg/runs/services/openbao/entries.json" ]
   run "$CIM" service apply dns -y
   [ "$status" -eq 0 ] || { echo "$output"; false; }
   run "$CIM" service test dns
@@ -5856,7 +5856,7 @@ pcm_dnsmasq_play() {
   [[ -x "$venv/bin/ansible-playbook" ]] || skip "no cim venv at $venv (cim setup, or CIM_TEST_VENV)"
   ans="$CIM_LIB/ansible"
   FAKE="$BATS_TEST_TMPDIR/fake" ENTRY="$BATS_TEST_TMPDIR/entry"
-  CONF="${XDG_DATA_HOME:-$HOME/.local/share}/pcm/volumes/dnsmasq/dnsmasq.d/cim.conf"
+  CONF="${XDG_DATA_HOME:-$HOME/.local/share}/anfs/tools/pcm/volumes/dnsmasq/dnsmasq.d/cim.conf"
   mkdir -p "$FAKE/def" "$FAKE/sysctl.d" "$ENTRY" "$HOME/.local/bin" "$BATS_TEST_TMPDIR/linger" "$BATS_TEST_TMPDIR/secrets"
   chmod 700 "$BATS_TEST_TMPDIR/secrets"
   touch "$BATS_TEST_TMPDIR/linger/$(id -un)"
@@ -5917,7 +5917,7 @@ YML
 
 @test "pcm-dnsmasq's play runs: the sysctl, cim.conf, local.env, pcm up, the names answered; idempotent; a changed config restarts it; verify asks every name and an outside one" {
   pcm_dnsmasq_play
-  local env="$HOME/.config/pcm/containers/dnsmasq/local.env" me
+  local env="$HOME/.config/anfs/tools/pcm/containers/dnsmasq/local.env" me
   me="$(id -un)"
   mkdir -p "${env%/*}" && printf 'MY_OWN=kept\n' > "$env"
   # plan: what it would do, nothing done
@@ -6172,9 +6172,9 @@ site_files_cims() {
 site_files() {
   local f
   ( cd "$HOME" || exit 1
-    find .local/state .config sites .local/share/cim/sites \( -type f -o -type l \) -print 2>/dev/null | LC_ALL=C sort |
+    find .local/state .config sites .local/share/anfs/tools/cim/sites \( -type f -o -type l \) -print 2>/dev/null | LC_ALL=C sort |
       while IFS= read -r f; do printf '%s %s %s\n' "$(sha256sum < "$f" | cut -c1-16)" "$(stat -c %y "$f")" "$f"; done
-    find .local/state .config sites .local/share/cim/sites -type d -print 2>/dev/null | LC_ALL=C sort )
+    find .local/state .config sites .local/share/anfs/tools/cim/sites -type d -print 2>/dev/null | LC_ALL=C sort )
 }
 
 # SG's layers with a service of a playbook kind beside them (pcm-dnsmasq: its run directory has
@@ -6240,7 +6240,7 @@ YML
   [ "$status" -eq 0 ] && [ ! -e "$l" ]
   [ "$(site_files_cims)" = "$before" ]
   # what it made: in the site's cache, said in its help
-  c="$HOME/.cache/cim/sites/sg"
+  c="$HOME/.cache/anfs/tools/cim/sites/sg"
   ls "$c"/logs/runs/*-plan-hosts-*.log "$c"/logs/runs/*-network-router-plan.log "$c"/logs/runs/*-services-dns-plan.log >/dev/null
   [ -f "$c/tofu/network/router/tfplan" ] && [ -f "$c/tofu/network/router/main.tf" ]
   [ -f "$c/runs/services/dns/plan.json" ] && [ -f "$c/runs/services/dns/entries.json" ]
@@ -6250,7 +6250,7 @@ YML
   # its local state where an apply keeps it, the state's run directory
   grep -qx "path = \"$(STATE_SG)/tofu/network/router/terraform.tfstate\"" "$c/tofu/network/router/backend.hcl"
   run "$CIM" plan --help
-  [[ "$output" == *"Changes nothing"*"~/.cache/cim/sites/<site>"* ]]
+  [[ "$output" == *"Changes nothing"*"~/.cache/anfs/tools/cim/sites/<site>"* ]]
   # the plan's fingerprint is the one an apply's run directory gives
   lib 'cim_site sg
     for e in "network router" "services telemetry" "services dns"; do
@@ -6276,7 +6276,7 @@ YML
   [ "$status" -eq 0 ] || { echo "$output"; false; }
   [ "$(site_files_cims)" = "$before" ]
   # cim's cache taken away: a plan makes it again, apply plans again
-  rm -rf "$HOME/.cache/cim"
+  rm -rf "$HOME/.cache/anfs/tools/cim"
   : > "$STUB_LOG"
   run "$CIM" service apply telemetry -y
   [ "$status" -eq 0 ] || { echo "$output"; false; }
@@ -6426,7 +6426,7 @@ print([l for l in r["lines"] if l[0] == "~"][0][1])'
   [ "${#PL[@]}" -eq 2 ]
   [[ "${PL[0]}" == "+ cluster"*"user cim@pve: the API token's" ]]
   [[ "${PL[1]}" == "+ cluster"*"api token cim@pve!cim" ]]
-  [ -f "$HOME/.cache/cim/sites/sg/cluster/token.json" ]
+  [ -f "$HOME/.cache/anfs/tools/cim/sites/sg/cluster/token.json" ]
   printf '%s\n' '{"lines": [["-", "api token cim@pve!cim: its secret is not in cim'"'"'s state"], ["+", "api token cim@pve!cim"]], "notes": ["api token cim@pve!cim exists and cim keeps no secret for it"]}' > "$BATS_TEST_TMPDIR/token.json"
   run "$CIM" cluster plan
   [[ "$output" == *"1 to create, 0 to change, 1 to destroy"* ]]
@@ -6436,7 +6436,7 @@ print([l for l in r["lines"] if l[0] == "~"][0][1])'
   unset STUB_TOKEN
   run "$CIM" cluster plan
   [[ "$output" != *"api token"* ]]
-  [ ! -e "$HOME/.cache/cim/sites/sg/cluster/token.json" ]
+  [ ! -e "$HOME/.cache/anfs/tools/cim/sites/sg/cluster/token.json" ]
 }
 
 @test "cluster test: cim's API token authenticates, from here (GET /api2/json/version, its header on curl's stdin); none kept, refused or no answer fails" {
@@ -6456,7 +6456,7 @@ print([l for l in r["lines"] if l[0] == "~"][0][1])'
   token_file 'cim@pve!cim=stale'
   run "$CIM" cluster test
   [ "$status" -ne 0 ]
-  [[ "$output" == *"cim's API token is refused at https://pve.sg.rws.internal:8006/api2/json/version (401): take ~/.local/state/cim/sites/sg/secrets/cluster/proxmox-api-token away, then cim cluster apply makes it again"* ]]
+  [[ "$output" == *"cim's API token is refused at https://pve.sg.rws.internal:8006/api2/json/version (401): take ~/.local/state/anfs/tools/cim/sites/sg/secrets/cluster/proxmox-api-token away, then cim cluster apply makes it again"* ]]
   # no answer
   token_file
   STUB_API_DOWN=1 run "$CIM" cluster test
@@ -6466,7 +6466,7 @@ print([l for l in r["lines"] if l[0] == "~"][0][1])'
   rm "$(STATE_SG)/secrets/cluster/proxmox-api-token"
   run "$CIM" cluster test
   [ "$status" -ne 0 ]
-  [[ "$output" == *"cim's API token: none kept (~/.local/state/cim/sites/sg/secrets/cluster/proxmox-api-token): cim cluster apply makes it"* ]]
+  [[ "$output" == *"cim's API token: none kept (~/.local/state/anfs/tools/cim/sites/sg/secrets/cluster/proxmox-api-token): cim cluster apply makes it"* ]]
   # no cluster: not checked
   printf 'members: []\n' > "$SITES/sg/cluster.yml"
   : > "$HOME/curl-run"

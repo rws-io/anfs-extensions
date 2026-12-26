@@ -30,7 +30,7 @@
 #   nas:                          # a TrueNAS, adopted through its API (kinds/truenas/README.md)
 #     kind: truenas
 #     address: 10.40.0.20
-#     admin: {user: truenas_admin, password_file: ~/.local/state/pmm/installs/truenas/admin-password}
+#     admin: {user: truenas_admin, password_file: ~/.local/state/anfs/tools/pmm/installs/truenas/admin-password}
 #     storage_address: 10.41.0.20
 #     pool: {name: tank, layout: mirror, disks: [tank1, tank2]}
 #     shares:

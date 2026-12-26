@@ -43,7 +43,7 @@ resolver on another address (systemd-resolved's 127.0.0.53, libvirt's on a pmm n
    hosts layer's `roles/unprivileged_ports`, a drop-in `/etc/sysctl.d/60-cim-unprivileged-ports.conf`
    loaded with `sysctl -p` (sudo); a lower value already running is kept, never raised;
 4. `$PCM_VOLUMES_HOME/dnsmasq/dnsmasq.d/cim.conf`, the names and forwarders;
-5. `~/.config/pcm/containers/dnsmasq/local.env` (0600): `DNSMASQ_DNS_PORT`; a line of the
+5. `~/.config/anfs/tools/pcm/containers/dnsmasq/local.env` (0600): `DNSMASQ_DNS_PORT`; a line of the
    person's is kept;
 6. `pcm up dnsmasq` when it is not running; when it runs and `cim.conf`, `local.env` or the
    resource changed, `pcm down dnsmasq` then `pcm up` (dnsmasq reads its config at start alone);

@@ -27,7 +27,7 @@ the account cim runs as), with that account's pcm and stack source:
    automount's autofs lies under it; the path is looked into first, so it mounts), made (0700) when it is
    missing and its parent is the NFS mount: else plan and apply stop (not a directory) or note it
    (not NFS); verify fails;
-3. `~/.config/pcm/containers/openbao/local.env` (0600): `OPENBAO_LISTEN`, `OPENBAO_PORT`,
+3. `~/.config/anfs/tools/pcm/containers/openbao/local.env` (0600): `OPENBAO_LISTEN`, `OPENBAO_PORT`,
    `OPENBAO_TLS_SANS` (listen and `names`), `OPENBAO_SNAPSHOT_DIR`; a line of the person's is kept;
 4. `pcm up openbao` when local.env changed or a compose service is not running;
 5. `https://<listen>:<port>/v1/sys/health`, trusting the container's CA

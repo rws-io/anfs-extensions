@@ -31,9 +31,9 @@ media_export_clients: []
 # Where the image's data partition is mounted while the play writes to it (root's, gone after)
 media_mount: /run/cim-media
 # The plugin files rendered for the image (preseeds, ventoy.json): cim's state for the site, not
-# its repo. CIM_STATE is that directory (cim sets it for each run: ~/.local/state/cim/sites/<site>); a
+# its repo. CIM_STATE is that directory (cim sets it for each run: ~/.local/state/anfs/tools/cim/sites/<site>); a
 # run by hand without it gets the same default.
-media_state: "{{ lookup('ansible.builtin.env', 'CIM_STATE') | default(lookup('ansible.builtin.env', 'HOME') ~ '/.local/state/cim/sites/' ~ site_slug, true) }}"
+media_state: "{{ lookup('ansible.builtin.env', 'CIM_STATE') | default(lookup('ansible.builtin.env', 'HOME') ~ '/.local/state/anfs/tools/cim/sites/' ~ site_slug, true) }}"
 media_staging: "{{ media_state }}/media/ventoy"
 
 # A PiKVM's side: the mount point under kvmd's storage (named ventoy, so the image is
