@@ -1,4 +1,4 @@
-# cim validate site: each site's files against what cim makes of them, in the validate group's
+# cim site validate: each site's files against what cim makes of them, in the validate group's
 # rows (core's lib/anfs/validate.sh, anfs-g2buy; the group from bin/cim's CLI_VALIDATE_KINDS).
 # Static: the site's files alone (no ssh, no discovery, no records, no secrets). The rules are the
 # ones plan and apply refuse by, the same functions (cim_entries_problem, cim_entry_problem,
@@ -14,7 +14,7 @@
 #   <site>           network.yml  it reads as a map of <name>: {kind: ...} (services.yml the same)
 #   <site> <entry>   entry        cim_entry_problem: its name, a map, a kind cim makes
 
-# cim validate site [site|dir...]: the sites named (a name in CIM_SITES_DIR, or a site's
+# cim site validate [site|dir...]: the sites named (a name in CIM_SITES_DIR, or a site's
 # directory), else every site in CIM_SITES_DIR
 cli_validate_site() {
   local a d

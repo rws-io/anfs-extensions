@@ -35,7 +35,7 @@
 #             (a host whose last update failed alone:             NEXT cim host update <host>)
 #   missing   a host not on the LAN                               NEXT cim device discover
 #   blocked   the layer below is not ok                           NEXT - (the layer below's)
-#   invalid   a network or service entry cim cannot make          NEXT cim validate site <site>
+#   invalid   a network or service entry cim cannot make          NEXT cim site validate <site>
 #
 # The gate: a layer is applied only while every entry of the layer below is ok by its record
 # (cim_gate). It runs no check (that is test); an empty layer below blocks too, but for an

@@ -152,7 +152,7 @@ else the only site in `CIM_SITES_DIR`. Every list and `cim status` name it first
 | `cim service list\|show\|plan\|apply\|test\|destroy [ENTRY…]` | services.yml's entries |
 | `cim media list\|add\|rm\|apply\|test\|attach\|detach` | the boot media |
 | `cim kinds`, `cim setup` | the kinds network and service entries can be; this machine's toolchain |
-| `cim validate site [SITE…]` | the site's files, by the rules plan and apply refuse by (static: no ssh, no records): THING RULE STATUS DETAIL |
+| `cim site validate [SITE…]` | the site's files, by the rules plan and apply refuse by (static: no ssh, no records): THING RULE STATUS DETAIL |
 
 A noun's `plan`, `apply` and `test` take its entries by name (`cim host apply node2 node3`,
 `cim network apply router`); none is every entry. An unknown name is 64, listing what exists.
@@ -174,7 +174,7 @@ adds why after it, in brackets (`--json`: `next`, and `reason`).
 **STATUS** of a host: `enrolled` (no apply has passed since its enroll), `ok`, `changed`,
 `failed` (its last apply, verify or update failed, it is not at its target, or the key no longer
 logs in), `missing`. A cluster, network or service entry: `pending` (never applied), `ok`,
-`changed`, `failed`, `invalid` (an entry cim cannot make: its NEXT is `cim validate site <site>`,
+`changed`, `failed`, `invalid` (an entry cim cannot make: its NEXT is `cim site validate <site>`,
 which says why, with the file and line, before any plan). A passing enroll starts the host's
 record afresh.
 

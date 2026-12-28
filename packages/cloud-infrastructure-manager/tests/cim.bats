@@ -3165,7 +3165,7 @@ router_wd() {
   run "$CIM" network list
   [ "$status" -eq 0 ]
   [[ "$output" == *$'router\tpending\tcim network apply router'* ]]
-  [[ "$output" == *$'bad\tinvalid\tcim validate site sg'* ]]
+  [[ "$output" == *$'bad\tinvalid\tcim site validate sg'* ]]
   run "$CIM" service list
   [[ "$output" == *$'telemetry\tpending\tcim service apply telemetry'* ]]
   # ENTRY STATUS NEXT KIND APPLIED; patterns over ENTRY, the list flags
@@ -3173,7 +3173,7 @@ router_wd() {
   [ "${#lines[@]}" -eq 1 ]
   [ "${lines[0]}" = $'router\tpending\tcim network apply router\tvyos\t-' ]
   run --separate-stderr "$CIM" network ls --status=invalid --columns=entry,next
-  [ "${lines[0]}" = $'bad\tcim validate site sg' ]
+  [ "${lines[0]}" = $'bad\tcim site validate sg' ]
   ok_record network router
   run env -u ANFS_TABLE "$CIM" network list --json
   [[ "$(yq -p=json -r '.[] | select(.entry == "router") | .applied' <<< "$output")" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$ ]]
@@ -3350,41 +3350,41 @@ router_wd() {
   yq -i '.nokind = {"receiver": "bp1"} | .scalar = "vyos" | .Bad = {"kind": "vyos"}' "$SITES/sg/services.yml"
   run "$CIM" service list
   [ "$status" -eq 0 ]
-  [[ "$output" == *$'nokind\tinvalid\tcim validate site sg'* ]]
-  [[ "$output" == *$'scalar\tinvalid\tcim validate site sg'* ]]
-  [[ "$output" == *$'Bad\tinvalid\tcim validate site sg'* ]]
+  [[ "$output" == *$'nokind\tinvalid\tcim site validate sg'* ]]
+  [[ "$output" == *$'scalar\tinvalid\tcim site validate sg'* ]]
+  [[ "$output" == *$'Bad\tinvalid\tcim site validate sg'* ]]
   [[ "$output" == *$'telemetry\tpending\tcim service apply telemetry'* ]]
   run "$CIM" service show nokind
   [ "$status" -eq 0 ]
   [[ "$output" == *"services.yml: nokind names no kind"* ]]
   CIM_PROXMOX_API_TOKEN='cim@pve!t=x' run "$CIM" service plan scalar
   [ "$status" -eq 1 ]
-  [[ "$output" == *"scalar is not a map"* && "$output" == *"next: cim validate site sg"* ]]
+  [[ "$output" == *"scalar is not a map"* && "$output" == *"next: cim site validate sg"* ]]
   ! grep -q '^plan' "$STUB_LOG"
   printf 'router: {kind: vyos\n' > "$SITES/sg/network.yml"
   run "$CIM" network list
   [ "$status" -eq 1 ]
-  [[ "$output" == *"network.yml does not read as YAML"* && "$output" == *"next: cim validate site sg"* ]]
+  [[ "$output" == *"network.yml does not read as YAML"* && "$output" == *"next: cim site validate sg"* ]]
 }
 
-@test "validate site: the site's files by plan's and apply's rules, before any plan; static; the group's rows and exit" {
+@test "site validate: the site's files by plan's and apply's rules, before any plan; static; the group's rows and exit" {
   layered_site
   : > "$STUB_LOG"
-  run --separate-stderr "$CIM" validate site sg
+  run --separate-stderr "$CIM" site validate sg
   [ "$status" -eq 0 ] || { echo "$output $stderr"; false; }
   [[ "$output" == *$'sg\tsite.yml\tok\t'* && "$output" == *$'sg\tcluster.yml\tok\t'* ]]
   [[ "$output" == *$'sg network router\tentry\tok\ta vyos'* && "$output" == *$'sg service telemetry\tentry\tok\t'* ]]
-  # the default: every site; a site's directory too; the group's default subject
-  run --separate-stderr "$CIM" validate
+  # the default: every site; a site's directory too
+  run --separate-stderr "$CIM" site validate
   [ "$status" -eq 0 ]
   [[ "$output" == *$'sg network router\tentry\tok'* ]]
-  run --separate-stderr bash -c "cd '$SITES/sg' && '$CIM' validate site ."
+  run --separate-stderr bash -c "cd '$SITES/sg' && '$CIM' site validate ."
   [ "$status" -eq 0 ]
   [[ "$output" == *$'sg\tsite.yml\tok'* ]]
   # what a list says is invalid, and what plan and apply refuse, is a fail here, with its file and line
   yq -i '.nokind = {"receiver": "bp1"} | .Bad = {"kind": "vyos"}' "$SITES/sg/services.yml"
   printf 'name: "bad name!"\nmembers: [node2]\n' > "$SITES/sg/cluster.yml"
-  run --separate-stderr env -u ANFS_TABLE "$CIM" validate site sg --json
+  run --separate-stderr env -u ANFS_TABLE "$CIM" site validate sg --json
   [ "$status" -eq 1 ]
   [ "$(yq -p=json -r '.[] | select(.thing == "sg service nokind") | [.rule, .status, .field, .fix] | join(" ")' <<< "$output")" = "entry fail nokind cim kinds" ]
   [ "$(yq -p=json -r '.[] | select(.thing == "sg service nokind") | .detail' <<< "$output")" = "services.yml: nokind names no kind (cim kinds)" ]
@@ -3395,18 +3395,18 @@ router_wd() {
   # a file that does not read; no all.yml once entries need it
   printf 'router: {kind: vyos\n' > "$SITES/sg/network.yml"
   rm "$SITES/sg/inventory/group_vars/all.yml"
-  run --separate-stderr env -u ANFS_TABLE "$CIM" validate site sg --json
+  run --separate-stderr env -u ANFS_TABLE "$CIM" site validate sg --json
   [ "$status" -eq 1 ]
   [ "$(yq -p=json -r '.[] | select(.rule == "network.yml") | [.status, .detail] | join(" ")' <<< "$output")" = "fail network.yml does not read as YAML" ]
   [ "$(yq -p=json -r '.[] | select(.rule == "inventory") | .status' <<< "$output")" = fail ]
   # an unknown site, and a directory that is none
-  run --separate-stderr "$CIM" validate site nosuch "$BATS_TEST_TMPDIR"
+  run --separate-stderr "$CIM" site validate nosuch "$BATS_TEST_TMPDIR"
   [ "$status" -eq 1 ]
   [[ "$output" == *$'nosuch\tsite\tfail\tno site nosuch'* && "$output" == *$'\tsite\tfail\tno site.yml there'* ]]
   # static: no ssh, no tofu, no ansible, nothing recorded
   ! grep -q . "$STUB_LOG"
   [ ! -d "$(STATE_SG)/entries" ]
-  run "$CIM" help validate site
+  run "$CIM" help site validate
   [[ "$output" == *"before any plan"* && "$output" == *"Examples:"* ]]
 }
 
@@ -3550,7 +3550,7 @@ router_wd() {
   [[ "$output" == *$'services\tpending\ttelemetry\tcim service apply telemetry'* ]]
   yq -i '.bad = {"kind": "nope"}' "$SITES/sg/network.yml"
   run "$CIM" status
-  [[ "$output" == *$'network\tinvalid\trouter · bad\tcim validate site sg'* ]]
+  [[ "$output" == *$'network\tinvalid\trouter · bad\tcim site validate sg'* ]]
 }
 
 @test "status --json: one object, the site's own state, each layer with its counts, entries and next" {

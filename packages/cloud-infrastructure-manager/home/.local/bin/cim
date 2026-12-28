@@ -608,7 +608,7 @@ cli_cmd "media attach" "Present the image to a device, through the site's PiKVM
 
 pikvm msd connect --rw: read/write, or Ventoy's Linux side finds no CD." "${_site[@]}" --arg "device"
 cli_cmd "media detach" "Take the image away from the device it is presented to" "${_site[@]}"
-# The validate group (core's): cim validate site, the site's files (cmd/validate.sh)
+# The validate group (core's): cim site validate, the site's files (cmd/validate.sh)
 # shellcheck disable=SC2034 # read by cli.sh
 CLI_VALIDATE_KINDS=site
 CLI_VALIDATE_HELP[site]="A site's files against what cim makes of them, before any plan
@@ -620,9 +620,9 @@ a list says is invalid is said here, with its file and line. Static:
 the files alone (no ssh, no records, no secrets). The sites named (a
 name, or a site's directory), else every site in CIM_SITES_DIR."
 CLI_VALIDATE_ARG[site]="[site...]: A site (its name, or its directory)"
-CLI_VALIDATE_EXAMPLES[site]="cim validate site sg
-cim validate site .  # the site of this directory
-cim validate site --json"
+CLI_VALIDATE_EXAMPLES[site]="cim site validate sg
+cim site validate .  # the site of this directory
+cim site validate --json"
 ! declare -F anfs_config_declare >/dev/null || anfs_config_declare
 cli_standard
 

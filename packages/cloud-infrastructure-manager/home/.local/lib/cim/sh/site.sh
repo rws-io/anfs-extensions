@@ -101,15 +101,15 @@ cim_site() {
   esac
 }
 
-# The command that validates the site's files (cim validate site): the next a plan, an apply or a
+# The command that validates the site's files (cim site validate): the next a plan, an apply or a
 # list names for a file or an entry cim cannot make. By its name when CIM_SITES_DIR holds it, else
 # by its directory.
 cim_validate_site_cmd() {
   if [[ -n "${CIM_SITES_DIR:-}" && -f "$CIM_SITES_DIR/$SITE_NAME/$CIM_SITE_FILE" &&
         "$(cd "$CIM_SITES_DIR/$SITE_NAME" && pwd -P)" == "$SITE_DIR" ]]; then
-    printf 'cim validate site %s\n' "$SITE_NAME"
+    printf 'cim site validate %s\n' "$SITE_NAME"
   else
-    printf 'cim validate site %s\n' "$(anfs_display "$SITE_DIR")"
+    printf 'cim site validate %s\n' "$(anfs_display "$SITE_DIR")"
   fi
 }
 
