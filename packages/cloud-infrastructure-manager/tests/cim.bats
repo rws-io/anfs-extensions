@@ -16,8 +16,8 @@ setup() {
   local lib="${ANFS_TEST_LIB:-${ANFS_LIB:-$(a=$(command -v anfs) && a=$(readlink -f "$a") && echo "${a%/*/*}/lib/anfs")}}"
   [[ -f "$lib/bash.sh" && -f "$lib/table.sh" && -f "$lib/cli.sh" ]] || skip "anfs's libraries are not installed at $lib"
   mkdir -p "$BATS_TEST_TMPDIR/home/.local/lib"
-  ln -s "$(cd "$lib" && pwd -P)" "$BATS_TEST_TMPDIR/home/.local/lib/anfs"
-  export ANFS_LIB="$(cd -P "$BATS_TEST_TMPDIR/home/.local/lib/anfs" && pwd)"
+  ln -s "$(cd "$lib" && pwd -P)" "$BATS_TEST_TMPDIR/home/.anfs-lib"
+  export ANFS_LIB="$(cd -P "$BATS_TEST_TMPDIR/home/.anfs-lib" && pwd)"
   HOME=$(cd "$BATS_TEST_TMPDIR/home" && pwd -P)
   XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$HOME/.local/share"
   XDG_STATE_HOME="$HOME/.local/state" XDG_CACHE_HOME="$HOME/.cache"
@@ -174,7 +174,7 @@ keyed_site() {
 # The library, sourced into a bash of its own after anfs's, running <script>
 lib() {
   run bash -c 'set -euo pipefail
-    source "$HOME/.local/lib/anfs/bash.sh"; source "$HOME/.local/lib/anfs/paths.sh"
+    source "$HOME/.anfs-lib/bash.sh"; source "$HOME/.anfs-lib/paths.sh"
     source "$_ANFS_LIB_DIR/log.sh"; source "$_ANFS_LIB_DIR/cli.sh"; source "$_ANFS_LIB_DIR/table.sh"
     CLI_TOOL=xm
     ANFS_CIM_LIB_HOME="'"$CIM_LIB"'"
@@ -580,7 +580,7 @@ kvm_stubs() {
 }
 
 @test "config: the settings, from cim.env (core's lib/anfs/config.sh); the secrets are named, never settings" {
-  [[ -f "$HOME/.local/lib/anfs/config.sh" ]] || skip "core has no config.sh"
+  [[ -f "$HOME/.anfs-lib/config.sh" ]] || skip "core has no config.sh"
   mkdir -p "$XDG_CONFIG_HOME/anfs/tools/cim"
   cp "$BATS_TEST_DIRNAME/../home/.config/anfs/tools/cim/cim.env" "$XDG_CONFIG_HOME/anfs/tools/cim/cim.env"
   run "$CIM" config set ANFS_CIM_SITE=sg
@@ -673,7 +673,7 @@ kvm_stubs() {
 }
 
 @test "site use: ANFS_CIM_SITE in cim.local.env, as config set writes it; no name: which, and why; the directory still wins" {
-  [[ -f "$HOME/.local/lib/anfs/config.sh" ]] || skip "core has no config.sh"
+  [[ -f "$HOME/.anfs-lib/config.sh" ]] || skip "core has no config.sh"
   mkdir -p "$XDG_CONFIG_HOME/anfs/tools/cim"
   cp "$BATS_TEST_DIRNAME/../home/.config/anfs/tools/cim/cim.env" "$XDG_CONFIG_HOME/anfs/tools/cim/cim.env"
   site sg "RJ - SG"
@@ -1214,6 +1214,7 @@ kvm_stubs() {
   discover
   enrolled node2
   mkdir -p "$HOME/.local/bin"
+  mkdir -p "$HOME/.local/lib/anfs/tools"
   ln -s "$CIM_LIB" "$HOME/.local/lib/anfs/tools/cim"
   ln -s "$(cd "$(dirname "$CIM")" && pwd -P)/cim" "$HOME/.local/bin/cim"
   run "$HOME/.local/bin/cim" host show node2
