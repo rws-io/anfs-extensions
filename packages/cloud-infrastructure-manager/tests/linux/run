@@ -17,10 +17,10 @@ run_bats() {
 
 run_tofu() {
   local k name w
-  for k in "$pkg"/home/.local/lib/cim/kinds/*/; do
+  for k in "$pkg"/home/.local/lib/anfs/tools/cim/kinds/*/; do
     [[ -d "$k/tests" ]] || continue
     name="$(basename "$k")" w="$(mktemp -d)"
-    cp -R "$pkg/home/.local/lib/cim/kinds/." "$w/"
+    cp -R "$pkg/home/.local/lib/anfs/tools/cim/kinds/." "$w/"
     echo "# tofu test: $name"
     (cd "$w/$name" && tofu init -backend=false -input=false >/dev/null && tofu test -no-color) || rc=1
     rm -rf "$w"

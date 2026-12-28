@@ -1,7 +1,7 @@
 # cim: the library (anfs/cloud-infrastructure-manager). bin/cim sources it, and so does a tool
 # built on cim's sites (ctm), after anfs's libraries (paths.sh, log.sh, cli.sh, table.sh):
 #
-#   ANFS_CIM_LIB_HOME="${ANFS_CIM_LIB_HOME:-$HOME/.local/lib/cim}"
+#   ANFS_CIM_LIB_HOME="${ANFS_CIM_LIB_HOME:-$HOME/.local/lib/anfs/tools/cim}"
 #   [[ -f "$ANFS_CIM_LIB_HOME/sh/cim.sh" ]] || { echo "ctm: anfs/cloud-infrastructure-manager is not installed" >&2; exit 69; }
 #   source "$ANFS_CIM_LIB_HOME/sh/cim.sh"                     # sources the rest of lib/cim/sh/
 #

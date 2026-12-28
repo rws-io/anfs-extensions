@@ -57,11 +57,11 @@ anfs_tool_paths cim
 
 # The library, the commands, the Ansible, the kinds and the site skeleton: beside this script, so
 # a checkout runs its own (installed, ~/.local/bin/cim is a link into the package and this is
-# ~/.local/lib/cim)
-ANFS_CIM_LIB_HOME="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/cim" && pwd)"
-# Installed, it is named by its link, the path a person uses: ~/.local/lib/cim, not the source's
-if [[ -L "$HOME/.local/lib/cim" && "$(readlink -f "$HOME/.local/lib/cim")" == "$ANFS_CIM_LIB_HOME" ]]; then
-  ANFS_CIM_LIB_HOME="$HOME/.local/lib/cim"
+# ~/.local/lib/anfs/tools/cim)
+ANFS_CIM_LIB_HOME="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/anfs/tools/cim" && pwd)"
+# Installed, it is named by its link, the path a person uses: ~/.local/lib/anfs/tools/cim, not the source's
+if [[ -L "$HOME/.local/lib/anfs/tools/cim" && "$(readlink -f "$HOME/.local/lib/anfs/tools/cim")" == "$ANFS_CIM_LIB_HOME" ]]; then
+  ANFS_CIM_LIB_HOME="$HOME/.local/lib/anfs/tools/cim"
 fi
 
 # shellcheck disable=SC2034 # read by cli.sh and the commands

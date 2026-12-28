@@ -12,7 +12,7 @@ unset ANFS_JOB _ANFS_JOB_SAID  # a person's ANFS_JOB never reaches a test (lib/a
 
 setup() {
   CIM="$BATS_TEST_DIRNAME/../home/.local/bin/cim"
-  CIM_LIB="$(cd "$BATS_TEST_DIRNAME/../home/.local/lib/cim" && pwd -P)"
+  CIM_LIB="$(cd "$BATS_TEST_DIRNAME/../home/.local/lib/anfs/tools/cim" && pwd -P)"
   local lib="${ANFS_TEST_LIB:-${ANFS_LIB:-$(a=$(command -v anfs) && a=$(readlink -f "$a") && echo "${a%/*/*}/lib/anfs")}}"
   [[ -f "$lib/bash.sh" && -f "$lib/table.sh" && -f "$lib/cli.sh" ]] || skip "anfs's libraries are not installed at $lib"
   mkdir -p "$BATS_TEST_TMPDIR/home/.local/lib"
@@ -548,7 +548,7 @@ kvm_stubs() {
   pkg="$BATS_TEST_DIRNAME/../package.yml"
   yq -e '.version and .description and .author' "$pkg" >/dev/null
   (( $(yq .description "$pkg" | wc -c) <= 80 ))
-  [ "$(yq -o json -I0 '.links' "$pkg")" = '[".local/lib/cim/"]' ]
+  [ "$(yq -o json -I0 '.links' "$pkg")" = '[".local/lib/anfs/tools/cim/"]' ]
   [ "$(yq -o json -I0 '.depends' "$pkg")" = '["network-tools","ssh","ventoy","pikvm"]' ]
   ! grep -q sshpass <(yq '.system, .brew, .depends' "$pkg")
   grep -qx 'Include ~/.local/state/anfs/tools/cim/sites/\*/ssh/config' "$BATS_TEST_DIRNAME/../home/.ssh/config.d/05-cim.conf"
@@ -1209,16 +1209,16 @@ kvm_stubs() {
   [ "${lines[1]}" = 1 ]
 }
 
-@test "installed, the library is named by its link (~/.local/lib/cim) in what cim prints" {
+@test "installed, the library is named by its link (~/.local/lib/anfs/tools/cim) in what cim prints" {
   sg_site
   discover
   enrolled node2
   mkdir -p "$HOME/.local/bin"
-  ln -s "$CIM_LIB" "$HOME/.local/lib/cim"
+  ln -s "$CIM_LIB" "$HOME/.local/lib/anfs/tools/cim"
   ln -s "$(cd "$(dirname "$CIM")" && pwd -P)/cim" "$HOME/.local/bin/cim"
   run "$HOME/.local/bin/cim" host show node2
   [ "$status" -eq 0 ]
-  [[ "$output" == *"ANSIBLE_CONFIG=~/.local/lib/cim/ansible/ansible.cfg"* ]]
+  [[ "$output" == *"ANSIBLE_CONFIG=~/.local/lib/anfs/tools/cim/ansible/ansible.cfg"* ]]
 }
 
 # --- Devices ---------------------------------------------------------------------------------

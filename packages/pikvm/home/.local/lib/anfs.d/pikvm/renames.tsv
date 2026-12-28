@@ -1,0 +1,6 @@
+# pikvm's renamed variables (anfs-5q0ek, pug): <old> TAB <new> a line, read by anfs migrate and
+# anfs validate beside core's (lib/anfs/renames.tsv, its format).
+PIKVM_HOST	ANFS_PIKVM_HOST
+PIKVM_MSD_IMAGE	ANFS_PIKVM_MSD_IMAGE
+PIKVM_POLL_SECONDS	ANFS_PIKVM_POLL_SECONDS
+PIKVM_REBOOT_TIMEOUT	ANFS_PIKVM_REBOOT_TIMEOUT

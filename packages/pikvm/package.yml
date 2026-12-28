@@ -13,3 +13,4 @@ meta:
   kinds:
     - {name: pikvm-drives, class: state, noun: msd}
     - {name: pikvm-keys, class: state, noun: key}
+links: [.local/lib/anfs.d/pikvm/]

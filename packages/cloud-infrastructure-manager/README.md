@@ -8,7 +8,7 @@ telemetry `docs/cim-network.md` and `docs/cim-services.md`.
 ## A site
 
 A directory with a `site.yml`, in `$ANFS_CIM_SITES_DIR` (`cim site new <site>` makes one, from
-`~/.local/lib/cim/skel/site/`, with its key). `ANFS_CIM_SITES_DIR` defaults to `~/.config/anfs/tools/cim/sites`
+`~/.local/lib/anfs/tools/cim/skel/site/`, with its key). `ANFS_CIM_SITES_DIR` defaults to `~/.config/anfs/tools/cim/sites`
 (`$XDG_CONFIG_HOME/anfs/tools/cim/sites`), made by the first `cim site new`; set it to keep the sites
 elsewhere (`cim config set ANFS_CIM_SITES_DIR=~/lab/cim`).
 
@@ -326,7 +326,7 @@ a failed host names the failed task and its run.
 
 | What | Where |
 |---|---|
-| The library, the commands, the Ansible, the kinds, the skeleton | `~/.local/lib/cim/` (`sh/`, `sh/cmd/`, `ansible/`, `kinds/`, `skel/`) |
+| The library, the commands, the Ansible, the kinds, the skeleton | `~/.local/lib/anfs/tools/cim/` (`sh/`, `sh/cmd/`, `ansible/`, `kinds/`, `skel/`) |
 | Per site | `~/.local/state/anfs/tools/cim/sites/<site>/`: `discovered.yml`, `entries/<layer>/<name>.state`, `ssh/`, `logs/runs/`, `logs/hosts/`, `media/`, `tofu/<layer>/<entry>/`, `runs/<layer>/<entry>/` (a playbook kind's), `secrets/<layer>/<entry>/` (0700: the NAS's API key, Grafana's admin password and token; masked in every run of the kind), `secrets/cluster/proxmox-api-token` (0600: cim's API token), `cluster/{observed,guests,telemetry,storage,token}.json` (the check run of an apply's cluster plan), `telemetry.json`, `nfs-shares.json` (for the plays) |
 | What a plan makes | `~/.cache/anfs/tools/cim/sites/<site>/` (`ANFS_CIM_CACHE_HOME`): `logs/runs/`, `tofu/<layer>/<entry>/` (with the kept `tfplan`), `runs/<layer>/<entry>/`, `cluster/*.json`, `telemetry.json`, `nfs-shares.json`; safe to remove |
 | The site key | `~/.local/share/anfs/tools/cim/sites/<site>/ssh/id_ed25519`, unless `ANFS_CIM_SSH_PRIVATE_KEY` |
@@ -342,7 +342,7 @@ A record is one line per fact, `<fact> <epoch> <detail>`: `enrolled <fp>` (a hos
 ## The library, for another tool (ctm)
 
 ```bash
-ANFS_CIM_LIB_HOME="${ANFS_CIM_LIB_HOME:-$HOME/.local/lib/cim}"
+ANFS_CIM_LIB_HOME="${ANFS_CIM_LIB_HOME:-$HOME/.local/lib/anfs/tools/cim}"
 [[ -f "$ANFS_CIM_LIB_HOME/sh/cim.sh" ]] || { echo "ctm: anfs/cloud-infrastructure-manager is not installed" >&2; exit 69; }
 source "$ANFS_CIM_LIB_HOME/sh/cim.sh"
 ```

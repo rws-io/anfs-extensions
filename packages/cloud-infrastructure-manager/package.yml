@@ -10,9 +10,9 @@ platforms: [linux]
 # and uv fetches the Python; OpenTofu runs through mise too, pinned. No sshpass: first contact is
 # by the site's key too, never a password. ctm (later) depends on this package for the library.
 depends: [network-tools, ssh, ventoy, pikvm]
-# ~/.local/lib/cim is one link: the library and the commands (sh/), the Ansible, the kinds, the
+# ~/.local/lib/anfs/tools/cim is one link: the library and the commands (sh/), the Ansible, the kinds, the
 # site skeleton
-links: [.local/lib/cim/]
+links: [.local/lib/anfs/tools/cim/, .local/lib/anfs.d/cloud-infrastructure-manager/]
 # The secrets cim reads, set by fnox for the cim command wherever it runs (anfs/fnox's
 # "Declared wraps"): never in a file of cim's. Without ANFS_CIM_PROXMOX_API_TOKEN, cim uses the token
 # its cluster layer makes and keeps in the site's state (a credential cim makes is its own)
