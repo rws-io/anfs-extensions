@@ -12,6 +12,20 @@ not() { ! "$@"; }
 
 unset ANFS_JOB ANFS_JOB_SAID  # a person's ANFS_JOB never reaches a test (lib/anfs/job.sh)
 
+# A row of an action's plan or run (log.sh's anfs_change: THING CHANGE STATUS DETAIL) in $output:
+# has_row <thing> <change> <status> [<detail, a glob>]
+has_row() {
+  local line t c st d
+  while IFS= read -r line; do
+    read -r t c st d <<< "$line" || true
+    # shellcheck disable=SC2053 # the detail is a glob
+    [[ "$t" == "$1" && "$c" == "$2" && "$st" == "$3" && ( -z "${4:-}" || "$d" == $4 ) ]] && return 0
+  done <<< "$output"
+  echo "no row: $*" >&2
+  echo "$output" >&2
+  return 1
+}
+
 setup() {
   PIKVM="$BATS_TEST_DIRNAME/../home/.local/bin/pikvm"
   local lib="${ANFS_TEST_LIB:-${ANFS_LIB:-$(a=$(command -v anfs) && a=$(readlink -f "$a") && echo "${a%/*/*}/lib/anfs")}}"
@@ -72,6 +86,7 @@ case "$cmd" in
   "pacman -Sy"*)
     [[ "$(cat "$FS")" == rw ]] || exit 1
     printf '%b' "${UPDATES:-}" ;;
+  "pacman -Qu"*) printf '%b' "${STALE:-}" ;;
   pikvm-update)
     case "${UPDATE:-uptodate}" in
       uptodate) echo "Your PiKVM is already up-to-date" ;;
@@ -112,7 +127,18 @@ EOF
 @test "help lists the commands and needs no connection; an unknown one is a usage error" {
   run "$PIKVM" help
   [ "$status" -eq 0 ]
-  [[ "$output" == *"copy-id"* && "$output" == *"msd"* && "$output" == *"PIKVM_MSD_IMAGE"* ]]
+  [[ "$output" == *"key"* && "$output" == *"msd"* && "$output" == *"pikvm help drive"* ]]
+  run "$PIKVM" help drive
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"auth.usc.users"* && "$output" == *"PIKVM_MSD_IMAGE"* ]]
+  run "$PIKVM" help
+  [[ "$output" == *"upgrade"* && "$output" == *"exec"* && "$output" == *"unlock"* && "$output" == *"lock"* ]]
+  # the old names are gone
+  for old in update run rw ro copy-id "msd with"; do
+    # shellcheck disable=SC2086 # the words of the old command
+    run "$PIKVM" $old
+    [ "$status" -eq 64 ]
+  done
   run "$PIKVM" msd
   [ "$status" -eq 0 ]
   [[ "$output" == *"connect "*"Present an image"* ]]
@@ -156,7 +182,7 @@ Addresses:
   [ "${lines[6]}" = "Msd auth: root not allowed: pikvm msd setup" ]
   echo unsupported > "$USC"
   run "$PIKVM" status
-  [ "${lines[6]}" = "Msd auth: kvmd has no auth.usc (too old): pikvm update" ]
+  [ "${lines[6]}" = "Msd auth: kvmd has no auth.usc (too old): pikvm upgrade" ]
 }
 
 @test "the host comes from -H, else PIKVM_HOST" {
@@ -188,66 +214,81 @@ Addresses:
   not grep -q "status" "$ARGV"
 }
 
-@test "run: the command goes over as typed, its exit status comes back" {
-  run "$PIKVM" run -- ls -la /etc/kvmd
+@test "exec: the command goes over as typed, its exit status comes back" {
+  run "$PIKVM" exec -- ls -la /etc/kvmd
   [ "$status" -eq 0 ]
   grep -qx "root@pikvm: ls -la /etc/kvmd" "$ARGV"
   not grep -qx "root@pikvm: rw" "$ARGV"
-  run "$PIKVM" run false
+  run "$PIKVM" exec false
   [ "$status" -eq 3 ]
-  run "$PIKVM" run
+  run "$PIKVM" exec
   [ "$status" -eq 64 ]
 }
 
-@test "run -w: read/write for the command, read-only again after, also when it fails" {
-  run "$PIKVM" run -w false
+@test "exec -w: read/write for the command, read-only again after, also when it fails" {
+  run "$PIKVM" exec -w false
   [ "$status" -eq 3 ]
   [ "$(grep -n -x 'root@pikvm: \(rw\|false\|ro\)' "$ARGV" | cut -d' ' -f2 | tr '\n' ' ')" = "rw false ro " ]
   [ "$(cat "$FS")" = ro ]
 }
 
-@test "run -w leaves a filesystem that was read/write already as it was" {
+@test "exec -w leaves a filesystem that was read/write already as it was" {
   echo rw > "$FS"
-  run "$PIKVM" run -w -- touch /etc/x
+  run "$PIKVM" exec -w -- touch /etc/x
   [ "$status" -eq 0 ]
   not grep -qx "root@pikvm: ro" "$ARGV"
   [ "$(cat "$FS")" = rw ]
 }
 
-@test "run -w: failing to go back to read-only is an error" {
-  FAIL_MODE=ro run "$PIKVM" run -w -- touch /etc/x
+@test "exec -w: failing to go back to read-only is an error" {
+  FAIL_MODE=ro run "$PIKVM" exec -w -- touch /etc/x
   [ "$status" -eq 1 ]
   [[ "$output" == *"failed to switch root@pikvm back to read-only"* ]]
 }
 
-@test "rw and ro switch the filesystem and stay there" {
-  run "$PIKVM" rw
+@test "unlock and lock switch the filesystem and stay there; -n changes nothing; again is nothing to do" {
+  run "$PIKVM" unlock -n
   [ "$status" -eq 0 ]
-  [ "$(cat "$FS")" = rw ]
-  run "$PIKVM" ro --json
-  [ "$output" = '{"result":{"host":"root@pikvm","root":"ro"}}' ]
+  has_row root@pikvm:/ update plan "the root filesystem read/write (it is read-only)"
+  [[ "$output" == *"Would make the root filesystem of root@pikvm read/write; nothing is changed (-n)"*"next: pikvm unlock" ]]
   [ "$(cat "$FS")" = ro ]
+  not grep -qx "root@pikvm: rw" "$ARGV"
+  run "$PIKVM" unlock
+  [ "$status" -eq 0 ]
+  has_row root@pikvm:/ update done "the root filesystem read/write (it was read-only)"
+  [[ "$output" == *"next: pikvm lock" ]]
+  [ "$(cat "$FS")" = rw ]
+  run "$PIKVM" unlock
+  [ "$status" -eq 0 ]
+  has_row root@pikvm:/ keep done "the root filesystem is read/write already"
+  run "$PIKVM" lock --json
+  [ "$(yq -p json -o tsv 'select(.item) | [.item, .change, .status, .undo]' <<< "$output")" = $'root@pikvm:/\tupdate\tdone\tpikvm unlock' ]
+  [[ "$output" == *'{"result":{"host":"root@pikvm","root":"ro"}}'* ]]
+  [ "$(cat "$FS")" = ro ]
+  FAIL_MODE=rw run "$PIKVM" unlock
+  [ "$status" -eq 1 ]
+  has_row root@pikvm:/ update failed
 }
 
-@test "copy-id: the agent's keys over the shared connection, inside rw/ro" {
-  run "$PIKVM" copy-id
+@test "key create: the agent's keys over the shared connection, inside rw/ro" {
+  run "$PIKVM" key create
   [ "$status" -eq 0 ]
   grep -qx "ssh-copy-id fs=rw: -o ControlPath=CTL root@pikvm" "$ARGV"
   [ "$(cat "$FS")" = ro ]
 }
 
-@test "copy-id: --identity a key file, -f; no agent keys and an unreadable file are refused" {
+@test "key create: --identity a key file, -f; no agent keys and an unreadable file are refused" {
   echo key > "$HOME/id.pub"
-  PIKVM_SSH_OPTS="-p 2222" run "$PIKVM" copy-id -f --identity "$HOME/id.pub"
+  PIKVM_SSH_OPTS="-p 2222" run "$PIKVM" key create -f --identity "$HOME/id.pub"
   [ "$status" -eq 0 ]
   grep -qx "ssh-copy-id fs=rw: -o ControlPath=CTL -p 2222 -i $HOME/id.pub -f root@pikvm" "$ARGV"
-  AGENT_RC=1 run "$PIKVM" copy-id
+  AGENT_RC=1 run "$PIKVM" key create
   [ "$status" -eq 1 ]
   [[ "$output" == *"ssh-agent has no keys"* ]]
-  run "$PIKVM" copy-id --identity "$HOME/nope.pub"
+  run "$PIKVM" key create --identity "$HOME/nope.pub"
   [ "$status" -eq 1 ]
   # -i is every tool's --interactive, not --identity
-  run "$PIKVM" copy-id -i "$HOME/id.pub" < /dev/null
+  run "$PIKVM" key create -i "$HOME/id.pub" < /dev/null
   [ "$status" -eq 77 ]
   [ "$(cat "$FS")" = ro ]
 }
@@ -270,59 +311,76 @@ Addresses:
   [ "$output" = $'debian.iso\nventoy/ventoy.img' ]
 }
 
-@test "msd connect: the default image as a read-only flash drive; again is a no-op" {
+@test "msd connect: the default image as a read-only flash drive; again is a no-op; -n changes nothing" {
+  run "$PIKVM" msd connect -n
+  [ "$status" -eq 0 ]
+  has_row msd:ventoy/ventoy.img update plan "connected to the host (flash, read-only)"
+  not grep -q "set_params" "$ARGV"
+  [ "$(cat "$MSD")" = "0 -" ]
   run "$PIKVM" msd connect
   [ "$status" -eq 0 ]
-  [ "$output" = "Connected ventoy/ventoy.img (flash, read-only)" ]
+  has_row msd:ventoy/ventoy.img update done "connected to the host (flash, read-only)"
+  [[ "$output" == *"Connected ventoy/ventoy.img (flash, read-only)"*"next: pikvm msd disconnect" ]]
   grep -qx "root@pikvm: api none POST msd/set_params image=ventoy/ventoy.img cdrom=0 rw=0" "$ARGV"
   [ "$(cat "$MSD")" = "1 ventoy/ventoy.img" ]
   run "$PIKVM" msd connect
-  [ "$output" = "Already connected: ventoy/ventoy.img" ]
+  has_row msd:ventoy/ventoy.img keep done "connected already"
 }
 
 @test "msd connect --rw: read/write, connected again when it is connected read-only" {
   echo "1 ventoy/ventoy.img" > "$MSD"
   run "$PIKVM" msd connect --rw
   [ "$status" -eq 0 ]
-  [ "${lines[0]}" = "Disconnected ventoy/ventoy.img" ]
-  [ "${lines[1]}" = "Connected ventoy/ventoy.img (flash, read/write)" ]
+  has_row msd:ventoy/ventoy.img update done "disconnected from the host"
+  has_row msd:ventoy/ventoy.img update done "connected to the host (flash, read/write)"
   grep -qx "root@pikvm: api none POST msd/set_params image=ventoy/ventoy.img cdrom=0 rw=1" "$ARGV"
 }
 
 @test "msd connect another image disconnects the current one first" {
   echo "1 ventoy/ventoy.img" > "$MSD"
+  run "$PIKVM" msd connect -n debian.iso
+  [ "$status" -eq 0 ]
+  has_row msd:ventoy/ventoy.img update plan "disconnected from the host"
+  has_row msd:debian.iso update plan "connected to the host (flash, read-only)"
+  [ "$(cat "$MSD")" = "1 ventoy/ventoy.img" ]
   run "$PIKVM" msd connect debian.iso
   [ "$status" -eq 0 ]
-  [ "${lines[0]}" = "Disconnected ventoy/ventoy.img" ]
-  [ "${lines[1]}" = "Connected debian.iso (flash, read-only)" ]
+  has_row msd:ventoy/ventoy.img update done "disconnected from the host"
+  has_row msd:debian.iso update done "connected to the host (flash, read-only)"
+  run "$PIKVM" msd disconnect -n
+  has_row msd:debian.iso update plan "disconnected from the host"
+  [ "$(cat "$MSD")" = "1 debian.iso" ]
   run "$PIKVM" msd disconnect --json
-  [ "$output" = '{"result":{"host":"root@pikvm","image":"debian.iso","connected":"false"}}' ]
+  [[ "$output" == *'{"result":{"host":"root@pikvm","image":"debian.iso","connected":"false"}}'* ]]
+  [ "$(yq -p json -o tsv 'select(.item) | [.item, .status, .undo]' <<< "$output")" = $'msd:debian.iso\tdone\tpikvm msd connect debian.iso' ]
   run "$PIKVM" msd disconnect
-  [ "$output" = "Not connected" ]
+  has_row msd:debian.iso keep done "not connected"
 }
 
-@test "msd with: disconnected around a local command, reconnected even when it fails" {
+@test "msd exec: disconnected around a local command, reconnected even when it fails" {
   echo "1 ventoy/ventoy.img" > "$MSD"
-  run "$PIKVM" msd with -- sh -c 'cat "$MSD"; exit 7'
+  run "$PIKVM" msd exec -- sh -c 'cat "$MSD"; exit 7'
   [ "$status" -eq 7 ]
+  [ "${lines[0]}" = "pikvm: disconnected ventoy/ventoy.img for the command" ]
   [ "${lines[1]}" = "0 ventoy/ventoy.img" ]
   [ "$(cat "$MSD")" = "1 ventoy/ventoy.img" ]
 }
 
-@test "msd with: a drive that was not connected stays that way" {
-  run "$PIKVM" msd with -- true
+@test "msd exec: a drive that was not connected stays that way" {
+  run "$PIKVM" msd exec -- true
   [ "$status" -eq 0 ]
   [ "$(cat "$MSD")" = "0 -" ]
-  run "$PIKVM" msd with
+  run "$PIKVM" msd exec
   [ "$status" -eq 64 ]
 }
 
 @test "completion: commands, msd's sub-commands, ssh hosts for -H" {
   printf 'Host kvm1 kvm2\nHost *\n  User root\n' > "$HOME/.ssh/config"
   run "$PIKVM" __complete ""
-  [[ "$output" == *"copy-id"* && "$output" == *"msd"* ]]
+  [[ "$output" == *"key"* && "$output" == *"msd"* && "$output" != *"copy-id"* ]]
   run "$PIKVM" __complete msd ""
-  [[ "$output" == *"connect"* && "$output" == *"with"* ]]
+  [[ "$output" == *"connect"* && "$output" == *"exec"* ]]
+  not grep -q '^with' <<< "$output"
   run "$PIKVM" __complete status -H ""
   [ "$output" = "kvm1"$'\n'"kvm2" ]
 }
@@ -363,85 +421,102 @@ Addresses:
   [ "$output" = "root@kvm2" ]
 }
 
-@test "update --check: read/write for the package lists only, the packages as a table" {
-  UPDATES='kvmd 3.306-1 -> 4.238-1\nustreamer 5.50-1 -> 6.67-1\n' run "$PIKVM" update --check
+@test "upgrade -n: a row per package, by the lists as they are; --check refreshes them (read/write for that only)" {
+  STALE='kvmd 3.306-1 -> 4.100-1\n' UPDATES='kvmd 3.306-1 -> 4.238-1\nustreamer 5.50-1 -> 6.67-1\n' run "$PIKVM" upgrade -n
   [ "$status" -eq 0 ]
-  [ "${lines[0]}" = "kvmd"$'\t'"3.306-1"$'\t'"4.238-1" ]
-  [[ "$output" == *"2 packages to update on root@pikvm (kvmd 3.306-1 -> 4.238-1)"* ]]
+  has_row kvmd update plan "3.306-1 -> 4.100-1"
+  has_row root@pikvm run plan "pikvm-update (the root filesystem read/write), then a reboot*"
+  [[ "$output" == *"Would upgrade 1 package on root@pikvm; nothing is changed (-n)"* ]]
+  not grep -qx "root@pikvm: rw" "$ARGV"
+  STALE='kvmd 3.306-1 -> 4.100-1\n' UPDATES='kvmd 3.306-1 -> 4.238-1\nustreamer 5.50-1 -> 6.67-1\n' run "$PIKVM" upgrade --check
+  [ "$status" -eq 0 ]
+  has_row kvmd update plan "3.306-1 -> 4.238-1"
+  has_row ustreamer update plan "5.50-1 -> 6.67-1"
+  [[ "$output" == *"Would upgrade 2 packages on root@pikvm; nothing is changed (-n)"* ]]
+  grep -qx "root@pikvm: rw" "$ARGV"
   [ "$(cat "$FS")" = ro ]
   not grep -qx "root@pikvm: pikvm-update" "$ARGV"
-  UPDATES='kvmd 3.306-1 -> 4.238-1\n' run env -u ANFS_TABLE "$PIKVM" update --check --json
-  [ "$output" = '[{"package":"kvmd","from":"3.306-1","to":"4.238-1"}]' ]
-  run "$PIKVM" update --check
-  [ "$output" = "root@pikvm is up to date" ]
+  UPDATES='kvmd 3.306-1 -> 4.238-1\n' run "$PIKVM" upgrade --check --json
+  [ "$(yq -p json -o tsv 'select(.item) | [.item, .change, .status, .detail]' <<< "$output" | head -1)" = $'kvmd\tupdate\tplan\t3.306-1 -> 4.238-1' ]
+  run "$PIKVM" upgrade -n
+  has_row root@pikvm keep plan "up to date, by the package lists as they are*"
+  [[ "$output" == *"Would upgrade 0 packages on root@pikvm: nothing to do; nothing is changed (-n)"* ]]
 }
 
-@test "update asks first; without a terminal it needs -y" {
-  run "$PIKVM" update < /dev/null
+@test "upgrade asks first, the plan before the question; without a terminal it needs -y" {
+  STALE='kvmd 3.306-1 -> 4.100-1\n' run "$PIKVM" upgrade < /dev/null
   [ "$status" -eq 77 ]
+  has_row kvmd update plan "3.306-1 -> 4.100-1"
   not grep -qx "root@pikvm: pikvm-update" "$ARGV"
 }
 
-@test "update: up to date is no reboot" {
-  run "$PIKVM" update -y < /dev/null
+@test "upgrade: up to date is no reboot" {
+  run "$PIKVM" upgrade -y < /dev/null
   [ "$status" -eq 0 ]
-  [[ "$output" == *"root@pikvm is up to date (kvmd 3.306-1)"* ]]
+  has_row root@pikvm keep done "up to date (kvmd 3.306-1)"
+  [[ "$output" == *"Nothing to do: root@pikvm is up to date"* ]]
   grep -qx "root@pikvm: pikvm-update" "$ARGV"
 }
 
-@test "update: waits for the reboot (a new boot id), then shows the status" {
-  UPDATE=reboot run "$PIKVM" update -y < /dev/null
+@test "upgrade: waits for the reboot (a new boot id), then says kvmd's versions" {
+  UPDATE=reboot run "$PIKVM" upgrade -y < /dev/null
   [ "$status" -eq 0 ]
-  [[ "$output" == *"Waiting for root@pikvm to reboot"* ]]
-  [[ "$output" == *"Updated root@pikvm: kvmd 3.306-1 -> 4.238-1"* ]]
-  [[ "$output" == *"Kvmd: 4.238-1 (active)"* ]]
+  [[ "$output" == *"pikvm: waiting for root@pikvm to reboot"* ]]
+  has_row kvmd update done "3.306-1 -> 4.238-1"
+  [[ "$output" == *"Upgraded root@pikvm: kvmd 3.306-1 -> 4.238-1"*"next: pikvm status" ]]
   [ "$(grep -c '^connect' "$ARGV")" -eq 2 ]
   : > "$ARGV"
   echo boot-1 > "$BOOT"
   echo 3.306-1 > "$KVMD"
-  UPDATE=reboot run "$PIKVM" update -y --json < /dev/null
-  [ "${lines[-1]}" = '{"result":{"host":"root@pikvm","updated":"true","kvmd":"4.238-1","from":"3.306-1"}}' ]
+  UPDATE=reboot run "$PIKVM" upgrade -y --json < /dev/null
+  [[ "$output" == *'{"result":{"host":"root@pikvm","updated":"true","kvmd":"4.238-1","from":"3.306-1"}}'* ]]
 }
 
-@test "update: a PiKVM that does not come back is an error that says what to do" {
-  UPDATE=reboot PIKVM_REBOOT_TIMEOUT=0 run "$PIKVM" update -y < /dev/null
+@test "upgrade: a PiKVM that does not come back is an error that says what to do" {
+  UPDATE=reboot PIKVM_REBOOT_TIMEOUT=0 run "$PIKVM" upgrade -y < /dev/null
   [ "$status" -eq 1 ]
-  [[ "$output" == *"did not come back within 0s"* ]]
+  [[ "$output" == *"did not come back within 0s (or it needs a password: pikvm key create)"* ]]
 }
 
-@test "update: kvmd's config broken says do not reboot; a cancelled reboot and a failure say rw" {
-  UPDATE=broken run "$PIKVM" update -y < /dev/null
+@test "upgrade: kvmd's config broken says do not reboot; a cancelled reboot and a failure say rw" {
+  UPDATE=broken run "$PIKVM" upgrade -y < /dev/null
   [ "$status" -eq 1 ]
-  [[ "$output" == *"DO NOT REBOOT root@pikvm"* ]]
-  [[ "$output" != *"Waiting for"* ]]
+  [[ "$output" == *"DO NOT REBOOT root@pikvm. Run: pikvm exec -- kvmd -m"* ]]
+  [[ "$output" != *"waiting for"* ]]
   [ "$(cat "$FS")" = rw ]
-  UPDATE=cancel run "$PIKVM" update -y < /dev/null
+  UPDATE=cancel run "$PIKVM" upgrade -y < /dev/null
   [ "$status" -eq 1 ]
   [[ "$output" == *"the reboot was cancelled"* ]]
-  [[ "$output" != *"Waiting for"* ]]
-  UPDATE=fail run "$PIKVM" update -y < /dev/null
+  [[ "$output" != *"waiting for"* ]]
+  UPDATE=fail run "$PIKVM" upgrade -y < /dev/null
   [ "$status" -eq 1 ]
-  [[ "$output" == *"pikvm-update failed (exit 1)"* ]]
-  [[ "$output" != *"Waiting for"* ]]
+  [[ "$output" == *"pikvm-update failed (exit 1)"*"pikvm lock"* ]]
+  [[ "$output" != *"waiting for"* ]]
 }
 
 @test "msd setup: adds root inside rw/ro, then checks kvmd answers" {
   echo "no root" > "$USC"
+  run "$PIKVM" msd setup -n
+  [ "$status" -eq 0 ]
+  has_row root@pikvm:/etc/kvmd/override.d/50-usc-root.yaml create plan "root added to kvmd's auth.usc.users*"
+  not grep -q "msd-setup" "$ARGV"
+  [ "$(cat "$USC")" = "no root" ]
   run "$PIKVM" msd setup
   [ "$status" -eq 0 ]
-  [[ "$output" == *"root may use kvmd's socket on root@pikvm (/etc/kvmd/override.d/50-usc-root.yaml)"* ]]
+  has_row root@pikvm:/etc/kvmd/override.d/50-usc-root.yaml create done "root added to kvmd's auth.usc.users"
+  has_row root@pikvm:kvmd run done "restarted, the drive read as root"
   [ "$(cat "$USC")" = root ]
   [ "$(cat "$FS")" = ro ]
   grep -qx "root@pikvm: api none GET msd" "$ARGV"
   run "$PIKVM" msd setup --json
-  [ "$output" = '{"result":{"host":"root@pikvm","msd_auth":"root","changed":"false"}}' ]
+  [[ "$output" == *'{"result":{"host":"root@pikvm","msd_auth":"root","changed":"false"}}'* ]]
 }
 
 @test "msd setup: an old kvmd or a broken config is refused, nothing written" {
   echo unsupported > "$USC"
   run "$PIKVM" msd setup
   [ "$status" -eq 1 ]
-  [[ "$output" == *"has no auth.usc (too old): pikvm update first"* ]]
+  [[ "$output" == *"has no auth.usc (too old): pikvm upgrade first"* ]]
   echo unknown > "$USC"
   run "$PIKVM" msd setup
   [ "$status" -eq 1 ]
@@ -451,16 +526,22 @@ Addresses:
 }
 
 @test "msd reset: kvmd reads its storage again; refused while an image is connected" {
+  run "$PIKVM" msd reset -n
+  [ "$status" -eq 0 ]
+  has_row root@pikvm:msd run plan "reset: kvmd reads its storage again"
+  not grep -q "msd/reset" "$ARGV"
   run "$PIKVM" msd reset
   [ "$status" -eq 0 ]
-  [ "$output" = "Reset the drive: kvmd reads its storage again (pikvm msd ls)" ]
+  has_row root@pikvm:msd run done "reset: kvmd reads its storage again"
   grep -qx "root@pikvm: api none POST msd/reset" "$ARGV"
   run "$PIKVM" msd reset --json
-  [ "$output" = '{"result":{"host":"root@pikvm","reset":"true"}}' ]
+  [[ "$output" == *'{"result":{"host":"root@pikvm","reset":"true"}}'* ]]
   : > "$ARGV"
   echo "1 ventoy/ventoy.img" > "$MSD"
   run "$PIKVM" msd reset
   [ "$status" -eq 1 ]
-  [[ "$output" == *"ventoy/ventoy.img is connected to the host"* ]]
+  has_row msd:ventoy/ventoy.img skip refused "connected to the host: a reset would unplug it*"
+  run "$PIKVM" msd reset -n
+  [ "$status" -eq 1 ]
   not grep -q "msd/reset" "$ARGV"
 }
