@@ -83,13 +83,13 @@ cim_plan_hosts() {
   cim_ansible_ready
   cim_discover_ensure
   log="$(cim_log_new "plan-hosts-$(cim_limit "$@" | tr , -)")"
-  CIM_LOG="$log" CIM_QUIET=true CIM_CHECK=true CIM_BECOME="$(cim_hosts_backplane "$@" && echo true || echo false)" \
+  _CIM_LOG="$log" _CIM_QUIET=true _CIM_CHECK=true _CIM_BECOME="$(cim_hosts_backplane "$@" && echo true || echo false)" \
     cim_playbook site plan-hosts -l "$(cim_limit "$@")" || rc=$?
   while read -r host result changed; do
     [[ " $* " == *" $host "* ]] || continue
     if [[ "$result" != ok ]]; then
       # a plan's run is in its own log alone (the cache), an apply's in the host's log too
-      if ${CIM_PLANNING:-false}; then where="its log: $(anfs_display "$log")"; else where="cim host log $host"; fi
+      if ${_CIM_PLANNING:-false}; then where="its log: $(anfs_display "$log")"; else where="cim host log $host"; fi
       PLAN_LINES+=("~ hosts $host its check run failed: apply would find out (approximate; $where)")
       PLAN_CHANGE=$((PLAN_CHANGE + 1))
     elif (( changed > 0 )); then
@@ -135,9 +135,9 @@ cim_plan_cluster() {
   observed="$(cim_cluster_observed_file)"
   rm -f "$observed" "$(cim_cluster_guests_file)" "$(cim_cluster_telemetry_file)" "$(cim_cluster_storage_file)" \
     "$(cim_cluster_token_plan_file)"
-  if ${CIM_PLAN_RUN:-true}; then
+  if ${_CIM_PLAN_RUN:-true}; then
     log="$(cim_log_new plan-cluster)"
-    CIM_LOG="$log" CIM_QUIET=true CIM_CHECK=true cim_playbook cluster plan-cluster -e "cluster_file=$SITE_CLUSTER" || rc=$?
+    _CIM_LOG="$log" _CIM_QUIET=true _CIM_CHECK=true cim_playbook cluster plan-cluster -e "cluster_file=$SITE_CLUSTER" || rc=$?
     changed="$(cim_recap "$log" | awk '{ n += $3 } END { print n + 0 }')"
     if (( rc != 0 )); then
       cim_show_failure "$log"
@@ -197,12 +197,12 @@ cim_plan_layer() {
 }
 
 # A noun's plan: <layer>'s entries named, or all of them. It changes nothing in the site's state:
-# its scratch, its logs and the plan apply uses go to the site's cache (CIM_PLANNING:
+# its scratch, its logs and the plan apply uses go to the site's cache (_CIM_PLANNING:
 # cim_scratch); it takes the site's lock, for that plan. Usage: cim_noun_plan <layer> [name...]
 cim_noun_plan() {
   local layer="$1"
   shift
-  CIM_PLANNING=true
+  _CIM_PLANNING=true
   cim_require_yq
   cim_site
   cim_site_lock
@@ -215,7 +215,7 @@ cim_noun_plan() {
 # The whole site's plan: every layer, in order; as a noun's, it changes nothing in the state
 cmd_plan() {
   local layer
-  CIM_PLANNING=true
+  _CIM_PLANNING=true
   cim_require_yq
   cim_site
   cim_site_lock
@@ -242,7 +242,7 @@ cim_apply_hosts() {
     cim_plan_print
     cim_plan_confirm "$(cim_limit "$@" | sed 's|,|, |g')" false
   fi
-  CIM_RECORD=apply CIM_BECOME="$become" cim_playbook site "apply-hosts-$(cim_limit "$@" | tr , -)" -l "$(cim_limit "$@")" || rc=$?
+  _CIM_RECORD=apply _CIM_BECOME="$become" cim_playbook site "apply-hosts-$(cim_limit "$@" | tr , -)" -l "$(cim_limit "$@")" || rc=$?
   (( rc == 0 )) || anfs_fail "$rc" "the apply of the hosts failed (cim host list says which; cim host log <host> --failed, what)"
 }
 
@@ -262,11 +262,11 @@ cim_apply_cluster() {
     cim_plan_print
     cim_plan_confirm cluster false
   fi
-  CIM_LOG="$(cim_log_new apply-cluster)"
-  CIM_LOG="$CIM_LOG" cim_playbook cluster apply-cluster -e "cluster_file=$SITE_CLUSTER" || rc=$?
+  _CIM_LOG="$(cim_log_new apply-cluster)"
+  _CIM_LOG="$_CIM_LOG" cim_playbook cluster apply-cluster -e "cluster_file=$SITE_CLUSTER" || rc=$?
   if (( rc != 0 )); then
     cim_record_apply cluster cluster failed
-    anfs_fail "$rc" "the apply of the cluster failed: $(anfs_display "$CIM_LOG")"
+    anfs_fail "$rc" "the apply of the cluster failed: $(anfs_display "$_CIM_LOG")"
   fi
   cim_record_apply cluster cluster passed "$(cim_cluster_fp)"
   cim_record_put cluster cluster members "$(cim_cluster_members | paste -sd' ' | sed 's/^$/-/')"
@@ -289,11 +289,11 @@ cim_apply_members() {
   for m in "$@" ""; do
     # a member's plan, then the rest's ("": what no member holds)
     if [[ -n "$m" ]]; then
-      CIM_QUIET=true cim_tofu_run "$layer" "$name" "plan-$m" plan -input=false -out=tfplan.step \
+      _CIM_QUIET=true cim_tofu_run "$layer" "$name" "plan-$m" plan -input=false -out=tfplan.step \
         -target="module.entry.module.member[\"$m\"]" \
         || cim_apply_stop "$layer" "$name" "the plan of $m failed: $(anfs_display "$LAST_LOG")"
     else
-      CIM_QUIET=true cim_tofu_run "$layer" "$name" plan-rest plan -input=false -out=tfplan.step \
+      _CIM_QUIET=true cim_tofu_run "$layer" "$name" plan-rest plan -input=false -out=tfplan.step \
         || cim_apply_stop "$layer" "$name" "the plan of the rest failed: $(anfs_display "$LAST_LOG")"
     fi
     mine="$(cim_tofu_changes tfplan.step)" || cim_apply_stop "$layer" "$name" "the plan of ${m:-the rest} does not read"
@@ -418,7 +418,7 @@ cmd_apply() {
 # --- Test ------------------------------------------------------------------------------------
 
 # Test a network or service entry: its kind's verify.sh (given the run directory, with the
-# entry's outputs in it as outputs.json, and the site's agent: CIM_SSH_OPTS), recorded; a kind
+# entry's outputs in it as outputs.json, and the site's agent: _CIM_SSH_OPTS), recorded; a kind
 # with none has no checks of its own: its last apply is the answer
 cim_test_entry() {
   local layer="$1" name="$2" check rc=0 log label
@@ -430,7 +430,7 @@ cim_test_entry() {
   check="$(cim_kind_dir "$KIND")/verify.sh"
   if [[ -x "$check" ]]; then
     cim_agent_start
-    export CIM_SSH_OPTS
+    export _CIM_SSH_OPTS
     cim_tofu_outputs > "$WD/outputs.json"
     log="$(cim_log_new "verify-$layer-$name")"
     printf '$ %s %s\n' "$(anfs_display "$check")" "$(anfs_display "$WD")" >&2
@@ -457,7 +457,7 @@ cim_test_layer() {
       ! cim_hosts_backplane "$@" || become=true
       cim_ansible_ready
       cim_discover_ensure
-      CIM_RECORD=verify CIM_BECOME="$become" cim_playbook host-verify "verify-hosts-$(cim_limit "$@" | tr , -)" -l "$(cim_limit "$@")" || r=$? ;;
+      _CIM_RECORD=verify _CIM_BECOME="$become" cim_playbook host-verify "verify-hosts-$(cim_limit "$@" | tr , -)" -l "$(cim_limit "$@")" || r=$? ;;
     cluster)
       if [[ -n "$(cim_cluster_members)" ]]; then
         # a cluster: its members' checks too (quorum, the members, the links), through the key
@@ -472,7 +472,7 @@ cim_test_layer() {
         # read-only and here: no key needed, so it runs on a site not bootstrapped yet too
         cim_ansible_require
         cim_discover_ensure
-        CIM_LOCAL=true cim_playbook verify verify-cluster || r=$?
+        _CIM_LOCAL=true cim_playbook verify verify-cluster || r=$?
       fi
       if [[ -f "$SITE_CLUSTER" ]]; then
         if (( r == 0 )); then cim_record_verify cluster cluster passed; else cim_record_verify cluster cluster failed; fi
@@ -529,7 +529,7 @@ cim_entries_list() {
     rows+="$(anfs_row "$name" "$STATUS" "$NEXT" "$ekind" "$applied" "$DETAIL" \
       "$([[ "$STATUS" == invalid ]] || cim_entry_dir "$layer" "$name")")"$'\n'
   done < <(cim_layer_entries "$layer")
-  printf '%s' "$rows" | ANFS_TABLE_TONES="ok=32 pending=36 changed=33 failed=31 invalid=31" anfs_table
+  printf '%s' "$rows" | _ANFS_TABLE_TONES="ok=32 pending=36 changed=33 failed=31 invalid=31" anfs_table
   [[ -n "$rows" ]] || anfs_json_on || anfs_list_completing \
     || anfs_warn "$layer: nothing declared ($(anfs_display "$(cim_layer_file "$layer")"))"
 }
@@ -636,8 +636,8 @@ cim_show_entry() {
       # its run directory once an apply made it; before, the one a plan made, in the cache
       hand="$WD"
       [[ -f "$WD/main.tf" || ! -f "$(cim_tofu_plan_dir "$layer" "$name")/main.tf" ]] || hand="$(cim_tofu_plan_dir "$layer" "$name")"
-      anfs_block --label "By hand (the token: CIM_PROXMOX_API_TOKEN, else cim's own)" by_hand \
-        "PROXMOX_VE_API_TOKEN=\${CIM_PROXMOX_API_TOKEN:-\$(cat $(anfs_display "$(cim_cluster_token_file)"))} ${TOFU[*]} -chdir=$(anfs_display "$hand") plan"
+      anfs_block --label "By hand (the token: ANFS_CIM_PROXMOX_API_TOKEN, else cim's own)" by_hand \
+        "PROXMOX_VE_API_TOKEN=\${ANFS_CIM_PROXMOX_API_TOKEN:-\$(cat $(anfs_display "$(cim_cluster_token_file)"))} ${TOFU[*]} -chdir=$(anfs_display "$hand") plan"
     fi
     [[ -z "$outputs" ]] || anfs_block outputs "$outputs" --json
   fi

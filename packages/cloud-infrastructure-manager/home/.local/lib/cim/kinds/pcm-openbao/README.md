@@ -31,7 +31,7 @@ the account cim runs as), with that account's pcm and stack source:
    `OPENBAO_TLS_SANS` (listen and `names`), `OPENBAO_SNAPSHOT_DIR`; a line of the person's is kept;
 4. `pcm up openbao` when local.env changed or a compose service is not running;
 5. `https://<listen>:<port>/v1/sys/health`, trusting the container's CA
-   (`$PCM_VOLUMES_HOME/openbao/state/tls/ca.pem`): 200, unsealed and active.
+   (`$ANFS_PCM_VOLUMES_DIR/openbao/state/tls/ca.pem`): 200, unsealed and active.
 
 `cim service plan openbao` is the check run (a line per step); `apply` takes them; `test` fails
 on any step not so, on a snapshot older than `OPENBAO_SNAPSHOT_HOURS` + 2 (24 + 2 by default), and

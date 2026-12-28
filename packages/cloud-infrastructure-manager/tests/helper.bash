@@ -1,6 +1,6 @@
 # Shared by cim's tests (load helper): the ssh-agents a test starts never outlive it.
 #
-# A site's agent is meant to outlive cim (it keeps the key for CIM_AGENT_LIFETIME), so a test that
+# A site's agent is meant to outlive cim (it keeps the key for ANFS_CIM_AGENT_LIFETIME), so a test that
 # runs cim site agent, host ssh, or a run through the agent leaves one behind unless its teardown
 # stops it. cim_test_reap_agents stops every ssh-agent whose socket (-a) is under the test's own
 # temp directory, and the one SSH_AGENT_PID names (setup unsets the person's, so it is the test's).

@@ -86,17 +86,17 @@ cim_play_entries_json() {
 }
 
 # Where a playbook kind keeps its entry's secrets (an API key, a certificate's pin): made 0700,
-# except by a plan (CIM_PLANNING), which reads what is there and makes nothing
+# except by a plan (_CIM_PLANNING), which reads what is there and makes nothing
 cim_play_secrets() {
   local d="$SITE_STATE/secrets/$1/$2"
-  if ! ${CIM_PLANNING:-false}; then
+  if ! ${_CIM_PLANNING:-false}; then
     (umask 077 && mkdir -p "$d")
     chmod 700 "$d"
   fi
   printf '%s\n' "$d"
 }
 
-# Run an entry's playbook: <layer> <name> <run> [ansible-playbook args...]; CIM_CHECK, CIM_QUIET
+# Run an entry's playbook: <layer> <name> <run> [ansible-playbook args...]; _CIM_CHECK, _CIM_QUIET
 # as cim_playbook's. LAST_LOG is its log; returns its status. What the entry keeps in its
 # secrets (each file: the NAS's API key, Grafana's admin password and token) is masked in the
 # run's output and log, as <CIM_SECRET_<FILE>> (anfs_run_masked; the plays' no_log aside, a
@@ -116,7 +116,7 @@ cim_play_run() {
     mask+=("$var")
   done
   LAST_LOG="$(cim_log_new "$layer-$name-$run")"
-  CIM_MASK="${mask[*]}" CIM_LOG="$LAST_LOG" cim_playbook "$(cim_kind_dir "$KIND")/playbook.yml" "$layer-$name-$run" \
+  _CIM_MASK="${mask[*]}" _CIM_LOG="$LAST_LOG" cim_playbook "$(cim_kind_dir "$KIND")/playbook.yml" "$layer-$name-$run" \
     -e "entry_dir=$WD" -e "secrets_dir=$secrets" -e "cluster_file=$SITE_CLUSTER" "$@" || rc=$?
   return "$rc"
 }
@@ -147,7 +147,7 @@ cim_play_plan() {
   cim_ansible_ready
   cim_discover_ensure
   rm -f "$WD/plan.json"
-  if ! CIM_QUIET=true CIM_CHECK=true cim_play_run "$layer" "$name" plan; then
+  if ! _CIM_QUIET=true _CIM_CHECK=true cim_play_run "$layer" "$name" plan; then
     cim_show_failure "$LAST_LOG"
     anfs_die "the plan of $(cim_entry_label "$layer" "$name") failed"
   fi

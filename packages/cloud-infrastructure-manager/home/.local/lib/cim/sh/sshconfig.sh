@@ -1,5 +1,5 @@
 # cim: ssh to a site's hosts. The site's agent (agent.sh: one per site, holding only the site key
-# for CIM_AGENT_LIFETIME), and what cim knows from the inventory: the ssh user of each host, and
+# for ANFS_CIM_AGENT_LIFETIME), and what cim knows from the inventory: the ssh user of each host, and
 # the host entries, $CIM_AGENT_DIR/config (Host <host>.<site> and the FQDN), which
 # ~/.ssh/config.d/05-cim.conf includes, pointing ssh at that agent and that key alone. Sourced
 # by cim.sh; functions only.
@@ -12,7 +12,7 @@ cim_agent_start() {
   cim_agent_ensure
   export ANSIBLE_PRIVATE_KEY_FILE="$CIM_SITE_PUB"
   export ANSIBLE_SSH_COMMON_ARGS="-o IdentitiesOnly=yes -o UserKnownHostsFile=$CIM_AGENT_DIR/known_hosts -o BatchMode=yes"
-  export PIKVM_SSH_OPTS="-o IdentitiesOnly=yes -o IdentityFile=$CIM_SITE_PUB -o UserKnownHostsFile=$CIM_AGENT_DIR/known_hosts -o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTimeout=10"
+  export ANFS_PIKVM_SSH_OPTS="-o IdentitiesOnly=yes -o IdentityFile=$CIM_SITE_PUB -o UserKnownHostsFile=$CIM_AGENT_DIR/known_hosts -o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTimeout=10"
 }
 
 # The ssh user a host is reached as: the automation account, root on a PiKVM, the NAS's

@@ -45,13 +45,13 @@ cim_entry_kind() { cim_entry_get "$1" "$2" .kind; }
 # per line
 cim_kinds() {
   local d
-  for d in "$CIM_LIB_DIR"/kinds/*/; do
+  for d in "$ANFS_CIM_LIB_HOME"/kinds/*/; do
     [[ -z "$(cim_kind_engine "$(basename "$d")")" ]] || basename "$d"
   done
 }
 
 cim_kind_dir() {
-  printf '%s\n' "$CIM_LIB_DIR/kinds/$1"
+  printf '%s\n' "$ANFS_CIM_LIB_HOME/kinds/$1"
 }
 
 # A kind's engine: tofu (a module: its variables.tf) or ansible (its playbook.yml: what has no

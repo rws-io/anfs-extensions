@@ -9,7 +9,7 @@
          | cluster_compare(cluster_declared) }}
 
 - name: Leave it for cim cluster plan
-  when: lookup('ansible.builtin.env', 'CIM_STATE') | length > 0
+  when: lookup('ansible.builtin.env', '_CIM_STATE') | length > 0
   check_mode: false
   block:
     - name: Its directory

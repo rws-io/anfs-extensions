@@ -22,7 +22,7 @@
       when: not ansible_check_mode
 
 # The pikvm tool knows kvmd's config (it keeps its own rw/ro around the change); run from the
-# backplane, through cim's agent with the site key (cim exports PIKVM_SSH_OPTS for it)
+# backplane, through cim's agent with the site key (cim exports ANFS_PIKVM_SSH_OPTS for it)
 - name: Let root use kvmd's socket (pikvm msd setup)
   ansible.builtin.command:
     argv: [pikvm, msd, setup, -H, "root@{{ ansible_host }}", --json]

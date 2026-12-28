@@ -69,8 +69,8 @@ complete_disk() {
                        "$(H="$host" cim_yq '.all.hosts[strenv(H)].os' "$SITE_INV/hosts.yml")")"
   [[ -n "$user" ]] || return 0
   ( cim_agent_start >/dev/null 2>&1
-    # shellcheck disable=SC2086 # PIKVM_SSH_OPTS is words
-    timeout 10 ssh -o BatchMode=yes -o ConnectTimeout=3 $PIKVM_SSH_OPTS "$user@$ip" \
+    # shellcheck disable=SC2086 # ANFS_PIKVM_SSH_OPTS is words
+    timeout 10 ssh -o BatchMode=yes -o ConnectTimeout=3 $ANFS_PIKVM_SSH_OPTS "$user@$ip" \
       'ls -1 /dev/disk/by-id/ | grep -v -- "-part[0-9]*$" | sed "s|^|/dev/disk/by-id/|"' 2>/dev/null ) || true
 }
 
@@ -221,7 +221,7 @@ cim_node_prepare() {
     cim_agent_paths
     [[ ! -f "$CIM_AGENT_DIR/known_hosts" ]] || ssh-keygen -q -f "$CIM_AGENT_DIR/known_hosts" -R "$target" >/dev/null 2>&1 || true
   fi
-  CIM_BECOME=true cim_playbook media media \
+  _CIM_BECOME=true cim_playbook media media \
     || anfs_die "the boot media is not ready (above): fix that, then cim device prepare $host again"
   cim_host_log_event "$host" "prepared$($erase && echo ", erasing it (its record forgotten)"): its preseed is on the boot media, for $disk at $target; the boot steps printed"
   cat >&2 <<EOT
@@ -268,7 +268,7 @@ cmd_device_adopt() {
   cim_require_yq
   cim_site
   cim_site_lock
-  CIM_RUN_WHAT="adopt" cim_hosts_check "node" "$@"
+  _CIM_RUN_WHAT="adopt" cim_hosts_check "node" "$@"
   cim_ansible_ready
   cim_discover_ensure
   cim_current_load
@@ -325,7 +325,7 @@ cmd_device_enroll() {
   cim_require_yq
   cim_site
   cim_site_lock
-  CIM_RUN_WHAT="enroll" cim_hosts_check "node pikvm truenas backplane" "$@"
+  _CIM_RUN_WHAT="enroll" cim_hosts_check "node pikvm truenas backplane" "$@"
   cim_ansible_ready
   cim_discover_ensure
   cim_current_load
@@ -354,7 +354,7 @@ cmd_device_enroll() {
   # A PiKVM's root takes the site key before the play can: when it does not yet, the key is put
   # there once with pikvm key create, and the operator types root's password into it. It runs in the
   # site's agent, which holds the site key alone: key create installs the agent's keys, so no key
-  # file is needed (the private key may only be in CIM_SSH_PRIVATE_KEY)
+  # file is needed (the private key may only be in ANFS_CIM_SSH_PRIVATE_KEY)
   for host in "$@"; do
     os="$(HOST="$host" cim_yq '.all.hosts[strenv(HOST)].os' "$SITE_INV/hosts.yml")"
     [[ "$os" == pikvm ]] || continue
@@ -366,7 +366,7 @@ cmd_device_enroll() {
       cim_run pikvm key create -H "root@$ip" ) \
       || anfs_die "pikvm key create could not put the site's key on $host"
   done
-  CIM_RECORD=enroll CIM_BECOME="$become" cim_playbook enroll "enroll-$(cim_limit "$@" | tr , -)" -l "$(cim_limit "$@")"
+  _CIM_RECORD=enroll _CIM_BECOME="$become" cim_playbook enroll "enroll-$(cim_limit "$@" | tr , -)" -l "$(cim_limit "$@")"
   anfs_next "cim host apply $*"
 }
 

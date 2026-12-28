@@ -156,11 +156,11 @@ cmd_host_update() {
   cim_site
   cim_site_lock
   cim_hosts_enrolled "$@"
-  CIM_RUN_WHAT="update" cim_hosts_check "pikvm" "$@"
+  _CIM_RUN_WHAT="update" cim_hosts_check "pikvm" "$@"
   cim_ansible_ready
   cim_discover_ensure
   anfs_confirm "update brings $*'s packages up to date$($reboot && echo ", rebooting each one that needs it")" "Update $*?"
-  CIM_RECORD=update cim_playbook update "update-$(cim_limit "$@" | tr , -)" -l "$(cim_limit "$@")" -e "update_reboot=$reboot"
+  _CIM_RECORD=update cim_playbook update "update-$(cim_limit "$@" | tr , -)" -l "$(cim_limit "$@")" -e "update_reboot=$reboot"
 }
 
 cmd_host_plan() { cim_noun_plan hosts "$@"; }

@@ -3,7 +3,7 @@
 #
 # Reads what the entry published (outputs.json, which cim writes before it runs this) and the
 # site's facts (site.auto.tfvars.json). Each member's node is reached by ssh as the automation
-# account (CIM_SSH_OPTS: the site's agent, its key alone), and the member through its node's
+# account (_CIM_SSH_OPTS: the site's agent, its key alone), and the member through its node's
 # qm and the guest agent, so no route to the member is needed for the checks inside it:
 #
 #   the VM is running, its guest agent answers, cloud-init finished
@@ -29,8 +29,8 @@ bad() { printf 'FAIL  %s\n' "$*"; fails=$((fails + 1)); }
 on_node() {
   local ip="$1"
   shift
-  # shellcheck disable=SC2086 # CIM_SSH_OPTS is words
-  ssh ${CIM_SSH_OPTS:-} -o BatchMode=yes -o ConnectTimeout=10 "$user@$ip" "$(printf '%q ' "$@")" </dev/null
+  # shellcheck disable=SC2086 # _CIM_SSH_OPTS is words
+  ssh ${_CIM_SSH_OPTS:-} -o BatchMode=yes -o ConnectTimeout=10 "$user@$ip" "$(printf '%q ' "$@")" </dev/null
 }
 
 # A command in a member, through its node's guest agent: its output in GUEST_OUT, true when it
@@ -58,12 +58,12 @@ while IFS=$'\t' read -r m node id addr; do
   fi
   ok "$m: guest agent answers"
   # done, with or without warnings (cloud-init status exits 2 for a degraded done); a VM just
-  # made is still running it, so wait for it (CIM_ROUTER_CLOUDINIT_WAIT seconds, 300)
+  # made is still running it, so wait for it (_CIM_ROUTER_CLOUDINIT_WAIT seconds, 300)
   waited=0
   while :; do
     in_vm "$nip" "$id" cloud-init status || true
     [[ "$GUEST_OUT" == *"status: running"* || "$GUEST_OUT" == *"status: not started"* ]] || break
-    (( waited < ${CIM_ROUTER_CLOUDINIT_WAIT:-300} )) || break
+    (( waited < ${_CIM_ROUTER_CLOUDINIT_WAIT:-300} )) || break
     sleep 10
     waited=$((waited + 10))
   done

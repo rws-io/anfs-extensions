@@ -1,26 +1,26 @@
 # cim: the site's agent. One ssh-agent per site, at a fixed socket in the runtime dir
-# ($CIM_RUNTIME/sites/<site>/), holding only the site key for CIM_AGENT_LIFETIME. Loading the key needs
-# the secret (CIM_SSH_PRIVATE_KEY, or the key file); using it does not, so `ssh node2.sg`
+# ($_CIM_RUNTIME/sites/<site>/), holding only the site key for ANFS_CIM_AGENT_LIFETIME. Loading the key needs
+# the secret (ANFS_CIM_SSH_PRIVATE_KEY, or the key file); using it does not, so `ssh node2.sg`
 # (through the host entries in $CIM_AGENT_DIR/config, which ~/.ssh/config.d/05-cim.conf
 # includes) works from anywhere while the agent has it. Sourced by cim.sh; functions only.
 
 # The site's agent (RUNTIME) and its ssh files (STATE, $SITE_STATE/ssh: known_hosts, the host
 # entries' config, site.pub, the key's public half that pins ssh to the site key). cim_site
 # first. Sets CIM_AGENT_DIR CIM_AGENT_RUN CIM_AGENT_SOCK CIM_AGENT_PID CIM_AGENT_LOADED
-# CIM_SITE_PUB, and CIM_SSH_OPTS: ssh's options for the site key alone, in BatchMode with a
+# CIM_SITE_PUB, and _CIM_SSH_OPTS: ssh's options for the site key alone, in BatchMode with a
 # connect timeout (a missing key or a host that does not answer fails at once, never a prompt).
 # shellcheck disable=SC2034 # its globals are the library's and the commands' (cim.sh)
 cim_agent_paths() {
   [[ -n "${SITE_STATE:-}" ]] || anfs_die "cim_agent_paths: no site (cim_site first)"
-  [[ -n "${CIM_RUNTIME:-}" ]] || cim_paths
-  cim_runtime_guard "$CIM_RUNTIME"
+  [[ -n "${_CIM_RUNTIME:-}" ]] || cim_paths
+  cim_runtime_guard "$_CIM_RUNTIME"
   CIM_AGENT_DIR="$SITE_STATE/ssh"
-  CIM_AGENT_RUN="$CIM_RUNTIME/sites/$SITE_NAME"
+  CIM_AGENT_RUN="$_CIM_RUNTIME/sites/$SITE_NAME"
   CIM_AGENT_SOCK="$CIM_AGENT_RUN/agent.sock"
   CIM_AGENT_PID="$CIM_AGENT_RUN/agent.pid"
   CIM_AGENT_LOADED="$CIM_AGENT_RUN/agent.loaded"
   CIM_SITE_PUB="$CIM_AGENT_DIR/site.pub"
-  CIM_SSH_OPTS="-o IdentityAgent=$CIM_AGENT_SOCK -o IdentitiesOnly=yes -o IdentityFile=$CIM_SITE_PUB -o UserKnownHostsFile=$CIM_AGENT_DIR/known_hosts -o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTimeout=10"
+  _CIM_SSH_OPTS="-o IdentityAgent=$CIM_AGENT_SOCK -o IdentitiesOnly=yes -o IdentityFile=$CIM_SITE_PUB -o UserKnownHostsFile=$CIM_AGENT_DIR/known_hosts -o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTimeout=10"
 }
 
 # The agent's state: running (with a key), empty (running, no key: its lifetime ran out), none
@@ -45,9 +45,9 @@ cim_agent_left() {
   echo $(( at + life - $(date +%s) ))
 }
 
-# CIM_AGENT_LIFETIME (8h, 30m, 3600) in seconds
+# ANFS_CIM_AGENT_LIFETIME (8h, 30m, 3600) in seconds
 cim_lifetime_seconds() {
-  local t="${CIM_AGENT_LIFETIME:-8h}"
+  local t="${ANFS_CIM_AGENT_LIFETIME:-8h}"
   case "$t" in
     *h) echo $(( ${t%h} * 3600 )) ;;
     *m) echo $(( ${t%m} * 60 )) ;;
@@ -64,8 +64,8 @@ cim_agent_ensure() {
   cim_agent_paths
   cim_key_require
   life="$(cim_lifetime_seconds 2>/dev/null)" || life=""
-  [[ "$life" =~ ^[0-9]+$ && "$life" -gt 0 ]] || anfs_die "CIM_AGENT_LIFETIME is $CIM_AGENT_LIFETIME: a time like 8h, 30m or 3600"
-  mkdir -p "$CIM_AGENT_DIR" "$CIM_AGENT_RUN" && chmod 700 "$CIM_AGENT_DIR" "$CIM_AGENT_RUN" "$CIM_RUNTIME/sites" "$CIM_RUNTIME"
+  [[ "$life" =~ ^[0-9]+$ && "$life" -gt 0 ]] || anfs_die "ANFS_CIM_AGENT_LIFETIME is $ANFS_CIM_AGENT_LIFETIME: a time like 8h, 30m or 3600"
+  mkdir -p "$CIM_AGENT_DIR" "$CIM_AGENT_RUN" && chmod 700 "$CIM_AGENT_DIR" "$CIM_AGENT_RUN" "$_CIM_RUNTIME/sites" "$_CIM_RUNTIME"
   cim_agent_state
   if [[ "$REPLY" == none ]]; then
     cim_agent_stop  # a stale socket, and an agent still holding it that no longer answers
@@ -77,7 +77,7 @@ cim_agent_ensure() {
   if ! ssh-add -l 2>/dev/null | grep -q " $KEY_FP "; then
     ssh-add -D >/dev/null 2>&1 || true
     if [[ "$KEY_SOURCE" == env ]]; then
-      ssh-add -q -t "$life" - <<< "$CIM_SSH_PRIVATE_KEY" 2>/dev/null || anfs_die "ssh-add refused CIM_SSH_PRIVATE_KEY"
+      ssh-add -q -t "$life" - <<< "$ANFS_CIM_SSH_PRIVATE_KEY" 2>/dev/null || anfs_die "ssh-add refused ANFS_CIM_SSH_PRIVATE_KEY"
     else
       ssh-add -q -t "$life" "$KEY_FILE" 2>/dev/null || anfs_die "ssh-add refused $(anfs_display "$KEY_FILE")"
     fi

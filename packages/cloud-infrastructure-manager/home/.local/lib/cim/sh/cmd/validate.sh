@@ -14,28 +14,28 @@
 #   <site>           network.yml  it reads as a map of <name>: {kind: ...} (services.yml the same)
 #   <site> <entry>   entry        cim_entry_problem: its name, a map, a kind cim makes
 
-# cim site validate [site|dir...]: the sites named (a name in CIM_SITES_DIR, or a site's
-# directory), else every site in CIM_SITES_DIR
+# cim site validate [site|dir...]: the sites named (a name in ANFS_CIM_SITES_DIR, or a site's
+# directory), else every site in ANFS_CIM_SITES_DIR
 cli_validate_site() {
   local a d
   local -a dirs=()
   cim_require_yq
-  [[ -n "${CIM_PATHS_DONE:-}" ]] || { cim_paths; CIM_PATHS_DONE=1; }
+  [[ -n "${_CIM_PATHS_DONE:-}" ]] || { cim_paths; _CIM_PATHS_DONE=1; }
   for a in "$@"; do
     d="${a/#\~/$HOME}"
     if [[ "$d" == */* || "$d" == . || "$d" == .. ]]; then
       if [[ -f "$d/$CIM_SITE_FILE" ]]; then dirs+=("$(cd "$d" && pwd -P)")
       else anfs_finding "$a" site fail "no $CIM_SITE_FILE there: not a site's directory" file="$d" fix="cim site list"
       fi
-    elif cim_site_name_ok "$a" && [[ -n "$CIM_SITES_DIR" && -f "$CIM_SITES_DIR/$a/$CIM_SITE_FILE" ]]; then
-      dirs+=("$(cd "$CIM_SITES_DIR/$a" && pwd -P)")
+    elif cim_site_name_ok "$a" && [[ -n "$ANFS_CIM_SITES_DIR" && -f "$ANFS_CIM_SITES_DIR/$a/$CIM_SITE_FILE" ]]; then
+      dirs+=("$(cd "$ANFS_CIM_SITES_DIR/$a" && pwd -P)")
     else
-      anfs_finding "$a" site fail "no site $a in $(anfs_display "$CIM_SITES_DIR")" fix="cim site list"
+      anfs_finding "$a" site fail "no site $a in $(anfs_display "$ANFS_CIM_SITES_DIR")" fix="cim site list"
     fi
   done
   if (( $# == 0 )); then
     mapfile -t dirs < <(cim_site_dirs)
-    (( ${#dirs[@]} )) || { anfs_finding cim site skip "no sites in $(anfs_display "$CIM_SITES_DIR")" fix="cim site new <name>"; return 0; }
+    (( ${#dirs[@]} )) || { anfs_finding cim site skip "no sites in $(anfs_display "$ANFS_CIM_SITES_DIR")" fix="cim site new <name>"; return 0; }
   fi
   for d in "${dirs[@]}"; do cim_validate_site_dir "$d"; done
 }

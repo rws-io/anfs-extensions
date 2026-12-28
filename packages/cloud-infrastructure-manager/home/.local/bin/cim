@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # cim — Cloud Infrastructure Manager: what a site's cloud is, from its metal to its services
 #
-# A site is a directory with a site.yml, in CIM_SITES_DIR. cim converges it in layers, in order,
+# A site is a directory with a site.yml, in ANFS_CIM_SITES_DIR. cim converges it in layers, in order,
 # each declared in one file and each a noun with its own verbs: host (inventory/hosts.yml),
 # cluster (cluster.yml), network (network.yml), service (services.yml): plan, apply and test
 # take the noun's entries by name (cim host apply node2); cim plan, apply and test are every
@@ -32,36 +32,36 @@ fi
 source "$_anfs_lib/bash.sh"
 # shellcheck source=/dev/null
 source "$_anfs_lib/paths.sh"
-if [[ ! -f "$ANFS_LIB_DIR/table.sh" ]]; then
-  echo "cim: $ANFS_LIB_DIR is out of date: upgrade anfs, or set ANFS_LIB" >&2
+if [[ ! -f "$_ANFS_LIB_DIR/table.sh" ]]; then
+  echo "cim: $_ANFS_LIB_DIR is out of date: upgrade anfs, or set ANFS_LIB" >&2
   exit 69
 fi
 # shellcheck source=/dev/null
-source "$ANFS_LIB_DIR/log.sh"
+source "$_ANFS_LIB_DIR/log.sh"
 # shellcheck source=/dev/null
-source "$ANFS_LIB_DIR/cli.sh"
+source "$_ANFS_LIB_DIR/cli.sh"
 # shellcheck source=/dev/null
-source "$ANFS_LIB_DIR/table.sh"
+source "$_ANFS_LIB_DIR/table.sh"
 # Events (io.anfs.site.*: an apply, its failure, the gate's refusal) and the site's run lock
 # shellcheck source=/dev/null
-source "$ANFS_LIB_DIR/events.sh"
+source "$_ANFS_LIB_DIR/events.sh"
 # shellcheck source=/dev/null
-source "$ANFS_LIB_DIR/files.sh"
+source "$_ANFS_LIB_DIR/files.sh"
 # shellcheck source=/dev/null
-source "$ANFS_LIB_DIR/record.sh"
+source "$_ANFS_LIB_DIR/record.sh"
 # The config group (lib/anfs/config.sh), when core has it
 # shellcheck source=/dev/null
-if [[ -f "$ANFS_LIB_DIR/config.sh" ]]; then source "$ANFS_LIB_DIR/config.sh"; fi
+if [[ -f "$_ANFS_LIB_DIR/config.sh" ]]; then source "$_ANFS_LIB_DIR/config.sh"; fi
 # cim's directories and settings (~/.config/anfs/tools/cim/cim.env, cim.local.env)
 anfs_tool_paths cim
 
 # The library, the commands, the Ansible, the kinds and the site skeleton: beside this script, so
 # a checkout runs its own (installed, ~/.local/bin/cim is a link into the package and this is
 # ~/.local/lib/cim)
-CIM_LIB_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/cim" && pwd)"
+ANFS_CIM_LIB_HOME="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/cim" && pwd)"
 # Installed, it is named by its link, the path a person uses: ~/.local/lib/cim, not the source's
-if [[ -L "$HOME/.local/lib/cim" && "$(readlink -f "$HOME/.local/lib/cim")" == "$CIM_LIB_DIR" ]]; then
-  CIM_LIB_DIR="$HOME/.local/lib/cim"
+if [[ -L "$HOME/.local/lib/cim" && "$(readlink -f "$HOME/.local/lib/cim")" == "$ANFS_CIM_LIB_HOME" ]]; then
+  ANFS_CIM_LIB_HOME="$HOME/.local/lib/cim"
 fi
 
 # shellcheck disable=SC2034 # read by cli.sh and the commands
@@ -74,22 +74,22 @@ CLI_HELP_STYLE=sections
 # The version is the package's (cli.sh reads package.yml, the file the push hook bumps)
 cli_package_version
 # shellcheck disable=SC2034 # read by the commands (cim site new, the logs)
-CIM_VERSION="${CLI_VERSION:-0.0.0}"
+_CIM_VERSION="${CLI_VERSION:-0.0.0}"
 
 # The library (functions only), then cim's own commands
 # shellcheck source=/dev/null
-source "$CIM_LIB_DIR/sh/cim.sh"
+source "$ANFS_CIM_LIB_HOME/sh/cim.sh"
 cim_paths
-for _f in "$CIM_LIB_DIR"/sh/cmd/*.sh; do
+for _f in "$ANFS_CIM_LIB_HOME"/sh/cmd/*.sh; do
   # shellcheck source=/dev/null
   source "$_f"
 done
 unset _f
 # The command as typed, for the hosts' logs (logs.sh)
 # shellcheck disable=SC2034 # read by logs.sh
-CIM_COMMAND_LINE="cim $(cim_cmdline "$@")"
+_CIM_COMMAND_LINE="cim $(cim_cmdline "$@")"
 
-_site=(--opt "--site SITE: The site (default: the directory's, CIM_SITE, the only one)")
+_site=(--opt "--site SITE: The site (default: the directory's, ANFS_CIM_SITE, the only one)")
 
 cli_cmd status "Every layer, and the one next thing to do
 
@@ -149,15 +149,15 @@ the providers' cache. Nothing of any site's, and never a key." \
 
 cli_group site "The sites: a new one, the one cim uses, its key and agent
 
-A site is a directory with a site.yml, in CIM_SITES_DIR (default ~/.config/anfs/tools/cim/sites: what
+A site is a directory with a site.yml, in ANFS_CIM_SITES_DIR (default ~/.config/anfs/tools/cim/sites: what
 you declare). The one a command works on: --site,
-else the site directory you are in, else CIM_SITE (\`cim site use\` sets it), else the only
+else the site directory you are in, else ANFS_CIM_SITE (\`cim site use\` sets it), else the only
 one there. Every list and \`cim status\` name it first, on stderr."
 cli_cmd "site new" "A new site's files and its key
 
-The whole site in \$CIM_SITES_DIR (default ~/.config/anfs/tools/cim/sites, made here), from cim's
+The whole site in \$ANFS_CIM_SITES_DIR (default ~/.config/anfs/tools/cim/sites, made here), from cim's
 skeleton: site.yml, the inventory (hosts.yml, zz-groups.yml, group_vars), cluster.yml,
-network.yml, services.yml, ssh/authorized_keys; then its key (unless CIM_SSH_PRIVATE_KEY
+network.yml, services.yml, ssh/authorized_keys; then its key (unless ANFS_CIM_SSH_PRIVATE_KEY
 has one), its public half added to ssh/authorized_keys. What is not given comes from this
 machine's network (the LAN and gateway of its default route; DNS the gateway; the DHCP pool
 .200-.254 on a /24) and the other sites (the next free index, their shared domain).
@@ -176,7 +176,7 @@ changes or adds some (no overlaps, nor the DHCP pool). -i asks for each; -n show
   --opt "--block BLOCK: The site's address block, a CIDR (default: none)" \
   --opt "--ip-blocks IP_BLOCKS: The IP plan's blocks over the defaults: node=10-19,..." \
   --opt "-n --dry-run: Show the settings, make nothing" \
-  --arg "name: The site's name, a DNS label: its directory in CIM_SITES_DIR" \
+  --arg "name: The site's name, a DNS label: its directory in ANFS_CIM_SITES_DIR" \
   --example "cim site new roc --name 'US - ROC' --lan 172.31.9.0/24 --gateway 172.31.9.1" \
   --example "cim site new lab -i -n  # asked for each setting, nothing made" \
   --example "cim site new lab --lan 10.40.0.0/24 --ip-blocks node=10-19,backplane=1-9"
@@ -196,15 +196,15 @@ network and service entries publish (--json: outputs.network, outputs.services).
   --example "cim site show --site roc --json"
 cli_cmd "site use" "The site cim uses when none is named; none: which, and why
 
-Sets CIM_SITE in cim's settings (~/.config/anfs/tools/cim/cim.local.env, as cim config set does). A site
+Sets ANFS_CIM_SITE in cim's settings (~/.config/anfs/tools/cim/cim.local.env, as cim config set does). A site
 directory you are in still wins, and --site over both. With no name, the site a command here
-works on and where that comes from: --site, the directory, CIM_SITE, the only site." \
-  --arg "[site]: A site in CIM_SITES_DIR" \
+works on and where that comes from: --site, the directory, ANFS_CIM_SITE, the only site." \
+  --arg "[site]: A site in ANFS_CIM_SITES_DIR" \
   --example "cim site use sg" \
-  --example "cim site use  # sg (from CIM_SITE in ~/.config/anfs/tools/cim/cim.local.env)"
+  --example "cim site use  # sg (from ANFS_CIM_SITE in ~/.config/anfs/tools/cim/cim.local.env)"
 cli_cmd "site key" "The site key: where it comes from, whether it's authorized
 
-One key pair per site. The private key is CIM_SSH_PRIVATE_KEY when set (from 1Password, by
+One key pair per site. The private key is ANFS_CIM_SSH_PRIVATE_KEY when set (from 1Password, by
 fnox), else ~/.local/share/anfs/tools/cim/sites/<site>/ssh/id_ed25519. Its public half has to be in the
 site's ssh/authorized_keys, the keys cim installs on its hosts: otherwise cim would lock itself
 out, and this exits 1. With neither, --generate makes the file and adds its public key to
@@ -216,7 +216,7 @@ ssh/authorized_keys, for you to commit. Nothing else makes a key." \
 cli_cmd "site agent" "The site's agent, for ssh by hand
 
 Starts the site's ssh-agent (a socket in \$XDG_RUNTIME_DIR/cim/sites/<site>/) when it is not
-running and loads the site key into it for CIM_AGENT_LIFETIME (8h): from CIM_SSH_PRIVATE_KEY,
+running and loads the site key into it for ANFS_CIM_AGENT_LIFETIME (8h): from ANFS_CIM_SSH_PRIVATE_KEY,
 so run it where fnox sets that (the site's directory), or from the key file. Until then ssh
 <host>.<site> works from any directory, through the host entries cim writes (included by
 ~/.ssh/config.d/05-cim.conf). No key is 77. --status exits 1 when the key is not loaded." \
@@ -618,7 +618,7 @@ the rules plan and apply refuse by: each file reads, the cluster's
 name, links, replication and ha, each entry's name and kind. An entry
 a list says is invalid is said here, with its file and line. Static:
 the files alone (no ssh, no records, no secrets). The sites named (a
-name, or a site's directory), else every site in CIM_SITES_DIR."
+name, or a site's directory), else every site in ANFS_CIM_SITES_DIR."
 CLI_VALIDATE_ARG[site]="[site...]: A site (its name, or its directory)"
 CLI_VALIDATE_EXAMPLES[site]="cim site validate sg
 cim site validate .  # the site of this directory
@@ -635,7 +635,7 @@ cli_topic sites "A site's directory, what cim records for it, and the layers"
 
 topic_sites() {
   cat <<'TOPIC'
-A site is a directory with a site.yml, in CIM_SITES_DIR (default
+A site is a directory with a site.yml, in ANFS_CIM_SITES_DIR (default
 ~/.config/anfs/tools/cim/sites; each a repo of its own): site.yml, inventory/ (hosts.yml, group_vars/),
 cluster.yml, network.yml, services.yml, ssh/authorized_keys. What cim records
 for a site is in ~/.local/state/anfs/tools/cim/sites/<site>/ (discovered.yml, entries/,
@@ -646,9 +646,9 @@ ssh/, logs/runs/, logs/hosts/, media/, tofu/); its key in
 The layers, in order: host, cluster, network, service; each takes plan, apply
 and test, and cim plan, apply and test take every layer.
 
-The site is --site, else the current directory's, else CIM_SITE (cim site
-use). Secrets come from the environment: CIM_SSH_PRIVATE_KEY,
-CIM_PROXMOX_API_TOKEN (else the token cim cluster apply keeps in the site's
+The site is --site, else the current directory's, else ANFS_CIM_SITE (cim site
+use). Secrets come from the environment: ANFS_CIM_SSH_PRIVATE_KEY,
+ANFS_CIM_PROXMOX_API_TOKEN (else the token cim cluster apply keeps in the site's
 state). The other settings are ~/.config/anfs/tools/cim/cim.env's: cim
 config ls shows them.
 TOPIC

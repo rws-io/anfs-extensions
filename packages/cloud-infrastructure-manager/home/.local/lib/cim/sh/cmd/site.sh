@@ -1,5 +1,5 @@
 # cim's site commands: site new, list, show, use, key, agent. A site is a directory with a
-# site.yml, in CIM_SITES_DIR (site.sh); `site new` makes the whole site from skel/site/
+# site.yml, in ANFS_CIM_SITES_DIR (site.sh); `site new` makes the whole site from skel/site/
 # (site.yml, inventory/, cluster.yml, network.yml, services.yml, ssh/), with its settings from the
 # options, else defaults from the network this machine is on and the sites there already; then
 # its key (one of the two places a key is ever made: cim site key --generate is the other). With
@@ -7,7 +7,7 @@
 # kind lowercased: one candidate is the default). Sourced by bin/cim only (not cim.sh: the
 # complete_<kind> functions are cim's); functions only.
 
-# Completion: the sites' names (the directories in CIM_SITES_DIR: no file is read)
+# Completion: the sites' names (the directories in ANFS_CIM_SITES_DIR: no file is read)
 complete_site() {
   local d
   while IFS= read -r d; do printf '%s\n' "${d##*/}"; done < <(cim_site_dirs 2>/dev/null)
@@ -56,7 +56,7 @@ complete_index() {
 }
 # <slug>.<the domain every other site shares>, when they share one
 complete_domain() {
-  local i domain slug="${CLI_POS[0]:-${CIM_NEW_SLUG:-}}"
+  local i domain slug="${CLI_POS[0]:-${_CIM_NEW_SLUG:-}}"
   local -A suffixes=()
   while read -r i domain; do [[ "$domain" != *.* ]] || suffixes[${domain#*.}]=1; done < <(cim_other_sites)
   [[ ${#suffixes[@]} -eq 1 && -n "$slug" ]] || return 0
@@ -144,7 +144,7 @@ cim_render_all_yml() {
 site_name: "$S_NAME"
 site_slug: $S_SLUG
 site_index: $S_INDEX                       # selects the tenant supernet 10.<site_index>.0.0/16
-$([[ -n "$S_BLOCK" ]] && echo "site_block: $S_BLOCK" || echo "# site_block:                       # the site's address block, if it has one")
+$([[ -n "$_S_BLOCK" ]] && echo "site_block: $_S_BLOCK" || echo "# site_block:                       # the site's address block, if it has one")
 site_domain: $S_DOMAIN        # FQDN = <inventory_hostname>.<site_domain>
 
 # Automation account: made by \`cim device enroll\` on every managed host and used by everything
@@ -175,7 +175,7 @@ $([[ -n "$S_POOL" ]] && echo "lan_dhcp_pool: $S_POOL   # never assign statics he
 ip_blocks:
 $(cim_ip_blocks_yaml)
 
-$([[ -n "$S_STORAGE" ]] && printf 'storage_cidr: %s         # no gateway, no DHCP\nstorage_mtu: 1500' "$S_STORAGE" || echo "# storage_cidr:                     # the storage network, if the site has one")
+$([[ -n "$_S_STORAGE" ]] && printf 'storage_cidr: %s         # no gateway, no DHCP\nstorage_mtu: 1500' "$_S_STORAGE" || echo "# storage_cidr:                     # the storage network, if the site has one")
 
 tenant_supernet: 10.$S_INDEX.0.0/16
 tenant_mtu: 1450                    # VXLAN overhead on a 1500 underlay
@@ -189,9 +189,9 @@ EOF
 # site.yml: the skeleton's, with the site's name and cim's version
 cim_render_site_yml() {
   local t
-  t="$(<"$CIM_LIB_DIR/skel/site/$CIM_SITE_FILE")"
+  t="$(<"$ANFS_CIM_LIB_HOME/skel/site/$CIM_SITE_FILE")"
   t="${t//@NAME@/$S_NAME}"
-  t="${t//@VERSION@/$CIM_VERSION}"
+  t="${t//@VERSION@/$_CIM_VERSION}"
   printf '%s\n' "$t"
 }
 
@@ -201,14 +201,14 @@ cmd_site_new() {
   cim_site_name_ok "$slug" || cli_usage_err "'$slug' is not a site name (lowercase letters, digits and -)"
   # the default is made by the first site new (an explicit command: core's XDG rule); a
   # directory set by hand that is not there is a mistake, said
-  $CIM_SITES_DEFAULT || [[ -d "$CIM_SITES_DIR" ]] \
-    || anfs_die "CIM_SITES_DIR is $(anfs_display "$CIM_SITES_DIR"), which is not a directory"
-  dir="$CIM_SITES_DIR/$slug"
+  $_CIM_SITES_DEFAULT || [[ -d "$ANFS_CIM_SITES_DIR" ]] \
+    || anfs_die "ANFS_CIM_SITES_DIR is $(anfs_display "$ANFS_CIM_SITES_DIR"), which is not a directory"
+  dir="$ANFS_CIM_SITES_DIR/$slug"
   [[ ! -e "$dir" ]] || anfs_fail 73 "$(anfs_display "$dir") exists already"
   cim_require_yq
-  CIM_NEW_SLUG="$slug"
+  _CIM_NEW_SLUG="$slug"
 
-  S_SLUG="$slug" S_NAME="${CLI_OPT[name]:-$slug}" S_BLOCK="${CLI_OPT[block]:-}" S_STORAGE="${CLI_OPT[storage]:-}"
+  S_SLUG="$slug" S_NAME="${CLI_OPT[name]:-$slug}" _S_BLOCK="${CLI_OPT[block]:-}" _S_STORAGE="${CLI_OPT[storage]:-}"
   S_LAN="${CLI_OPT[lan]:-$(complete_lan)}"
   CLI_OPT[lan]="$S_LAN"
   S_GATEWAY="${CLI_OPT[gateway]:-$(complete_gateway)}"
@@ -233,18 +233,18 @@ cmd_site_new() {
   anfs_info "New site $slug in $(anfs_display "$dir"):"
   local k v
   while read -r k v; do anfs_info "$(printf '  %-8s %s' "$k" "$v")"; done < <(printf '%s %s\n' name "$S_NAME" index "$S_INDEX" \
-    lan "$S_LAN" gateway "$S_GATEWAY" dns "$S_DNS" pool "${S_POOL:--}" storage "${S_STORAGE:--}" domain "$S_DOMAIN" block "${S_BLOCK:--}" \
+    lan "$S_LAN" gateway "$S_GATEWAY" dns "$S_DNS" pool "${S_POOL:--}" storage "${_S_STORAGE:--}" domain "$S_DOMAIN" block "${_S_BLOCK:--}" \
     ip-plan "$S_IP_BLOCKS")
   cim_site_set "$dir"
   if ${CLI_OPT[dry-run]:-false}; then
     anfs_info "$(printf '  %-8s %s' key "$(anfs_display "$(cim_key_file)"), made with it")"
     anfs_result site "$slug" dir "$dir" name "$S_NAME" index# "$S_INDEX" lan "$S_LAN" gateway "$S_GATEWAY" dns "$S_DNS" \
-      pool "$S_POOL" storage "$S_STORAGE" domain "$S_DOMAIN" block "$S_BLOCK" ip_blocks "$S_IP_BLOCKS" action "would make"
+      pool "$S_POOL" storage "$_S_STORAGE" domain "$S_DOMAIN" block "$_S_BLOCK" ip_blocks "$S_IP_BLOCKS" action "would make"
     return 0
   fi
 
-  mkdir -p "$CIM_SITES_DIR" "$dir"
-  cp -R "$CIM_LIB_DIR/skel/site/." "$dir/"
+  mkdir -p "$ANFS_CIM_SITES_DIR" "$dir"
+  cp -R "$ANFS_CIM_LIB_HOME/skel/site/." "$dir/"
   cim_render_all_yml > "$dir/inventory/group_vars/all.yml"
   cim_render_site_yml > "$dir/$CIM_SITE_FILE"
   # its key: the file, unless the environment has one for it already (fnox, in its directory)
@@ -252,7 +252,7 @@ cmd_site_new() {
   [[ "$KEY_SOURCE" != none ]] || cim_key_generate
   cim_key_resolve
   anfs_result site "$slug" dir "$dir" name "$S_NAME" index# "$S_INDEX" lan "$S_LAN" gateway "$S_GATEWAY" dns "$S_DNS" \
-    pool "$S_POOL" storage "$S_STORAGE" domain "$S_DOMAIN" block "$S_BLOCK" ip_blocks "$S_IP_BLOCKS" key "$KEY_FP" action made
+    pool "$S_POOL" storage "$_S_STORAGE" domain "$S_DOMAIN" block "$_S_BLOCK" ip_blocks "$S_IP_BLOCKS" key "$KEY_FP" action made
   anfs_item "$slug" made "$(anfs_display "$dir"), and its key"
   anfs_next "cim site use $slug, cim site agent, then the devices: cim device discover"
 }
@@ -275,7 +275,7 @@ cmd_site_list() {
   done < <(cim_site_dirs)
   printf '%s' "$rows" | anfs_table
   if [[ -z "$rows" ]] && ! anfs_json_on; then
-    anfs_warn "no sites in $(anfs_display "$CIM_SITES_DIR") (cim site new <name> makes one)"
+    anfs_warn "no sites in $(anfs_display "$ANFS_CIM_SITES_DIR") (cim site new <name> makes one)"
   fi
 }
 
@@ -348,7 +348,7 @@ cmd_site_show() {
   anfs_detail
 }
 
-# The site cim uses when none is named: CIM_SITE in cim's settings (cim config set). No name:
+# The site cim uses when none is named: ANFS_CIM_SITE in cim's settings (cim config set). No name:
 # the site it uses now, and why
 cmd_site_use() {
   local name="${1:-}" file
@@ -361,13 +361,13 @@ cmd_site_use() {
     return 0
   fi
   cim_site_name_ok "$name" || cli_usage_err "'$name' is not a site name (lowercase letters, digits and -)"
-  [[ -f "$CIM_SITES_DIR/$name/$CIM_SITE_FILE" ]] \
-    || cli_usage_err "no site $name in $(anfs_display "$CIM_SITES_DIR"); the sites: $(complete_site | paste -sd' ' | sed 's/^$/none/')"
+  [[ -f "$ANFS_CIM_SITES_DIR/$name/$CIM_SITE_FILE" ]] \
+    || cli_usage_err "no site $name in $(anfs_display "$ANFS_CIM_SITES_DIR"); the sites: $(complete_site | paste -sd' ' | sed 's/^$/none/')"
   declare -F cmd_config_set >/dev/null || anfs_fail 69 "core has no config.sh (cim config): install anfs/core again"
-  cli_run "config set" "CIM_SITE=$name" >/dev/null
+  cli_run "config set" "ANFS_CIM_SITE=$name" >/dev/null
   file="$(anfs_conf_files cim | sed -n 1p)"
   if anfs_json_on; then anfs_result site "$name" file "$file" action used; return 0; fi
-  anfs_info "cim uses $name when no site is named ($(anfs_display "$file"): CIM_SITE=$name)"
+  anfs_info "cim uses $name when no site is named ($(anfs_display "$file"): ANFS_CIM_SITE=$name)"
   local here
   here="$(cim_site_above "$(pwd -P)")" || here=""
   [[ -z "$here" || "${here##*/}" == "$name" ]] \

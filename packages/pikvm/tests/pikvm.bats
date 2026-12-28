@@ -10,7 +10,7 @@
 # its last line (bash's errexit ignores a negated command); a call to not fails it anywhere.
 not() { ! "$@"; }
 
-unset ANFS_JOB ANFS_JOB_SAID  # a person's ANFS_JOB never reaches a test (lib/anfs/job.sh)
+unset ANFS_JOB _ANFS_JOB_SAID  # a person's ANFS_JOB never reaches a test (lib/anfs/job.sh)
 
 # A row of an action's plan or run (log.sh's anfs_change: THING CHANGE STATUS DETAIL) in $output:
 # has_row <thing> <change> <status> [<detail, a glob>]
@@ -36,12 +36,12 @@ setup() {
   HOME=$(cd "$BATS_TEST_TMPDIR/home" && pwd -P)
   XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$HOME/.local/share"
   XDG_STATE_HOME="$HOME/.local/state" XDG_CACHE_HOME="$HOME/.cache"
-  unset PIKVM_HOST PIKVM_SSH_OPTS PIKVM_MSD_IMAGE ANFS_DEBUG ANFS_JSON
+  unset ANFS_PIKVM_HOST ANFS_PIKVM_SSH_OPTS ANFS_PIKVM_MSD_IMAGE ANFS_DEBUG ANFS_JSON
   export HOME XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME
-  export ANFS_LOG=off ANFS_TABLE=tsv
+  export ANFS_LOG=off _ANFS_TABLE=tsv
   export ARGV="$BATS_TEST_TMPDIR/argv" FS="$BATS_TEST_TMPDIR/fs" MSD="$BATS_TEST_TMPDIR/msd"
   export USC="$BATS_TEST_TMPDIR/usc" BOOT="$BATS_TEST_TMPDIR/boot" KVMD="$BATS_TEST_TMPDIR/kvmd"
-  export PIKVM_POLL_SECONDS=0 PIKVM_REBOOT_TIMEOUT=5
+  export ANFS_PIKVM_POLL_SECONDS=0 ANFS_PIKVM_REBOOT_TIMEOUT=5
   echo ro > "$FS"
   echo "0 -" > "$MSD"
   echo root > "$USC"
@@ -130,7 +130,7 @@ EOF
   [[ "$output" == *"key"* && "$output" == *"msd"* && "$output" == *"pikvm help drive"* ]]
   run "$PIKVM" help drive
   [ "$status" -eq 0 ]
-  [[ "$output" == *"auth.usc.users"* && "$output" == *"PIKVM_MSD_IMAGE"* ]]
+  [[ "$output" == *"auth.usc.users"* && "$output" == *"ANFS_PIKVM_MSD_IMAGE"* ]]
   run "$PIKVM" help
   [[ "$output" == *"upgrade"* && "$output" == *"exec"* && "$output" == *"unlock"* && "$output" == *"lock"* ]]
   # the old names are gone
@@ -185,17 +185,17 @@ Addresses:
   [ "${lines[6]}" = "Msd auth: kvmd has no auth.usc (too old): pikvm upgrade" ]
 }
 
-@test "the host comes from -H, else PIKVM_HOST" {
-  PIKVM_HOST=admin@kvm2 run "$PIKVM" status
+@test "the host comes from -H, else ANFS_PIKVM_HOST" {
+  ANFS_PIKVM_HOST=admin@kvm2 run "$PIKVM" status
   [ "$(sed -n 1p "$ARGV")" = "connect admin@kvm2" ]
-  PIKVM_HOST=admin@kvm2 run "$PIKVM" status -H kvm3
+  ANFS_PIKVM_HOST=admin@kvm2 run "$PIKVM" status -H kvm3
   grep -qx "connect kvm3" "$ARGV"
 }
 
-@test "PIKVM_HOST from pikvm.local.env, over pikvm.env; the environment wins" {
+@test "ANFS_PIKVM_HOST from pikvm.local.env, over pikvm.env; the environment wins" {
   mkdir -p "$XDG_CONFIG_HOME/anfs/tools/pikvm"
-  printf '#PIKVM_HOST=root@pikvm\nPIKVM_HOST=shipped@kvm\n' > "$XDG_CONFIG_HOME/anfs/tools/pikvm/pikvm.env"
-  printf 'PIKVM_HOST=local@kvm\n' > "$XDG_CONFIG_HOME/anfs/tools/pikvm/pikvm.local.env"
+  printf '#ANFS_PIKVM_HOST=root@pikvm\nANFS_PIKVM_HOST=shipped@kvm\n' > "$XDG_CONFIG_HOME/anfs/tools/pikvm/pikvm.env"
+  printf 'ANFS_PIKVM_HOST=local@kvm\n' > "$XDG_CONFIG_HOME/anfs/tools/pikvm/pikvm.local.env"
   run "$PIKVM" status
   [ "$(sed -n 1p "$ARGV")" = "connect local@kvm" ]
   : > "$ARGV"
@@ -203,7 +203,7 @@ Addresses:
   run "$PIKVM" status
   [ "$(sed -n 1p "$ARGV")" = "connect shipped@kvm" ]
   : > "$ARGV"
-  PIKVM_HOST=env@kvm run "$PIKVM" status
+  ANFS_PIKVM_HOST=env@kvm run "$PIKVM" status
   [ "$(sed -n 1p "$ARGV")" = "connect env@kvm" ]
 }
 
@@ -279,7 +279,7 @@ Addresses:
 
 @test "key create: --identity a key file, -f; no agent keys and an unreadable file are refused" {
   echo key > "$HOME/id.pub"
-  PIKVM_SSH_OPTS="-p 2222" run "$PIKVM" key create -f --identity "$HOME/id.pub"
+  ANFS_PIKVM_SSH_OPTS="-p 2222" run "$PIKVM" key create -f --identity "$HOME/id.pub"
   [ "$status" -eq 0 ]
   grep -qx "ssh-copy-id fs=rw: -o ControlPath=CTL -p 2222 -i $HOME/id.pub -f root@pikvm" "$ARGV"
   AGENT_RC=1 run "$PIKVM" key create
@@ -302,7 +302,7 @@ Addresses:
   [ "$output" = '{"host":"root@pikvm","online":"true","busy":"false","image":"ventoy/ventoy.img","connected":"true","cdrom":"false","rw":"false"}' ]
   run "$PIKVM" msd ls
   [ "${lines[0]}" = "ventoy/ventoy.img"$'\t'"64.0G" ]
-  run env -u ANFS_TABLE "$PIKVM" msd list --json
+  run env -u _ANFS_TABLE "$PIKVM" msd list --json
   [ "$output" = '[{"image":"ventoy/ventoy.img","size":"64.0G"},{"image":"debian.iso","size":"1.2G"}]' ]
   # the list flags: a pattern over IMAGE, --sort, --columns
   run "$PIKVM" msd ls 'ventoy*'
@@ -398,7 +398,7 @@ Addresses:
     cp "$BATS_TEST_DIRNAME/../home/.config/anfs/tools/pikvm/pikvm.env" "$XDG_CONFIG_HOME/anfs/tools/pikvm/"
     run "$PIKVM" config list
     [ "$status" -eq 0 ]
-    run "$PIKVM" config show PIKVM_HOST
+    run "$PIKVM" config show ANFS_PIKVM_HOST
     [ "$status" -eq 0 ]
   fi
   [ ! -s "$ARGV" ]
@@ -413,11 +413,11 @@ Addresses:
   cp "$BATS_TEST_DIRNAME/../home/.config/anfs/tools/pikvm/pikvm.env" "$XDG_CONFIG_HOME/anfs/tools/pikvm/"
   run "$PIKVM" config list
   [ "$status" -eq 0 ]
-  [[ "$output" == *"PIKVM_HOST"$'\t'"root@pikvm"$'\t'"default"* ]]
-  run "$PIKVM" config set PIKVM_HOST=root@kvm2
+  [[ "$output" == *"ANFS_PIKVM_HOST"$'\t'"root@pikvm"$'\t'"default"* ]]
+  run "$PIKVM" config set ANFS_PIKVM_HOST=root@kvm2
   [ "$status" -eq 0 ]
-  grep -qx "PIKVM_HOST=root@kvm2" "$XDG_CONFIG_HOME/anfs/tools/pikvm/pikvm.local.env"
-  run "$PIKVM" config show PIKVM_HOST
+  grep -qx "ANFS_PIKVM_HOST=root@kvm2" "$XDG_CONFIG_HOME/anfs/tools/pikvm/pikvm.local.env"
+  run "$PIKVM" config show ANFS_PIKVM_HOST
   [ "$output" = "root@kvm2" ]
 }
 
@@ -473,7 +473,7 @@ Addresses:
 }
 
 @test "upgrade: a PiKVM that does not come back is an error that says what to do" {
-  UPDATE=reboot PIKVM_REBOOT_TIMEOUT=0 run "$PIKVM" upgrade -y < /dev/null
+  UPDATE=reboot ANFS_PIKVM_REBOOT_TIMEOUT=0 run "$PIKVM" upgrade -y < /dev/null
   [ "$status" -eq 1 ]
   [[ "$output" == *"did not come back within 0s (or it needs a password: pikvm key create)"* ]]
 }

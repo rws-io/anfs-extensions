@@ -1,6 +1,6 @@
 # media, the image, on the backplane: the site's ISOs pulled, the plugin files rendered, then the
 # image attached and mounted (root), the ISOs and plugin files written onto it (the operator,
-# with the stack tools: no sudo, VENTOY_DISK is the mounted directory), and unmounted and
+# with the stack tools: no sudo, ANFS_VENTOY_DISK is the mounted directory), and unmounted and
 # detached again, whatever happened. Then each PiKVM is told its storage changed.
 #
 # The image itself is made once by hand: ventoy disk install runs Ventoy's installer as root,
@@ -36,7 +36,7 @@
 # The image must not change under a node, so a PiKVM that has it connected is disconnected just
 # before the write and connected again after it, as it was (the image, read/write or not), even
 # when the write fails. pikvm reaches each PiKVM through cim's agent with the site key (cim
-# exports PIKVM_SSH_OPTS).
+# exports ANFS_PIKVM_SSH_OPTS).
 - name: Whether a PiKVM has the image connected
   ansible.builtin.command:
     argv: [pikvm, msd, status, -H, "root@{{ hostvars[item].ansible_host }}", --json]
@@ -303,8 +303,8 @@
       ansible.builtin.command:
         argv: [ventoy, cp, -y, --json, "store:{{ item }}", "disk:"]
       environment:
-        VENTOY_DISK: "{{ media_mount }}"
-        VENTOY_ARCH: "{{ media_arch }}"
+        ANFS_VENTOY_DISK: "{{ media_mount }}"
+        ANFS_VENTOY_ARCH: "{{ media_arch }}"
       loop: "{{ media_isos }}"
       register: media_cp
       # its rows, a JSON line each (the plan shape): a copy is a create done
@@ -315,9 +315,9 @@
       ansible.builtin.command:
         argv: [ventoy, ls, "store:"]
       environment:
-        VENTOY_DISK: "{{ media_mount }}"
-        VENTOY_ARCH: "{{ media_arch }}"
-        ANFS_TABLE: tsv
+        ANFS_VENTOY_DISK: "{{ media_mount }}"
+        ANFS_VENTOY_ARCH: "{{ media_arch }}"
+        _ANFS_TABLE: tsv
       register: media_ls
       changed_when: false
       check_mode: false
@@ -334,7 +334,7 @@
       ansible.builtin.command:
         argv: "{{ ['ventoy', 'plugin', 'apply', '-y', '--json'] + (['-n'] if ansible_check_mode else []) + [media_staging] }}"
       environment:
-        VENTOY_DISK: "{{ media_mount }}"
+        ANFS_VENTOY_DISK: "{{ media_mount }}"
       register: media_sync
       # rc first: on a failure stdout is empty and the error is ventoy's stderr. Its rows are JSON
       # lines (the plan shape: item, change, status), then a summary and a next

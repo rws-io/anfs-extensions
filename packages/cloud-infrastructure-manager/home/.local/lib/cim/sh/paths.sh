@@ -1,6 +1,6 @@
 # cim: the paths, and cim's settings. Sourced by cim.sh; functions only.
 #
-#   CIM_SITES_DIR  ~/.config/anfs/tools/cim/sites unless set: the sites, what the person declares (each a
+#   ANFS_CIM_SITES_DIR  ~/.config/anfs/tools/cim/sites unless set: the sites, what the person declares (each a
 #                  repo of its own), so CONFIG in core's XDG rule, like pmm's machines/
 #   CIM_STATE_DIR  ~/.local/state/anfs/tools/cim: per site, what cim records (sites/<site>/: discovered.yml,
 #                  entries/, ssh/, logs/runs/, logs/hosts/, media/, tofu/)
@@ -10,7 +10,7 @@
 #                  directories it plans in, tofu/ and runs/, with the plan apply uses, tfplan;
 #                  what its check runs found, cluster/), so a plan changes nothing in the state;
 #                  safe to remove (apply plans again)
-#   CIM_RUNTIME    the sites' agents (sites/<site>/): $CIM_RUNTIME_DIR, else $XDG_RUNTIME_DIR/cim (Linux, when it
+#   _CIM_RUNTIME    the sites' agents (sites/<site>/): $_CIM_RUNTIME_DIR, else $XDG_RUNTIME_DIR/cim (Linux, when it
 #                  is a directory: per user, memory only), else /tmp/cim-<uid> (macOS: a socket
 #                  path is capped at 104 bytes). Under bats the live one is refused when an agent
 #                  is used (cim_agent_paths): a test must never reach the operator's agents.
@@ -24,46 +24,46 @@ cim_runtime_live() {
 
 # cim's settings and the paths. The settings are read for any tool that sources the library
 # (ctm): the environment, else ~/.config/anfs/tools/cim/cim.local.env, else cim.env (anfs_conf_value), else
-# the default. CIM_CONF_FILLED names those read here from a file. Safe to call again.
+# the default. _CIM_CONF_FILLED names those read here from a file. Safe to call again.
 cim_paths() {
   local name
-  for name in CIM_SITES_DIR CIM_SITE CIM_AGENT_LIFETIME CIM_PYTHON CIM_UV_VERSION; do
+  for name in ANFS_CIM_SITES_DIR ANFS_CIM_SITE ANFS_CIM_AGENT_LIFETIME ANFS_CIM_PYTHON ANFS_CIM_UV_VERSION; do
     [[ -z "${!name:-}" ]] || continue
     if declare -F anfs_conf_value >/dev/null && anfs_conf_value cim "$name"; then
       printf -v "$name" '%s' "$REPLY"
-      [[ " ${CIM_CONF_FILLED:-} " == *" $name "* ]] || CIM_CONF_FILLED+=" $name"
+      [[ " ${_CIM_CONF_FILLED:-} " == *" $name "* ]] || _CIM_CONF_FILLED+=" $name"
     else
       printf -v "$name" '%s' ""
     fi
   done
-  # the sites: declared by the person (CONFIG); CIM_SITES_DEFAULT says the default is in use
-  # (kept from an earlier call: by then CIM_SITES_DIR is set)
-  : "${CIM_SITES_DEFAULT:=false}"
-  if [[ -z "$CIM_SITES_DIR" ]]; then
-    CIM_SITES_DIR="${CIM_CONFIG_HOME:-${XDG_CONFIG_HOME:-$HOME/.config}/anfs/tools/cim}/sites"
-    CIM_SITES_DEFAULT=true
+  # the sites: declared by the person (CONFIG); _CIM_SITES_DEFAULT says the default is in use
+  # (kept from an earlier call: by then ANFS_CIM_SITES_DIR is set)
+  : "${_CIM_SITES_DEFAULT:=false}"
+  if [[ -z "$ANFS_CIM_SITES_DIR" ]]; then
+    ANFS_CIM_SITES_DIR="${ANFS_CIM_CONFIG_HOME:-${XDG_CONFIG_HOME:-$HOME/.config}/anfs/tools/cim}/sites"
+    _CIM_SITES_DEFAULT=true
   fi
-  [[ -n "$CIM_AGENT_LIFETIME" ]] || CIM_AGENT_LIFETIME=8h
-  [[ -n "$CIM_PYTHON" ]] || CIM_PYTHON=3.13
-  [[ -n "$CIM_UV_VERSION" ]] || CIM_UV_VERSION=0.13.8
-  CIM_STATE_DIR="${CIM_STATE_HOME:-${XDG_STATE_HOME:-$HOME/.local/state}/anfs/tools/cim}"
-  CIM_DATA_DIR="${CIM_DATA_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/anfs/tools/cim}"
-  CIM_CACHE_DIR="${CIM_CACHE_HOME:-${XDG_CACHE_HOME:-$HOME/.cache}/anfs/tools/cim}"
-  CIM_RUNTIME="${CIM_RUNTIME_DIR:-}"
-  if [[ -z "$CIM_RUNTIME" ]]; then
+  [[ -n "$ANFS_CIM_AGENT_LIFETIME" ]] || ANFS_CIM_AGENT_LIFETIME=8h
+  [[ -n "$ANFS_CIM_PYTHON" ]] || ANFS_CIM_PYTHON=3.13
+  [[ -n "$ANFS_CIM_UV_VERSION" ]] || ANFS_CIM_UV_VERSION=0.13.8
+  CIM_STATE_DIR="${ANFS_CIM_STATE_HOME:-${XDG_STATE_HOME:-$HOME/.local/state}/anfs/tools/cim}"
+  CIM_DATA_DIR="${ANFS_CIM_DATA_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/anfs/tools/cim}"
+  CIM_CACHE_DIR="${ANFS_CIM_CACHE_HOME:-${XDG_CACHE_HOME:-$HOME/.cache}/anfs/tools/cim}"
+  _CIM_RUNTIME="${_CIM_RUNTIME_DIR:-}"
+  if [[ -z "$_CIM_RUNTIME" ]]; then
     if [[ "$(uname -s)" == Linux && -n "${XDG_RUNTIME_DIR:-}" && -d "$XDG_RUNTIME_DIR" ]]; then
-      CIM_RUNTIME="${XDG_RUNTIME_DIR%/}/cim"
+      _CIM_RUNTIME="${XDG_RUNTIME_DIR%/}/cim"
     else
-      CIM_RUNTIME="/tmp/cim-$(id -u)"
+      _CIM_RUNTIME="/tmp/cim-$(id -u)"
     fi
   fi
-  CIM_RUNTIME="${CIM_RUNTIME%/}"
+  _CIM_RUNTIME="${_CIM_RUNTIME%/}"
   # The toolchain, whatever the site: the Ansible venv and collections, the providers' cache
-  CIM_VENV="$CIM_DATA_DIR/venv"
+  _CIM_VENV="$CIM_DATA_DIR/venv"
   CIM_COLLECTIONS="$CIM_DATA_DIR/collections"
   CIM_PLUGINS="$CIM_DATA_DIR/plugins"
   # uv, pinned, run through mise (a core anfs component): nothing global is set on the machine
-  CIM_UV=(mise x "uv@$CIM_UV_VERSION" -- uv)
+  CIM_UV=(mise x "uv@$ANFS_CIM_UV_VERSION" -- uv)
 }
 
 # Under a test, stop when <dir> is a live runtime directory (the operator's agents)
@@ -71,6 +71,6 @@ cim_runtime_guard() {
   local live
   [[ -n "${BATS_TEST_TMPDIR:-}" ]] || return 0
   while IFS= read -r live; do
-    [[ "${1%/}" != "$live" ]] || anfs_die "refusing $live under a test: set CIM_RUNTIME_DIR to a directory of the test's"
+    [[ "${1%/}" != "$live" ]] || anfs_die "refusing $live under a test: set _CIM_RUNTIME_DIR to a directory of the test's"
   done < <(cim_runtime_live)
 }

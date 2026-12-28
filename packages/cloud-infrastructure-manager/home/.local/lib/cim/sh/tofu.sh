@@ -28,7 +28,7 @@
 CIM_PIN_TOFU=1.13.9
 CIM_PIN_PROXMOX=0.123.1
 # How long a rebuilt member has to answer on ssh before the next one is touched (seconds)
-: "${CIM_WAIT:=300}"
+: "${_CIM_WAIT:=300}"
 
 # The OpenTofu cim runs, as words into TOFU (an array)
 cim_tofu_cmd() {
@@ -94,7 +94,7 @@ provider "proxmox" {
   # The cluster address (the node block's .x0, keepalived) unless site.yml says otherwise
   endpoint = coalesce(var.proxmox.endpoint, "https://\${cidrhost(var.site.lan.cidr, var.site.ip_blocks["node"][0])}:8006/")
   insecure = var.proxmox.insecure
-  # The API token is PROXMOX_VE_API_TOKEN, which cim sets for the run: CIM_PROXMOX_API_TOKEN, else
+  # The API token is PROXMOX_VE_API_TOKEN, which cim sets for the run: ANFS_CIM_PROXMOX_API_TOKEN, else
   # the cluster layer's own (secrets/cluster/proxmox-api-token).
   # Uploads (the members' cloud-init) go over ssh, through the site's agent: the site key alone.
   # Each node's address from hosts.yml (target_ip): without it the provider asks the node's
@@ -177,13 +177,13 @@ cim_tofu_render() {
            done
            cim_tofu_main_tf "$layer" "$name" "$(realpath -m --relative-to="$STATE_WD" "$(cim_kind_dir "$KIND")")"
            if [[ "$root" == - ]]; then cim_tofu_backend_hcl "$layer" "$name" "$STATE_WD"; else cat "$WD/backend.hcl"; fi
-           find "$(cim_kind_dir "$KIND")" "$CIM_LIB_DIR/kinds/modules" -type f \( -name '*.tf' -o -name '*.tftpl' -o -name verify.sh \) \
+           find "$(cim_kind_dir "$KIND")" "$ANFS_CIM_LIB_HOME/kinds/modules" -type f \( -name '*.tf' -o -name '*.tftpl' -o -name verify.sh \) \
              -not -path '*/.terraform/*' -not -path '*/tests/*' | sort | xargs cat
          } | sha256sum | cut -c1-16 )"
 }
 
 # Run OpenTofu in an entry's directory, its output to the terminal and a log. Prints the command
-# first. Returns tofu's status; the log is LAST_LOG. CIM_QUIET=true: the output in the log
+# first. Returns tofu's status; the log is LAST_LOG. _CIM_QUIET=true: the output in the log
 # alone. The API token tofu runs with (PROXMOX_VE_API_TOKEN, user@realm!name=secret) is masked in
 # both, whole and its secret alone (core's anfs_run_masked: a provider's error may quote it).
 # Usage: cim_tofu_run <layer> <name> <run> <args...>
@@ -199,11 +199,11 @@ cim_tofu_run() {
   LAST_LOG="$log"
   echo "\$ ${TOFU[*]} -chdir=$(anfs_display "$WD") $*" >&2
   {
-    echo "# cim $CIM_VERSION, $SITE_NAME's $layer/$name, $run, $(date -Is)"
+    echo "# cim $_CIM_VERSION, $SITE_NAME's $layer/$name, $run, $(date -Is)"
     echo "# ${TOFU[*]} -chdir=$WD $*"
   } > "$log"
   set +e
-  if ${CIM_QUIET:-false}; then
+  if ${_CIM_QUIET:-false}; then
     TF_IN_AUTOMATION=1 TF_PLUGIN_CACHE_DIR="$CIM_PLUGINS" \
       anfs_run_masked PROXMOX_VE_API_TOKEN PROXMOX_VE_API_SECRET -- \
       "${TOFU[@]}" -chdir="$WD" "$@" 2>&1 | sed -E 's/\x1b\[[0-9;]*[A-Za-z]//g' >> "$log"
@@ -227,24 +227,24 @@ cim_tofu_init() {
     || anfs_die "init failed for $1/$2: $(anfs_display "$LAST_LOG")"
 }
 
-# The API token, for the provider: CIM_PROXMOX_API_TOKEN from the environment (fnox, in
+# The API token, for the provider: ANFS_CIM_PROXMOX_API_TOKEN from the environment (fnox, in
 # production) wins; else the one the cluster layer makes and keeps (cim_cluster_token_file); else
 # 69, naming cim cluster apply
 cim_tofu_require_token() {
   local f
-  if [[ -z "${CIM_PROXMOX_API_TOKEN:-}" ]]; then
+  if [[ -z "${ANFS_CIM_PROXMOX_API_TOKEN:-}" ]]; then
     f="$(cim_cluster_token_file)"
     [[ -s "$f" ]] \
-      || anfs_fail 69 "no API token for the cluster: cim cluster apply makes cim's own ($(anfs_display "$f")), or set CIM_PROXMOX_API_TOKEN (user@realm!name=secret, fnox)"
-    CIM_PROXMOX_API_TOKEN="$(head -n1 "$f")"
+      || anfs_fail 69 "no API token for the cluster: cim cluster apply makes cim's own ($(anfs_display "$f")), or set ANFS_CIM_PROXMOX_API_TOKEN (user@realm!name=secret, fnox)"
+    ANFS_CIM_PROXMOX_API_TOKEN="$(head -n1 "$f")"
   fi
-  export PROXMOX_VE_API_TOKEN="$CIM_PROXMOX_API_TOKEN"
+  export PROXMOX_VE_API_TOKEN="$ANFS_CIM_PROXMOX_API_TOKEN"
 }
 
 # Say once that a local state is the only record of what exists
 cim_tofu_warn_local() {
-  [[ "$BACKEND" == local && -z "${CIM_WARNED_LOCAL:-}" ]] || return 0
-  CIM_WARNED_LOCAL=1
+  [[ "$BACKEND" == local && -z "${_CIM_WARNED_LOCAL:-}" ]] || return 0
+  _CIM_WARNED_LOCAL=1
   anfs_warn "the state is local ($(anfs_display "$SITE_STATE/tofu")): it holds secrets and is the only record of what exists (site.yml's tofu.backend)"
 }
 
@@ -261,7 +261,7 @@ cim_tofu_plan() {
   local layer="$1" name="$2" line
   shift 2
   rm -f "$WD/tfplan" "$WD/tfplan.fp"
-  CIM_QUIET=true cim_tofu_run "$layer" "$name" plan plan -input=false -out=tfplan "$@" || return 1
+  _CIM_QUIET=true cim_tofu_run "$layer" "$name" plan plan -input=false -out=tfplan "$@" || return 1
   PLAN_ADD=0 PLAN_CHANGE=0 PLAN_DESTROY=0
   line="$(grep -E '[0-9]+ to add, [0-9]+ to change, [0-9]+ to destroy' "$LAST_LOG" | tail -1 || true)"
   if [[ "$line" =~ ([0-9]+)\ to\ add,\ ([0-9]+)\ to\ change,\ ([0-9]+)\ to\ destroy ]]; then
@@ -314,11 +314,11 @@ cim_tofu_plan_line() {
   fi
 }
 
-# Wait until an address answers on ssh, CIM_WAIT seconds at most (0: do not wait)
+# Wait until an address answers on ssh, _CIM_WAIT seconds at most (0: do not wait)
 cim_tofu_wait_ssh() {
-  local ip="$1" until=$(( SECONDS + CIM_WAIT ))
-  (( CIM_WAIT > 0 )) || return 0
-  echo "  waiting for $ip to answer on ssh (up to ${CIM_WAIT}s)" >&2
+  local ip="$1" until=$(( SECONDS + _CIM_WAIT ))
+  (( _CIM_WAIT > 0 )) || return 0
+  echo "  waiting for $ip to answer on ssh (up to ${_CIM_WAIT}s)" >&2
   while (( SECONDS < until )); do
     timeout 3 bash -c "exec 3<>/dev/tcp/$ip/22" 2>/dev/null && return 0
     sleep 5

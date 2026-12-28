@@ -176,7 +176,7 @@ cmd_status() {
   for row in "${rows[@]}"; do
     IFS=$'\x1f' read -r layer st summary cmd <<< "$row"
     anfs_row "$layer" "$st" "$summary" "${cmd:--}"
-  done | ANFS_TABLE_TONES="ok=32 enrolled=36 pending=36 changed=33 failed=31 blocked=2 invalid=31 missing=31" \
+  done | _ANFS_TABLE_TONES="ok=32 enrolled=36 pending=36 changed=33 failed=31 blocked=2 invalid=31 missing=31" \
     anfs_table "LAYER STATUS SUMMARY NEXT" "layer status summary next"
   if [[ -n "$next" ]]; then printf '\nnext: %s%s\n' "$next" "${why:+ ($why)}"
   else printf '\nnext: nothing: every layer is as far as it goes\n'

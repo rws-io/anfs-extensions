@@ -28,31 +28,31 @@ fi
 source "$_anfs_lib/bash.sh"
 # shellcheck source=/dev/null
 source "$_anfs_lib/paths.sh"
-if [[ ! -f "$ANFS_LIB_DIR/table.sh" ]]; then
-  echo "pikvm: $ANFS_LIB_DIR is out of date: upgrade anfs, or set ANFS_LIB" >&2
+if [[ ! -f "$_ANFS_LIB_DIR/table.sh" ]]; then
+  echo "pikvm: $_ANFS_LIB_DIR is out of date: upgrade anfs, or set ANFS_LIB" >&2
   exit 69
 fi
 # shellcheck source=/dev/null
-source "$ANFS_LIB_DIR/log.sh"
+source "$_ANFS_LIB_DIR/log.sh"
 # shellcheck source=/dev/null
-source "$ANFS_LIB_DIR/cli.sh"
+source "$_ANFS_LIB_DIR/cli.sh"
 # shellcheck source=/dev/null
-source "$ANFS_LIB_DIR/table.sh"
+source "$_ANFS_LIB_DIR/table.sh"
 # The config group (lib/anfs/config.sh), when core has it
 # shellcheck source=/dev/null
-if [[ -f "$ANFS_LIB_DIR/config.sh" ]]; then source "$ANFS_LIB_DIR/config.sh"; fi
+if [[ -f "$_ANFS_LIB_DIR/config.sh" ]]; then source "$_ANFS_LIB_DIR/config.sh"; fi
 # pikvm's directories and settings (~/.config/anfs/tools/pikvm/pikvm.env, pikvm.local.env)
 anfs_tool_paths pikvm
 
-: "${PIKVM_HOST:=root@pikvm}"
-: "${PIKVM_SSH_OPTS:=}"
-: "${PIKVM_MSD_IMAGE:=ventoy/ventoy.img}"
-: "${PIKVM_REBOOT_TIMEOUT:=300}"
-: "${PIKVM_POLL_SECONDS:=5}"
+: "${ANFS_PIKVM_HOST:=root@pikvm}"
+: "${ANFS_PIKVM_SSH_OPTS:=}"
+: "${ANFS_PIKVM_MSD_IMAGE:=ventoy/ventoy.img}"
+: "${ANFS_PIKVM_REBOOT_TIMEOUT:=300}"
+: "${ANFS_PIKVM_POLL_SECONDS:=5}"
 
 CLI_TOOL=pikvm
 
-_host=(--opt "-H --host HOST: The PiKVM, an ssh alias or user@host (default: \$PIKVM_HOST, else root@pikvm)")
+_host=(--opt "-H --host HOST: The PiKVM, an ssh alias or user@host (default: \$ANFS_PIKVM_HOST, else root@pikvm)")
 
 cli_cmd status "The PiKVM: model, versions, msd access, uptime and disks
 
@@ -65,7 +65,7 @@ cli_cmd upgrade "Upgrade PiKVM OS with its pikvm-update, reboot, and wait for it
 
 pikvm-update makes the root filesystem read/write, updates every package and, when anything
 changed, reboots 30 seconds later. pikvm waits for the PiKVM to come back (a new boot id, up to
-PIKVM_REBOOT_TIMEOUT seconds), then says kvmd's version before and after. When the update fails
+ANFS_PIKVM_REBOOT_TIMEOUT seconds), then says kvmd's version before and after. When the update fails
 the filesystem is left read/write, as pikvm-update leaves it; when kvmd's config is no longer
 valid, do not reboot. -n prints the plan, a row per package, from the package lists as they
 are, and changes nothing; --check refreshes the lists first (read/write for that, read-only
@@ -146,7 +146,7 @@ msd talks to kvmd over its unix socket as root: kvmd's auth.usc.users must
 include root, so no web UI password is needed. pikvm msd setup adds it
 (/etc/kvmd/override.d/50-usc-root.yaml); pikvm status says whether it is
 there (msd auth). The image msd connect presents by default is
-PIKVM_MSD_IMAGE (ventoy/ventoy.img: <storage dir>/<file>); pikvm config list
+ANFS_PIKVM_MSD_IMAGE (ventoy/ventoy.img: <storage dir>/<file>); pikvm config list
 shows it, and the other settings, and where each is from.
 EOF
 }
@@ -174,12 +174,12 @@ cleanup() {
   if [[ "$RESTORE_RO" == 1 ]]; then
     RESTORE_RO=0
     if ! remote ro >/dev/null 2>&1; then
-      warn "failed to switch $PIKVM_HOST back to read-only; run: pikvm lock"
+      warn "failed to switch $ANFS_PIKVM_HOST back to read-only; run: pikvm lock"
       [[ "$rc" != 0 ]] || rc=1
     fi
   fi
   if [[ -n "$CTL" ]]; then
-    ssh -o ControlPath="$CTL" -O exit "$PIKVM_HOST" 2>/dev/null || true
+    ssh -o ControlPath="$CTL" -O exit "$ANFS_PIKVM_HOST" 2>/dev/null || true
   fi
   [[ -z "$CTL_DIR" ]] || rm -rf "$CTL_DIR"
   exit "$rc"
@@ -187,15 +187,15 @@ cleanup() {
 
 ssh_open() {
   anfs_require ssh
-  [[ -z "$PIKVM_SSH_OPTS" ]] || read -r -a SSH_OPTS <<<"$PIKVM_SSH_OPTS"
+  [[ -z "$ANFS_PIKVM_SSH_OPTS" ]] || read -r -a SSH_OPTS <<<"$ANFS_PIKVM_SSH_OPTS"
   CTL_DIR=$(mktemp -d "${TMPDIR:-/tmp}/pikvm.XXXXXX")
   trap cleanup EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
-  anfs_debug "connecting to $PIKVM_HOST"
+  anfs_debug "connecting to $ANFS_PIKVM_HOST"
   # -f backgrounds only after authentication, so a password prompt happens here, once
-  ssh -fNM -o ControlPath="$CTL_DIR/ctl" -o ControlPersist=no "${SSH_OPTS[@]}" "$PIKVM_HOST" ||
-    die "cannot connect to $PIKVM_HOST"
+  ssh -fNM -o ControlPath="$CTL_DIR/ctl" -o ControlPersist=no "${SSH_OPTS[@]}" "$ANFS_PIKVM_HOST" ||
+    die "cannot connect to $ANFS_PIKVM_HOST"
   CTL="$CTL_DIR/ctl"
 }
 
@@ -204,13 +204,13 @@ ssh_open() {
 # ppm install), which must never reach for the PiKVM
 cli_before_command() {
   case "$CLI_COMMAND" in completion|help|config\ *) return 0 ;; esac
-  PIKVM_HOST="${CLI_OPT[host]:-$PIKVM_HOST}"
+  ANFS_PIKVM_HOST="${CLI_OPT[host]:-$ANFS_PIKVM_HOST}"
   ssh_open
 }
 
 # Run a command on the PiKVM over the shared connection
 remote() {
-  ssh -o ControlPath="$CTL" -o ControlMaster=no "${SSH_OPTS[@]}" "$PIKVM_HOST" "$@"
+  ssh -o ControlPath="$CTL" -o ControlMaster=no "${SSH_OPTS[@]}" "$ANFS_PIKVM_HOST" "$@"
 }
 
 fs_mode() {
@@ -220,7 +220,7 @@ fs_mode() {
 # Run "$@" with the root filesystem read/write, restoring ro afterwards if it was ro before
 with_rw() {
   if [[ "$(fs_mode)" == ro ]]; then
-    remote rw >/dev/null 2>&1 || die "failed to switch $PIKVM_HOST to read/write"
+    remote rw >/dev/null 2>&1 || die "failed to switch $ANFS_PIKVM_HOST to read/write"
     RESTORE_RO=1
   fi
   local rc=0
@@ -228,7 +228,7 @@ with_rw() {
   if [[ "$RESTORE_RO" == 1 ]]; then
     RESTORE_RO=0
     remote ro >/dev/null 2>&1 ||
-      die "failed to switch $PIKVM_HOST back to read-only; run: pikvm lock"
+      die "failed to switch $ANFS_PIKVM_HOST back to read-only; run: pikvm lock"
   fi
   return "$rc"
 }
@@ -241,7 +241,7 @@ with_rw() {
 dry() { anfs_dry_run; }
 
 copy_id() {
-  ssh-copy-id -o ControlPath="$CTL" "${SSH_OPTS[@]}" "$@" "$PIKVM_HOST"
+  ssh-copy-id -o ControlPath="$CTL" "${SSH_OPTS[@]}" "$@" "$ANFS_PIKVM_HOST"
 }
 
 cmd_key_create() {
@@ -270,30 +270,30 @@ cmd_exec() {
 
 # The root filesystem to <mode> (rw, ro) and left there: unlock, lock
 fs_switch() {
-  local want="$1" now thing="$PIKVM_HOST:/" what was undo
+  local want="$1" now thing="$ANFS_PIKVM_HOST:/" what was undo
   if [[ "$want" == rw ]]; then what="read/write" undo="pikvm lock"; else what="read-only" undo="pikvm unlock"; fi
-  now="$(fs_mode)" || die "cannot read the root filesystem's mode on $PIKVM_HOST"
+  now="$(fs_mode)" || die "cannot read the root filesystem's mode on $ANFS_PIKVM_HOST"
   anfs_item_width "$thing"
   if [[ "$now" == "$want" ]]; then
     anfs_change "$thing" keep - "the root filesystem is $what already"
-    ! dry || anfs_changes_plan "Nothing to do: the root filesystem of $PIKVM_HOST is $what"
-    anfs_result host "$PIKVM_HOST" root "$want"
-    anfs_changes_end "Nothing to do: the root filesystem of $PIKVM_HOST is $what"
+    ! dry || anfs_changes_plan "Nothing to do: the root filesystem of $ANFS_PIKVM_HOST is $what"
+    anfs_result host "$ANFS_PIKVM_HOST" root "$want"
+    anfs_changes_end "Nothing to do: the root filesystem of $ANFS_PIKVM_HOST is $what"
     return
   fi
   [[ "$now" == rw ]] && was="read/write" || was="read-only"
   if dry; then
     anfs_change "$thing" update plan "the root filesystem $what (it is $was)"
-    anfs_changes_plan "Would make the root filesystem of $PIKVM_HOST $what"
+    anfs_changes_plan "Would make the root filesystem of $ANFS_PIKVM_HOST $what"
   fi
   if ! remote "$want" >/dev/null; then
     anfs_change "$thing" update failed "not switched to $what (it is $was)"
-    anfs_changes_end "The root filesystem of $PIKVM_HOST is still $was"
+    anfs_changes_end "The root filesystem of $ANFS_PIKVM_HOST is still $was"
     return
   fi
   anfs_change "$thing" update done "the root filesystem $what (it was $was)" undo="$undo"
-  anfs_result host "$PIKVM_HOST" root "$want"
-  anfs_changes_end "The root filesystem of $PIKVM_HOST is $what" "$undo"
+  anfs_result host "$ANFS_PIKVM_HOST" root "$want"
+  anfs_changes_end "The root filesystem of $ANFS_PIKVM_HOST is $what" "$undo"
 }
 
 cmd_unlock() { fs_switch rw; }
@@ -382,7 +382,7 @@ msd_auth_text() {
 cmd_status() {
   local out k v
   local -A S=()
-  out="$(remote_sh status)" || die "cannot read the status of $PIKVM_HOST"
+  out="$(remote_sh status)" || die "cannot read the status of $ANFS_PIKVM_HOST"
   while IFS=$'\t' read -r k v; do
     [[ -n "$k" ]] && S[$k]="$v"
   done <<<"$out"
@@ -390,7 +390,7 @@ cmd_status() {
   # keys stack AGENTS.md documents, and addresses (address's items)
   local -a addrs=()
   [[ -z "${S[address]:-}" ]] || mapfile -t addrs < <(sed 's/, /\n/g' <<< "${S[address]}")
-  anfs_field host "$PIKVM_HOST"
+  anfs_field host "$ANFS_PIKVM_HOST"
   for k in hostname model platform kvmd kvmd_state ustreamer updater; do
     case "$k" in
       model) anfs_field model "${S[model]:-}" "${S[platform]:-}" ;;
@@ -424,12 +424,12 @@ boot_id() {
 # Wait for the PiKVM to come back with a boot id that is not $1: a fresh connection each try,
 # without a password (BatchMode), so a key is needed (pikvm key create)
 wait_reboot() {
-  local old="$1" now deadline=$((SECONDS + PIKVM_REBOOT_TIMEOUT))
-  anfs_note "waiting for $PIKVM_HOST to reboot (up to ${PIKVM_REBOOT_TIMEOUT}s)"
+  local old="$1" now deadline=$((SECONDS + ANFS_PIKVM_REBOOT_TIMEOUT))
+  anfs_note "waiting for $ANFS_PIKVM_HOST to reboot (up to ${ANFS_PIKVM_REBOOT_TIMEOUT}s)"
   while ((SECONDS < deadline)); do
-    sleep "$PIKVM_POLL_SECONDS"
+    sleep "$ANFS_PIKVM_POLL_SECONDS"
     now=$(ssh -n -o BatchMode=yes -o ConnectTimeout=5 -o ControlPath=none "${SSH_OPTS[@]}" \
-      "$PIKVM_HOST" cat /proc/sys/kernel/random/boot_id 2>/dev/null) || continue
+      "$ANFS_PIKVM_HOST" cat /proc/sys/kernel/random/boot_id 2>/dev/null) || continue
     [[ -z "$now" || "$now" == "$old" ]] || return 0
   done
   return 1
@@ -437,7 +437,7 @@ wait_reboot() {
 
 # The shared connection again, after the PiKVM rebooted under the old one
 ssh_reopen() {
-  [[ -z "$CTL" ]] || ssh -o ControlPath="$CTL" -O exit "$PIKVM_HOST" 2>/dev/null || true
+  [[ -z "$CTL" ]] || ssh -o ControlPath="$CTL" -O exit "$ANFS_PIKVM_HOST" 2>/dev/null || true
   [[ -z "$CTL_DIR" ]] || rm -rf "$CTL_DIR"
   CTL="" CTL_DIR=""
   ssh_open
@@ -447,13 +447,13 @@ ssh_reopen() {
 # upgrade_packages), then pikvm-update and its reboot; or the PiKVM kept, up to date
 upgrade_rows() {
   local status="$1" i
-  anfs_item_width "$PIKVM_HOST" "${PKG_NAMES[@]}"
+  anfs_item_width "$ANFS_PIKVM_HOST" "${PKG_NAMES[@]}"
   if (( ${#PKG_NAMES[@]} == 0 )); then
-    anfs_change "$PIKVM_HOST" keep "$status" "up to date, by the package lists as they are (--check refreshes them)"
+    anfs_change "$ANFS_PIKVM_HOST" keep "$status" "up to date, by the package lists as they are (--check refreshes them)"
     return 0
   fi
   for i in "${!PKG_NAMES[@]}"; do anfs_change "${PKG_NAMES[$i]}" update "$status" "${PKG_FROM[$i]} -> ${PKG_TO[$i]}"; done
-  anfs_change "$PIKVM_HOST" run "$status" "pikvm-update (the root filesystem read/write), then a reboot, waited for up to ${PIKVM_REBOOT_TIMEOUT}s"
+  anfs_change "$ANFS_PIKVM_HOST" run "$status" "pikvm-update (the root filesystem read/write), then a reboot, waited for up to ${ANFS_PIKVM_REBOOT_TIMEOUT}s"
 }
 
 # The packages an upgrade changes, by the package lists as they are (pacman -Qu), or refreshed
@@ -464,9 +464,9 @@ upgrade_packages() {
   PKG_NAMES=() PKG_FROM=() PKG_TO=()
   if [[ "$1" == true ]]; then
     out="$(with_rw remote 'pacman -Sy >/dev/null && { pacman -Qu || true; }')" ||
-      die "cannot refresh the package lists on $PIKVM_HOST"
+      die "cannot refresh the package lists on $ANFS_PIKVM_HOST"
   else
-    out="$(remote 'pacman -Qu || true')" || die "cannot read the packages to upgrade on $PIKVM_HOST"
+    out="$(remote 'pacman -Qu || true')" || die "cannot read the packages to upgrade on $ANFS_PIKVM_HOST"
   fi
   while read -r name from arrow to _; do
     [[ -n "$name" && "$arrow" == "->" ]] || continue
@@ -479,22 +479,22 @@ cmd_upgrade() {
   if ${CLI_OPT[check]:-false}; then
     # --check is -n with the lists refreshed first (log.sh's anfs_dry_run reads it)
     # shellcheck disable=SC2034
-    ANFS_DRY_RUN=true
+    _ANFS_DRY_RUN=true
     upgrade_packages true
   else
     upgrade_packages false
   fi
   n=${#PKG_NAMES[@]}
   upgrade_rows plan
-  ! dry || anfs_changes_plan "Would upgrade $n package$( (( n == 1 )) || echo s) on $PIKVM_HOST$( (( n > 0 )) || echo ": nothing to do")"
-  boot="$(boot_id)" || die "cannot read the boot id of $PIKVM_HOST"
+  ! dry || anfs_changes_plan "Would upgrade $n package$( (( n == 1 )) || echo s) on $ANFS_PIKVM_HOST$( (( n > 0 )) || echo ": nothing to do")"
+  boot="$(boot_id)" || die "cannot read the boot id of $ANFS_PIKVM_HOST"
   from="$(remote pacman -Q kvmd 2>/dev/null | awk '{print $2}')" || from=""
-  anfs_changes_plan "" "this upgrades PiKVM OS on $PIKVM_HOST (pikvm-update), and reboots it when anything changed" \
-    "Upgrade PiKVM OS on $PIKVM_HOST (kvmd ${from:-?}) and reboot it?"
+  anfs_changes_plan "" "this upgrades PiKVM OS on $ANFS_PIKVM_HOST (pikvm-update), and reboots it when anything changed" \
+    "Upgrade PiKVM OS on $ANFS_PIKVM_HOST (kvmd ${from:-?}) and reboot it?"
 
   # A terminal goes to pikvm-update, so its Ctrl+C (to keep it from rebooting) reaches it
   [[ ! -t 0 ]] || tty=(-t)
-  if ssh "${tty[@]}" -o ControlPath="$CTL" -o ControlMaster=no "${SSH_OPTS[@]}" "$PIKVM_HOST" \
+  if ssh "${tty[@]}" -o ControlPath="$CTL" -o ControlMaster=no "${SSH_OPTS[@]}" "$ANFS_PIKVM_HOST" \
     pikvm-update 2>&1 | tee "$log" >&2; then
     rc=0
   else
@@ -502,30 +502,30 @@ cmd_upgrade() {
   fi
 
   if grep -q "already up-to-date" "$log"; then
-    anfs_change "$PIKVM_HOST" keep done "up to date (kvmd ${from:-?})"
-    anfs_result host "$PIKVM_HOST" updated false kvmd "$from"
-    anfs_changes_end "Nothing to do: $PIKVM_HOST is up to date"
+    anfs_change "$ANFS_PIKVM_HOST" keep done "up to date (kvmd ${from:-?})"
+    anfs_result host "$ANFS_PIKVM_HOST" updated false kvmd "$from"
+    anfs_changes_end "Nothing to do: $ANFS_PIKVM_HOST is up to date"
     return
   fi
   if grep -q "DO NOT REBOOT" "$log"; then
-    die "the upgrade left kvmd's config not valid: DO NOT REBOOT $PIKVM_HOST. Run: pikvm exec -- kvmd -m, fix it, then pikvm exec -- reboot"
+    die "the upgrade left kvmd's config not valid: DO NOT REBOOT $ANFS_PIKVM_HOST. Run: pikvm exec -- kvmd -m, fix it, then pikvm exec -- reboot"
   fi
   if ! grep -q "Reboot required" "$log"; then
-    die "pikvm-update failed (exit $rc); $PIKVM_HOST's root filesystem may be left read/write (pikvm status; pikvm lock)"
+    die "pikvm-update failed (exit $rc); $ANFS_PIKVM_HOST's root filesystem may be left read/write (pikvm status; pikvm lock)"
   fi
   # 255: the reboot closed the connection; 0: reboot returned before it did. Anything else is
   # pikvm-update stopped in its 30 seconds (Ctrl+C), so no reboot comes
   if [[ "$rc" != 0 && "$rc" != 255 ]]; then
-    die "upgraded, but the reboot was cancelled; the root filesystem is read/write until $PIKVM_HOST reboots (pikvm exec -- reboot)"
+    die "upgraded, but the reboot was cancelled; the root filesystem is read/write until $ANFS_PIKVM_HOST reboots (pikvm exec -- reboot)"
   fi
   wait_reboot "$boot" ||
-    die "$PIKVM_HOST did not come back within ${PIKVM_REBOOT_TIMEOUT}s (or it needs a password: pikvm key create); then: pikvm status"
+    die "$ANFS_PIKVM_HOST did not come back within ${ANFS_PIKVM_REBOOT_TIMEOUT}s (or it needs a password: pikvm key create); then: pikvm status"
   ssh_reopen
   to="$(remote pacman -Q kvmd 2>/dev/null | awk '{print $2}')" || to=""
   anfs_change kvmd update done "${from:-?} -> ${to:-?}"
-  anfs_change "$PIKVM_HOST" run done "pikvm-update, then rebooted: it is back"
-  anfs_result host "$PIKVM_HOST" updated true kvmd "$to" from "$from"
-  anfs_changes_end "Upgraded $PIKVM_HOST: kvmd ${from:-?} -> ${to:-?}" "pikvm status"
+  anfs_change "$ANFS_PIKVM_HOST" run done "pikvm-update, then rebooted: it is back"
+  anfs_result host "$ANFS_PIKVM_HOST" updated true kvmd "$to" from "$from"
+  anfs_changes_end "Upgraded $ANFS_PIKVM_HOST: kvmd ${from:-?} -> ${to:-?}" "pikvm status"
 }
 
 # --- msd ---------------------------------------------------------------------------------------
@@ -612,7 +612,7 @@ cmd_msd_status() {
   fields="$(msd_api fields GET msd)" || die "msd: cannot read the drive state"
   IFS=$'\t' read -r online busy image connected cdrom rw <<<"$fields"
   # lib/anfs/detail.sh, on stdout
-  anfs_field host "$PIKVM_HOST"
+  anfs_field host "$ANFS_PIKVM_HOST"
   anfs_field online "$online"
   anfs_field busy "$busy"
   anfs_field image "$image"
@@ -633,7 +633,7 @@ cmd_msd_list() {
 }
 
 cmd_msd_connect() {
-  local image="${1:-$PIKVM_MSD_IMAGE}" rw=0 rwj=false old=""
+  local image="${1:-$ANFS_PIKVM_MSD_IMAGE}" rw=0 rwj=false old=""
   ! ${CLI_OPT[rw]:-false} || { rw=1 rwj=true; }
   msd_state
   anfs_item_width "msd:$image" "msd:$MSD_IMAGE"
@@ -641,7 +641,7 @@ cmd_msd_connect() {
   if [[ "$MSD_CONNECTED" == 1 && "$MSD_IMAGE" == "$image" && "$rw" == 0 ]]; then
     anfs_change "msd:$image" keep - "connected already"
     ! dry || anfs_changes_plan "Nothing to do: $image is connected"
-    anfs_result host "$PIKVM_HOST" image "$image" connected true rw false
+    anfs_result host "$ANFS_PIKVM_HOST" image "$image" connected true rw false
     anfs_changes_end "Nothing to do: $image is connected"
     return
   fi
@@ -657,7 +657,7 @@ cmd_msd_connect() {
   fi
   msd_connect "$image" "$rw"
   anfs_change "msd:$image" update done "connected to the host ($(msd_mode "$rw"))" undo="pikvm msd disconnect"
-  anfs_result host "$PIKVM_HOST" image "$image" connected true rw "$rwj"
+  anfs_result host "$ANFS_PIKVM_HOST" image "$image" connected true rw "$rwj"
   anfs_changes_end "Connected $image ($(msd_mode "$rw"))" "pikvm msd disconnect"
 }
 
@@ -667,7 +667,7 @@ cmd_msd_disconnect() {
   if [[ "$MSD_CONNECTED" != 1 ]]; then
     anfs_change "msd:$MSD_IMAGE" keep - "not connected"
     ! dry || anfs_changes_plan "Nothing to do: no image is connected"
-    anfs_result host "$PIKVM_HOST" image "$MSD_IMAGE" connected false
+    anfs_result host "$ANFS_PIKVM_HOST" image "$MSD_IMAGE" connected false
     anfs_changes_end "Nothing to do: no image is connected"
     return
   fi
@@ -677,43 +677,43 @@ cmd_msd_disconnect() {
   fi
   msd_disconnect
   anfs_change "msd:$MSD_IMAGE" update done "disconnected from the host" undo="pikvm msd connect $MSD_IMAGE"
-  anfs_result host "$PIKVM_HOST" image "$MSD_IMAGE" connected false
+  anfs_result host "$ANFS_PIKVM_HOST" image "$MSD_IMAGE" connected false
   anfs_changes_end "Disconnected $MSD_IMAGE" "pikvm msd connect $MSD_IMAGE"
 }
 
 cmd_msd_setup() {
-  local auth file="$PIKVM_HOST:/etc/kvmd/override.d/50-usc-root.yaml"
+  local auth file="$ANFS_PIKVM_HOST:/etc/kvmd/override.d/50-usc-root.yaml"
   auth="$(remote_sh usc)" || auth=unknown
   anfs_item_width "$file"
   case "$auth" in
     root)
       anfs_change "$file" keep - "root may use kvmd's socket already"
-      ! dry || anfs_changes_plan "Nothing to do: root may use kvmd's socket on $PIKVM_HOST"
-      anfs_result host "$PIKVM_HOST" msd_auth root changed false
-      anfs_changes_end "Nothing to do: root may use kvmd's socket on $PIKVM_HOST"
+      ! dry || anfs_changes_plan "Nothing to do: root may use kvmd's socket on $ANFS_PIKVM_HOST"
+      anfs_result host "$ANFS_PIKVM_HOST" msd_auth root changed false
+      anfs_changes_end "Nothing to do: root may use kvmd's socket on $ANFS_PIKVM_HOST"
       return
       ;;
-    unsupported) die "kvmd on $PIKVM_HOST has no auth.usc (too old): pikvm upgrade first" ;;
+    unsupported) die "kvmd on $ANFS_PIKVM_HOST has no auth.usc (too old): pikvm upgrade first" ;;
     "no root") ;;
-    *) die "kvmd -m failed on $PIKVM_HOST: its config is not valid (pikvm exec -- kvmd -m)" ;;
+    *) die "kvmd -m failed on $ANFS_PIKVM_HOST: its config is not valid (pikvm exec -- kvmd -m)" ;;
   esac
   if dry; then
     anfs_change "$file" create plan "root added to kvmd's auth.usc.users (the root filesystem read/write for it)"
-    anfs_change "$PIKVM_HOST:kvmd" run plan "restarted, then the drive read as root"
-    anfs_changes_plan "Would let root use kvmd's socket on $PIKVM_HOST"
+    anfs_change "$ANFS_PIKVM_HOST:kvmd" run plan "restarted, then the drive read as root"
+    anfs_changes_plan "Would let root use kvmd's socket on $ANFS_PIKVM_HOST"
   fi
-  with_rw remote_sh msd-setup || die "msd setup: cannot write the override or restart kvmd on $PIKVM_HOST"
+  with_rw remote_sh msd-setup || die "msd setup: cannot write the override or restart kvmd on $ANFS_PIKVM_HOST"
   anfs_change "$file" create done "root added to kvmd's auth.usc.users"
   [[ "$(remote_sh usc)" == root ]] || die "msd setup: kvmd does not list root in auth.usc.users after the change"
   msd_api none GET msd || die "msd setup: kvmd still refuses root on its socket"
-  anfs_change "$PIKVM_HOST:kvmd" run done "restarted, the drive read as root"
-  anfs_result host "$PIKVM_HOST" msd_auth root changed true
-  anfs_changes_end "root may use kvmd's socket on $PIKVM_HOST" "pikvm msd status"
+  anfs_change "$ANFS_PIKVM_HOST:kvmd" run done "restarted, the drive read as root"
+  anfs_result host "$ANFS_PIKVM_HOST" msd_auth root changed true
+  anfs_changes_end "root may use kvmd's socket on $ANFS_PIKVM_HOST" "pikvm msd status"
 }
 
 cmd_msd_reset() {
   msd_state
-  anfs_item_width "msd:$MSD_IMAGE" "$PIKVM_HOST:msd"
+  anfs_item_width "msd:$MSD_IMAGE" "$ANFS_PIKVM_HOST:msd"
   if [[ "$MSD_CONNECTED" == 1 ]]; then
     anfs_change "msd:$MSD_IMAGE" skip refused "connected to the host: a reset would unplug it (pikvm msd disconnect first)"
     ! dry || anfs_changes_plan "Would not reset the drive"
@@ -721,13 +721,13 @@ cmd_msd_reset() {
     return
   fi
   if dry; then
-    anfs_change "$PIKVM_HOST:msd" run plan "reset: kvmd reads its storage again"
+    anfs_change "$ANFS_PIKVM_HOST:msd" run plan "reset: kvmd reads its storage again"
     anfs_changes_plan "Would reset the drive"
   fi
   msd_api none POST msd/reset || die "msd: kvmd could not reset the drive"
-  anfs_change "$PIKVM_HOST:msd" run done "reset: kvmd reads its storage again"
-  anfs_result host "$PIKVM_HOST" reset true
-  anfs_changes_end "Reset the drive on $PIKVM_HOST" "pikvm msd list"
+  anfs_change "$ANFS_PIKVM_HOST:msd" run done "reset: kvmd reads its storage again"
+  anfs_result host "$ANFS_PIKVM_HOST" reset true
+  anfs_changes_end "Reset the drive on $ANFS_PIKVM_HOST" "pikvm msd list"
 }
 
 cmd_msd_exec() {

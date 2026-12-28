@@ -33,7 +33,7 @@ which cim configures locally, the account cim runs as), with that account's pcm 
 2. `~/.config/anfs/tools/pcm/containers/telemetry/local.env` (0600): `TELEMETRY_LISTEN`, `GRAFANA_ANONYMOUS`,
    `GRAFANA_ADMIN_PASSWORD` (cim's, made once in `~/.local/state/anfs/tools/cim/sites/<site>/secrets/services/<entry>/grafana-admin-password`, 0600),
    `TEMPO_RETENTION`, `VM_RETENTION`, `VL_RETENTION`; a line of the person's is kept;
-3. `$PCM_VOLUMES_HOME/telemetry/scrape.d/cim-<site>.yml`: node_exporter on every Debian host,
+3. `$ANFS_PCM_VOLUMES_DIR/telemetry/scrape.d/cim-<site>.yml`: node_exporter on every Debian host,
    job `cim-node`, labelled `host=<name>` (the file the container documents; VictoriaMetrics reads
    it within 30 s);
 4. `pcm up telemetry` when local.env changed or a compose service is not running;
@@ -53,7 +53,7 @@ refuses: serve cannot reach a socket inside podman machine). What changes, on th
 
 - **local.env**: `GRAFANA_SOCKET=true`, `GRAFANA_ROOT_URL` (`https://<the host's tailnet name,
   tailscale status><serve_path>/`, or `root_url:`), `GRAFANA_AUTH_PROXY=true`: cim's keys, as
-  the others. `ANFS_UI_OPERATORS` (who is a Grafana Admin) stays the person's line.
+  the others. `_ANFS_UI_OPERATORS` (who is a Grafana Admin) stays the person's line.
   `socket: false` writes `GRAFANA_SOCKET=false` alone (back to the port); without the key cim
   writes none of the three.
 - **Before anything**: no root HTTP API socket on the host (`/run/podman/podman.sock`,

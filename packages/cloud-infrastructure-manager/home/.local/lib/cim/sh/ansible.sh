@@ -5,22 +5,22 @@
 # cim.sh; functions only.
 
 # The environment a playbook runs in, as cim runs it (and the shows print for by hand):
-# CIM_STATE is where the plays keep what they make for the site (the media role's staging);
-# CIM_FOUND where the cluster's play leaves what it found, for cim cluster plan
+# _CIM_STATE is where the plays keep what they make for the site (the media role's staging);
+# _CIM_FOUND where the cluster's play leaves what it found, for cim cluster plan
 # shellcheck disable=SC2034 # its globals are the library's and the commands' (cim.sh)
 cim_ansible_env() {
-  export ANSIBLE_CONFIG="$CIM_LIB_DIR/ansible/ansible.cfg"
+  export ANSIBLE_CONFIG="$ANFS_CIM_LIB_HOME/ansible/ansible.cfg"
   export ANSIBLE_COLLECTIONS_PATH="$CIM_COLLECTIONS"
-  export CIM_STATE="$SITE_STATE"
+  export _CIM_STATE="$SITE_STATE"
   # where the cluster's play leaves what it found (a plan's in the cache: cim_cluster_found_dir)
-  CIM_FOUND="$(cim_cluster_found_dir)"
-  export CIM_FOUND
-  export PATH="$CIM_VENV/bin:$PATH"
+  _CIM_FOUND="$(cim_cluster_found_dir)"
+  export _CIM_FOUND
+  export PATH="$_CIM_VENV/bin:$PATH"
 }
 
 # The venv, else 69 (cim setup)
 cim_ansible_require() {
-  [[ -x "$CIM_VENV/bin/ansible-playbook" ]] || anfs_fail 69 "cim's toolchain is not set up here: cim setup"
+  [[ -x "$_CIM_VENV/bin/ansible-playbook" ]] || anfs_fail 69 "cim's toolchain is not set up here: cim setup"
 }
 
 # Refuse to start what cannot work: no venv (69), no key (77), a key the site does not allow (1)
@@ -39,10 +39,10 @@ cim_playbook_line() {
   local inv
   inv="-i $(anfs_display "$SITE_INV")"
   [[ ! -f "$SITE_DISCOVERED" ]] || inv+=" -i $(anfs_display "$SITE_DISCOVERED")"
-  printf 'CIM_STATE=%s ANSIBLE_CONFIG=%s ANSIBLE_COLLECTIONS_PATH=%s %s %s -e @%s -e @%s %s\n' \
+  printf '_CIM_STATE=%s ANSIBLE_CONFIG=%s ANSIBLE_COLLECTIONS_PATH=%s %s %s -e @%s -e @%s %s\n' \
     "$(anfs_display "$SITE_STATE")" \
-    "$(anfs_display "$CIM_LIB_DIR/ansible/ansible.cfg")" "$(anfs_display "$CIM_COLLECTIONS")" \
-    "$(anfs_display "$CIM_VENV/bin/ansible-playbook")" "$inv" "$(anfs_display "$SITE_STATE/telemetry.json")" \
+    "$(anfs_display "$ANFS_CIM_LIB_HOME/ansible/ansible.cfg")" "$(anfs_display "$CIM_COLLECTIONS")" \
+    "$(anfs_display "$_CIM_VENV/bin/ansible-playbook")" "$inv" "$(anfs_display "$SITE_STATE/telemetry.json")" \
     "$(anfs_display "$SITE_STATE/nfs-shares.json")" \
     "$(anfs_display "$(cim_playbook_file "${1:-site}")")"
 }
@@ -50,7 +50,7 @@ cim_playbook_line() {
 # A playbook's file: one of cim's by name (playbooks/<name>.yml), or a path as it is (a kind's)
 cim_playbook_file() {
   if [[ "$1" == /* ]]; then printf '%s\n' "$1"
-  else printf '%s\n' "$CIM_LIB_DIR/ansible/playbooks/$1.yml"
+  else printf '%s\n' "$ANFS_CIM_LIB_HOME/ansible/playbooks/$1.yml"
   fi
 }
 
@@ -65,15 +65,15 @@ cim_hosts_check() {
     role="$(HOST="$host" cim_yq '.all.hosts[strenv(HOST)].role' "$SITE_INV/hosts.yml")"
     os="$(HOST="$host" cim_yq '.all.hosts[strenv(HOST)].os' "$SITE_INV/hosts.yml")"
     [[ " $kinds " == *" $role "* || ( -n "$os" && " $kinds " == *" $os "* ) ]] \
-      || anfs_die "$host is a $role${os:+ ($os)}: ${CIM_RUN_WHAT:-this} is for ${kinds// /, } hosts only, for now"
+      || anfs_die "$host is a $role${os:+ ($os)}: ${_CIM_RUN_WHAT:-this} is for ${kinds// /, } hosts only, for now"
   done
 }
 
 # True when <user>@<address> takes the site's key (a subshell with the run's agent)
 cim_key_works() (
   cim_agent_start
-  # shellcheck disable=SC2086 # PIKVM_SSH_OPTS is words
-  ssh -o BatchMode=yes -o ConnectTimeout=5 $PIKVM_SSH_OPTS "$1@$2" true 2>/dev/null
+  # shellcheck disable=SC2086 # ANFS_PIKVM_SSH_OPTS is words
+  ssh -o BatchMode=yes -o ConnectTimeout=5 $ANFS_PIKVM_SSH_OPTS "$1@$2" true 2>/dev/null
 )
 
 # A TrueNAS's first contact, by hand once, in its web UI: TrueNAS keeps its users and services in
@@ -129,12 +129,12 @@ cim_declarations_check() {
 
 # Run a playbook for the site. Usage: cim_playbook <playbook> <log name> [ansible-playbook args...]
 # (<playbook>: one of cim's by name, or a kind's by its path)
-# With CIM_CHECK=true it is the dry run (--check --diff). The run uses the site's agent, with
+# With _CIM_CHECK=true it is the dry run (--check --diff). The run uses the site's agent, with
 # only the site's key, and ssh is pointed at that key (IdentitiesOnly, its public half), so the
-# operator's own keys are never offered; CIM_LOCAL=true runs it with no agent and no key (a
-# read-only play on this machine). The output is kept in CIM_LOG (a new run log when unset), and
-# with CIM_QUIET=true only there (a plan's run). After the run, each host its PLAY RECAP names
-# gets its part in its own log (a check run's marked a plan); after a real run, CIM_RECORD
+# operator's own keys are never offered; _CIM_LOCAL=true runs it with no agent and no key (a
+# read-only play on this machine). The output is kept in _CIM_LOG (a new run log when unset), and
+# with _CIM_QUIET=true only there (a plan's run). After the run, each host its PLAY RECAP names
+# gets its part in its own log (a check run's marked a plan); after a real run, _CIM_RECORD
 # (enroll, apply, verify, update) is recorded for each host from the PLAY RECAP. Exits with
 # ansible-playbook's status.
 cim_playbook() (
@@ -146,43 +146,43 @@ cim_playbook() (
   # the site's telemetry (sh/telemetry.sh), for the plays that send to it: cim_telemetry
   # and the NAS's shares (sh/mounts.sh), for the hosts' NFS mounts: cim_nfs_shares
   argv+=(-e "@$(cim_telemetry_vars)" -e "@$(cim_nfs_shares_vars)" "$(cim_playbook_file "$play")" "$@")
-  ! ${CIM_CHECK:-false} || argv+=(--check --diff)
-  # A run with sudo on the backplane (CIM_BECOME, set by the caller: the backplane is in it, or a
+  ! ${_CIM_CHECK:-false} || argv+=(--check --diff)
+  # A run with sudo on the backplane (_CIM_BECOME, set by the caller: the backplane is in it, or a
   # media play): Ansible asks for the password when sudo needs one (the operator's own sudo,
   # typed at the prompt; never kept)
-  if ${CIM_BECOME:-false} && ! sudo -n true 2>/dev/null; then
+  if ${_CIM_BECOME:-false} && ! sudo -n true 2>/dev/null; then
     [[ -t 0 ]] || anfs_fail 77 "the $play play needs sudo on the backplane, which needs a password: run it in a terminal"
     argv+=(--ask-become-pass)
   fi
 
   cim_ansible_env
-  ${CIM_LOCAL:-false} || cim_agent_start
-  log="${CIM_LOG:-$(cim_log_new "$name")}"
+  ${_CIM_LOCAL:-false} || cim_agent_start
+  log="${_CIM_LOG:-$(cim_log_new "$name")}"
   mkdir -p "${log%/*}"
   {
     printf '# cim %s, %s\n' "$name" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     printf '$ %s\n' "$(cim_cmdline "${argv[@]}")"
   } > "$log"
   printf '$ %s\n' "$(cim_cmdline "${argv[@]}")" >&2
-  if ${CIM_LOCAL:-false}; then
+  if ${_CIM_LOCAL:-false}; then
     echo "  (cim's toolchain, here, read-only; log: $(anfs_display "$log"))" >&2
   else
     echo "  (cim's toolchain; $SITE_NAME's agent, its key alone: $KEY_FP; log: $(anfs_display "$log"))" >&2
   fi
-  ! ${CIM_CHECK:-false} ||
+  ! ${_CIM_CHECK:-false} ||
     echo "  A CHECK RUN: nothing changes; 'changed' below means 'would change', with the diff" >&2
-  [[ ! -t 1 ]] || ${CIM_QUIET:-false} || export ANSIBLE_FORCE_COLOR=1
-  # CIM_MASK: the names of the caller's variables whose values are masked in the run's output and
+  [[ ! -t 1 ]] || ${_CIM_QUIET:-false} || export ANSIBLE_FORCE_COLOR=1
+  # _CIM_MASK: the names of the caller's variables whose values are masked in the run's output and
   # log (core's anfs_run_masked: a playbook kind's secrets, cim_play_run)
   local -a mask=()
-  if [[ -n "${CIM_MASK:-}" ]]; then
+  if [[ -n "${_CIM_MASK:-}" ]]; then
     declare -F anfs_run_masked >/dev/null ||
       anfs_die_next "anfs source pull anfs/kernel" "cim needs anfs/core 0.45.0 or newer (anfs_run_masked, to keep a kind's secrets out of its output)"
-    read -ra mask <<< "$CIM_MASK"
+    read -ra mask <<< "$_CIM_MASK"
     argv=(anfs_run_masked "${mask[@]}" -- "${argv[@]}")
   fi
   set +e
-  if ${CIM_QUIET:-false}; then
+  if ${_CIM_QUIET:-false}; then
     # a plan's run: its output in the log alone, the plan says what it found
     "${argv[@]}" 2>&1 | sed -E 's/\x1b\[[0-9;]*[A-Za-z]//g' >> "$log"
     rc=${PIPESTATUS[0]}
@@ -193,8 +193,8 @@ cim_playbook() (
   fi
   set -e
   printf '# exit %s\n' "$rc" >> "$log"
-  cim_host_logs_split "$log" "${CIM_CHECK:-false}"
-  [[ -z "${CIM_RECORD:-}" ]] || ${CIM_CHECK:-false} || cim_hosts_record "$CIM_RECORD" "$log"
+  cim_host_logs_split "$log" "${_CIM_CHECK:-false}"
+  [[ -z "${_CIM_RECORD:-}" ]] || ${_CIM_CHECK:-false} || cim_hosts_record "$_CIM_RECORD" "$log"
   exit "$rc"
 )
 

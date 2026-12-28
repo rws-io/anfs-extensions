@@ -42,7 +42,7 @@ resolver on another address (systemd-resolved's 127.0.0.53, libvirt's on a pmm n
 3. `net.ipv4.ip_unprivileged_port_start` at or below `port`, so rootless podman binds 53: the
    hosts layer's `roles/unprivileged_ports`, a drop-in `/etc/sysctl.d/60-cim-unprivileged-ports.conf`
    loaded with `sysctl -p` (sudo); a lower value already running is kept, never raised;
-4. `$PCM_VOLUMES_HOME/dnsmasq/dnsmasq.d/cim.conf`, the names and forwarders;
+4. `$ANFS_PCM_VOLUMES_DIR/dnsmasq/dnsmasq.d/cim.conf`, the names and forwarders;
 5. `~/.config/anfs/tools/pcm/containers/dnsmasq/local.env` (0600): `DNSMASQ_DNS_PORT`; a line of the
    person's is kept;
 6. `pcm up dnsmasq` when it is not running; when it runs and `cim.conf`, `local.env` or the

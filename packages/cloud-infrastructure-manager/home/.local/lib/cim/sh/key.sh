@@ -1,4 +1,4 @@
-# cim: the site's SSH key. One key pair per site: the private key from CIM_SSH_PRIVATE_KEY (the
+# cim: the site's SSH key. One key pair per site: the private key from ANFS_CIM_SSH_PRIVATE_KEY (the
 # normal case: 1Password via fnox), else the key file cim keeps for the site (DATA: a key is
 # content a tool manages), $SITE_DATA/ssh/id_ed25519; the public keys the site allows in its
 # repo, ssh/authorized_keys. Sourced by cim.sh; functions only. The secret is never printed.
@@ -50,11 +50,11 @@ cim_key_count() {
 # KEY_AUTHORIZED (true, false). An unreadable key is a failure (exit 1): no host would take it.
 cim_key_resolve() {
   KEY_SOURCE=none KEY_FILE="" KEY_PUB="" KEY_FP="" KEY_AUTHORIZED=false
-  if [[ -n "${CIM_SSH_PRIVATE_KEY:-}" ]]; then
+  if [[ -n "${ANFS_CIM_SSH_PRIVATE_KEY:-}" ]]; then
     KEY_SOURCE="env"
     # a here-string, not a pipe: a pipe would run the function in a subshell and lose REPLY
-    cim_key_public_of_stdin <<< "$CIM_SSH_PRIVATE_KEY" \
-      || anfs_die "CIM_SSH_PRIVATE_KEY is not a private key ssh-keygen can read (without a passphrase)"
+    cim_key_public_of_stdin <<< "$ANFS_CIM_SSH_PRIVATE_KEY" \
+      || anfs_die "ANFS_CIM_SSH_PRIVATE_KEY is not a private key ssh-keygen can read (without a passphrase)"
   else
     KEY_FILE="$(cim_key_file)"
     [[ -f "$KEY_FILE" ]] || return 0
@@ -67,12 +67,12 @@ cim_key_resolve() {
 }
 
 # The key, for a command that needs it: none is 77 with the fix (cim site key --generate, or
-# CIM_SSH_PRIVATE_KEY), never a key made here; one the site does not allow is 1
+# ANFS_CIM_SSH_PRIVATE_KEY), never a key made here; one the site does not allow is 1
 cim_key_require() {
   [[ -n "${KEY_SOURCE:-}" ]] || cim_key_resolve
   [[ "$KEY_SOURCE" != none ]] \
-    || anfs_fail 77 "$SITE_NAME has no key: cim site key --generate makes one, or set CIM_SSH_PRIVATE_KEY (from fnox, in the site's directory)"
-  local from=CIM_SSH_PRIVATE_KEY
+    || anfs_fail 77 "$SITE_NAME has no key: cim site key --generate makes one, or set ANFS_CIM_SSH_PRIVATE_KEY (from fnox, in the site's directory)"
+  local from=ANFS_CIM_SSH_PRIVATE_KEY
   [[ "$KEY_SOURCE" == env ]] || from="$(anfs_display "$KEY_FILE")"
   $KEY_AUTHORIZED || anfs_die "the key from $from is not in $SITE_NAME's ssh/authorized_keys: cim would lock itself out (cim site key)"
 }
@@ -82,7 +82,7 @@ cim_key_summary() {
   local where
   case "$KEY_SOURCE" in
     none) echo "none: cim site key --generate makes $(anfs_display "$(cim_key_file)")"; return ;;
-    env) where="CIM_SSH_PRIVATE_KEY" ;;
+    env) where="ANFS_CIM_SSH_PRIVATE_KEY" ;;
     file) where="$(anfs_display "$KEY_FILE")" ;;
   esac
   if $KEY_AUTHORIZED; then
@@ -105,5 +105,5 @@ cim_key_generate() {
   mkdir -p "${auth%/*}"
   printf '%s\n' "$pub" >> "$auth"
   anfs_item "$(anfs_display "$file")" made "ed25519, no passphrase; its public key added to $(anfs_display "$auth"): commit that file"
-  anfs_note "to keep the key in a password manager instead, store the private key there as CIM_SSH_PRIVATE_KEY for fnox (cim reads it wherever it runs); the file is then only a fallback, and may go"
+  anfs_note "to keep the key in a password manager instead, store the private key there as ANFS_CIM_SSH_PRIVATE_KEY for fnox (cim reads it wherever it runs); the file is then only a fallback, and may go"
 }

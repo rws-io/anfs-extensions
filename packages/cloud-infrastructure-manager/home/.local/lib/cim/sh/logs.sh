@@ -38,9 +38,9 @@ cim_host_log_file() {
   printf '%s\n' "$SITE_LOGS/hosts/$1.log"
 }
 
-# The command as it was typed, for a log's line (bin/cim sets CIM_COMMAND_LINE)
+# The command as it was typed, for a log's line (bin/cim sets _CIM_COMMAND_LINE)
 cim_log_command() {
-  printf '%s\n' "${CIM_COMMAND_LINE:-${CLI_TOOL:-cim}}"
+  printf '%s\n' "${_CIM_COMMAND_LINE:-${CLI_TOOL:-cim}}"
 }
 
 # A step of a host's life, one line in its log. Usage: cim_host_log_event <host> <what>
@@ -52,11 +52,11 @@ cim_host_log_event() {
 }
 
 # Each declared host a run's PLAY RECAP names gets the run's section in its log: what the run
-# log says of it alone; a plan's run (CIM_PLANNING) none, its log is the plan's (in the cache).
+# log says of it alone; a plan's run (_CIM_PLANNING) none, its log is the plan's (in the cache).
 # Usage: cim_host_logs_split <run log> <plan: true|false>
 cim_host_logs_split() {
   local log="$1" plan="$2" host f recap kind=""
-  ! ${CIM_PLANNING:-false} || return 0
+  ! ${_CIM_PLANNING:-false} || return 0
   $plan && kind=" · plan, a check run (nothing changed)"
   while read -r host _; do
     cim_hosts_declared "$host" || continue

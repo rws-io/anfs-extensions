@@ -89,7 +89,7 @@ cim_cluster_guests_problem() {
   fi
 }
 
-# Where the cluster's check run leaves what it found (the files below; CIM_FOUND, for the play):
+# Where the cluster's check run leaves what it found (the files below; _CIM_FOUND, for the play):
 # the site's state's cluster/, a plan's in the cache (cim_scratch)
 cim_cluster_found_dir() {
   printf '%s\n' "$(cim_scratch)/cluster"

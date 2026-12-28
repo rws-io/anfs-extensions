@@ -105,14 +105,14 @@ cim_entry_label() {
 # (a library user with an older core) runs unlocked.
 cim_site_lock() {
   declare -F anfs_record_lock >/dev/null || return 0
-  [[ -z "${CIM_LOCKED:-}" ]] || return 0
+  [[ -z "${_CIM_LOCKED:-}" ]] || return 0
   mkdir -p "$SITE_STATE"
   if ! anfs_record_lock "$SITE_STATE/run.lock"; then
     anfs_fail 75 "another cim run is changing $SITE_NAME (pid $(cat "$SITE_STATE/run.lock/pid" 2>/dev/null || echo "?"), $(anfs_display "$SITE_STATE/run.lock")): run this again once it is done"
   fi
-  CIM_LOCKED="$SITE_STATE/run.lock"
-  if declare -F anfs_on_exit >/dev/null; then anfs_on_exit 'anfs_record_unlock "$CIM_LOCKED"'
-  else trap 'anfs_record_unlock "$CIM_LOCKED"' EXIT
+  _CIM_LOCKED="$SITE_STATE/run.lock"
+  if declare -F anfs_on_exit >/dev/null; then anfs_on_exit 'anfs_record_unlock "$_CIM_LOCKED"'
+  else trap 'anfs_record_unlock "$_CIM_LOCKED"' EXIT
   fi
 }
 
@@ -128,7 +128,7 @@ cim_event() {
   shift 3
   declare -F anfs_event_log >/dev/null || return 0
   anfs_event_log --at "$SITE_DIR" "site.$verb" "$SITE_NAME/$layer${entry:+/$entry}" \
-    site="$SITE_NAME" layer="$layer" ${entry:+entry="$entry"} version="${CIM_VERSION:-}" "$@" >/dev/null || true
+    site="$SITE_NAME" layer="$layer" ${entry:+entry="$entry"} version="${_CIM_VERSION:-}" "$@" >/dev/null || true
 }
 
 # --- Records -------------------------------------------------------------------------------

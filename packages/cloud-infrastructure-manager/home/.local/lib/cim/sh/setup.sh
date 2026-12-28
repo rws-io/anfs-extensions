@@ -25,15 +25,15 @@ cim_setup_tools() {
     [ssh-agent]="the site's agent (OpenSSH)"
   )
   if ! command -v mise >/dev/null 2>&1; then
-    cim_setup_row uv missing "mise is missing (anfs/core installs it); cim runs uv $CIM_UV_VERSION through it"
+    cim_setup_row uv missing "mise is missing (anfs/core installs it); cim runs uv $ANFS_CIM_UV_VERSION through it"
     cim_setup_row tofu missing "mise is missing (anfs/core installs it); cim runs OpenTofu $CIM_PIN_TOFU through it"
     SETUP_RC=69
   else
     if ! "${CIM_UV[@]}" --version >/dev/null 2>&1; then
-      cim_setup_row uv missing "mise could not run uv@$CIM_UV_VERSION (mise install uv@$CIM_UV_VERSION)"
+      cim_setup_row uv missing "mise could not run uv@$ANFS_CIM_UV_VERSION (mise install uv@$ANFS_CIM_UV_VERSION)"
       SETUP_RC=69
     else
-      cim_setup_row uv ok "uv $CIM_UV_VERSION through mise: makes cim's Ansible venv"
+      cim_setup_row uv ok "uv $ANFS_CIM_UV_VERSION through mise: makes cim's Ansible venv"
     fi
     cim_tofu_cmd
     if v="$("${TOFU[@]}" version 2>/dev/null | head -1)" && [[ -n "$v" ]]; then
@@ -59,31 +59,31 @@ cim_setup_tools() {
 
 # cim's venv: ansible-core and its Python packages, from ansible/requirements.txt
 cim_setup_venv() {
-  local dry="$1" req="$CIM_LIB_DIR/ansible/requirements.txt" pins have="" what
-  pins="$(cim_pins_of "$req" "$CIM_PYTHON")"
-  [[ ! -f "$CIM_VENV/.cim-pins" ]] || have="$(cat "$CIM_VENV/.cim-pins")"
-  if [[ "$have" == "$pins" && -x "$CIM_VENV/bin/ansible-playbook" ]]; then
-    cim_setup_row venv ok "$("$CIM_VENV/bin/ansible-playbook" --version 2>/dev/null | head -n1), $(anfs_display "$CIM_VENV")"
+  local dry="$1" req="$ANFS_CIM_LIB_HOME/ansible/requirements.txt" pins have="" what
+  pins="$(cim_pins_of "$req" "$ANFS_CIM_PYTHON")"
+  [[ ! -f "$_CIM_VENV/.cim-pins" ]] || have="$(cat "$_CIM_VENV/.cim-pins")"
+  if [[ "$have" == "$pins" && -x "$_CIM_VENV/bin/ansible-playbook" ]]; then
+    cim_setup_row venv ok "$("$_CIM_VENV/bin/ansible-playbook" --version 2>/dev/null | head -n1), $(anfs_display "$_CIM_VENV")"
     return 0
   fi
   what=made
   [[ -z "$have" ]] || what=updated
   if $dry; then
-    cim_setup_row venv "would be $what" "Python $CIM_PYTHON, $(anfs_display "$req") into $(anfs_display "$CIM_VENV")"
+    cim_setup_row venv "would be $what" "Python $ANFS_CIM_PYTHON, $(anfs_display "$req") into $(anfs_display "$_CIM_VENV")"
     return 0
   fi
   "${CIM_UV[@]}" --version >/dev/null 2>&1 || { cim_setup_row venv "not made" "uv is missing"; return 0; }
-  rm -rf "${CIM_VENV:?}"
+  rm -rf "${_CIM_VENV:?}"
   mkdir -p "$CIM_DATA_DIR"
-  cim_run "${CIM_UV[@]}" venv --quiet --python "$CIM_PYTHON" "$CIM_VENV" >&2 || anfs_die "uv could not make the venv"
-  cim_run "${CIM_UV[@]}" pip install --quiet --python "$CIM_VENV/bin/python" -r "$req" >&2 || anfs_die "uv could not install $(anfs_display "$req")"
-  printf '%s\n' "$pins" > "$CIM_VENV/.cim-pins"
-  cim_setup_row venv "$what" "$("$CIM_VENV/bin/ansible-playbook" --version 2>/dev/null | head -n1), $(anfs_display "$CIM_VENV")"
+  cim_run "${CIM_UV[@]}" venv --quiet --python "$ANFS_CIM_PYTHON" "$_CIM_VENV" >&2 || anfs_die "uv could not make the venv"
+  cim_run "${CIM_UV[@]}" pip install --quiet --python "$_CIM_VENV/bin/python" -r "$req" >&2 || anfs_die "uv could not install $(anfs_display "$req")"
+  printf '%s\n' "$pins" > "$_CIM_VENV/.cim-pins"
+  cim_setup_row venv "$what" "$("$_CIM_VENV/bin/ansible-playbook" --version 2>/dev/null | head -n1), $(anfs_display "$_CIM_VENV")"
 }
 
 # The Ansible collections the plays use, from ansible/requirements.yml
 cim_setup_collections() {
-  local dry="$1" req="$CIM_LIB_DIR/ansible/requirements.yml" pins have="" what
+  local dry="$1" req="$ANFS_CIM_LIB_HOME/ansible/requirements.yml" pins have="" what
   pins="$(cim_pins_of "$req")"
   [[ ! -f "$CIM_COLLECTIONS/.cim-pins" ]] || have="$(cat "$CIM_COLLECTIONS/.cim-pins")"
   if [[ "$have" == "$pins" ]]; then
@@ -92,12 +92,12 @@ cim_setup_collections() {
   fi
   what=installed
   [[ -z "$have" ]] || what=updated
-  if $dry || [[ ! -x "$CIM_VENV/bin/ansible-galaxy" ]]; then
+  if $dry || [[ ! -x "$_CIM_VENV/bin/ansible-galaxy" ]]; then
     cim_setup_row collections "would be $what" "$(anfs_display "$req") into $(anfs_display "$CIM_COLLECTIONS")"
     return 0
   fi
   mkdir -p "$CIM_COLLECTIONS"
-  cim_run env ANSIBLE_COLLECTIONS_PATH="$CIM_COLLECTIONS" "$CIM_VENV/bin/ansible-galaxy" collection install --force -r "$req" -p "$CIM_COLLECTIONS" >&2 \
+  cim_run env ANSIBLE_COLLECTIONS_PATH="$CIM_COLLECTIONS" "$_CIM_VENV/bin/ansible-galaxy" collection install --force -r "$req" -p "$CIM_COLLECTIONS" >&2 \
     || anfs_die "ansible-galaxy could not install $(anfs_display "$req")"
   printf '%s\n' "$pins" > "$CIM_COLLECTIONS/.cim-pins"
   cim_setup_row collections "$what" "$(yq -r '[.collections[] | .name + " " + .version] | join(", ")' "$req"), $(anfs_display "$CIM_COLLECTIONS")"

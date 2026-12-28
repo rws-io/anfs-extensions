@@ -35,14 +35,14 @@ cim_host_fp() {
   local host="$1" role os g f
   role="$(H="$host" cim_yq '.all.hosts[strenv(H)].role' "$SITE_INV/hosts.yml")"
   os="$(H="$host" cim_yq '.all.hosts[strenv(H)].os' "$SITE_INV/hosts.yml")"
-  [[ -n "${CIM_PLAYS_FP:-}" ]] || CIM_PLAYS_FP="$(cim_plays_fp)"
+  [[ -n "${_CIM_PLAYS_FP:-}" ]] || _CIM_PLAYS_FP="$(cim_plays_fp)"
   {
     printf 'entry '; H="$host" yq -o=json -I=0 '.all.hosts[strenv(H)]' "$SITE_INV/hosts.yml"
     for g in all ${role:+"$role"} ${os:+"$os"} $([[ "$role" != node && "$role" != nas ]] || echo storage_network); do
       cim_vars_files "$SITE_INV/group_vars/$g"
     done
     cim_vars_files "$SITE_INV/host_vars/$host"
-    printf 'plays %s\n' "$CIM_PLAYS_FP"
+    printf 'plays %s\n' "$_CIM_PLAYS_FP"
     printf 'telemetry %s\n' "$(cim_telemetry_host_fp "$host")"
     printf 'nfs_mounts %s\n' "$(cim_nfs_mounts_host_fp "$host")"
   } | sha256sum | cut -c1-16
@@ -71,7 +71,7 @@ cim_vars_files() {
 
 # cim's plays and roles, hashed (lib/cim/ansible: every playbook, role, template and filter)
 cim_plays_fp() {
-  local d="$CIM_LIB_DIR/ansible"
+  local d="$ANFS_CIM_LIB_HOME/ansible"
   [[ -d "$d" ]] || { echo none; return 0; }
   ( cd "$d" && find . -type f ! -path '*/__pycache__/*' ! -name '*.pyc' ! -name '.gitignore' | LC_ALL=C sort |
       while IFS= read -r f; do printf 'file %s\n' "$f"; cat "$f"; done ) | sha256sum | cut -c1-16
@@ -259,11 +259,11 @@ cim_host_updated() {
 # machine cim runs on (discovered_local), not declared yet, is offered as the backplane, at the
 # address it has.
 cim_device_rows() {
-  local name role os mac target ip st dmac vendor entry paddr DISCOVERED_LOCAL="" DISCOVERED_LOCAL_NAME=""
+  local name role os mac target ip st dmac vendor entry paddr _DISCOVERED_LOCAL="" DISCOVERED_LOCAL_NAME=""
   local -A vendors=()
   # the machine cim runs on, when the discovery saw it and nobody declares it yet
   if [[ -f "$SITE_DISCOVERED" ]]; then
-    read -r DISCOVERED_LOCAL DISCOVERED_LOCAL_NAME < <(yq -r '[(.all.children.unknown.hosts // {})[] | select(.discovered_local == true)]
+    read -r _DISCOVERED_LOCAL DISCOVERED_LOCAL_NAME < <(yq -r '[(.all.children.unknown.hosts // {})[] | select(.discovered_local == true)]
       | .[0] | (.ansible_host // "") + " " + (.discovered_name // "")' "$SITE_DISCOVERED" 2>/dev/null) || true
     [[ "$DISCOVERED_LOCAL_NAME" =~ ^[a-z][a-z0-9-]*$ ]] || DISCOVERED_LOCAL_NAME=""
   fi
@@ -275,7 +275,7 @@ cim_device_rows() {
         entry="$(cim_entry_label "${entry%%/*}" "${entry#*/}")"
         anfs_row "$ip" "$name" present "" "$entry" "" "$dmac" "$ip" "$paddr" "$vendor" "$entry" "" ;;
       *)
-        if [[ -n "$ip" && "$ip" == "${DISCOVERED_LOCAL:-}" ]]; then
+        if [[ -n "$ip" && "$ip" == "${_DISCOVERED_LOCAL:-}" ]]; then
           # the machine cim runs on: the site's backplane, at the address it has
           anfs_row "$ip" "$ip" discovered \
             "cim device define $ip ${DISCOVERED_LOCAL_NAME:-bp1} --role backplane --os $(cim_local_os) --target-ip $ip" \
@@ -297,7 +297,7 @@ cim_device_rows() {
 # vendor and the entry that put it there in --json only), in device list's columns
 cim_device_table() {
   cim_sort_by_ip 1 | cut -d "$ANFS_US" -f2-11 |
-    ANFS_TABLE_TONES="discovered=35 defined=2 present=33 prepared=36 enrolled=32" \
+    _ANFS_TABLE_TONES="discovered=35 defined=2 present=33 prepared=36 enrolled=32" \
     anfs_table
 }
 
@@ -320,6 +320,6 @@ cim_host_rows() {
 # the current and the storage address in --json only), in host list's columns
 cim_host_table() {
   cim_sort_by_ip 1 | cut -d "$ANFS_US" -f2-11 |
-    ANFS_TABLE_TONES="ok=32 enrolled=36 changed=33 failed=31 missing=31" \
+    _ANFS_TABLE_TONES="ok=32 enrolled=36 changed=33 failed=31 missing=31" \
     anfs_table
 }

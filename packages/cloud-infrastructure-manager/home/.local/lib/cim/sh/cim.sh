@@ -1,16 +1,16 @@
 # cim: the library (anfs/cloud-infrastructure-manager). bin/cim sources it, and so does a tool
 # built on cim's sites (ctm), after anfs's libraries (paths.sh, log.sh, cli.sh, table.sh):
 #
-#   CIM_LIB_DIR="${CIM_LIB_DIR:-$HOME/.local/lib/cim}"
-#   [[ -f "$CIM_LIB_DIR/sh/cim.sh" ]] || { echo "ctm: anfs/cloud-infrastructure-manager is not installed" >&2; exit 69; }
-#   source "$CIM_LIB_DIR/sh/cim.sh"                     # sources the rest of lib/cim/sh/
+#   ANFS_CIM_LIB_HOME="${ANFS_CIM_LIB_HOME:-$HOME/.local/lib/cim}"
+#   [[ -f "$ANFS_CIM_LIB_HOME/sh/cim.sh" ]] || { echo "ctm: anfs/cloud-infrastructure-manager is not installed" >&2; exit 69; }
+#   source "$ANFS_CIM_LIB_HOME/sh/cim.sh"                     # sources the rest of lib/cim/sh/
 #
 # Functions only, each prefixed cim_, and a few constants: sourcing it runs nothing, reads no
 # file and never declares a command (cim's commands are in sh/cmd/, which only bin/cim sources).
 #
-#   paths.sh     cim_paths: CIM_STATE_DIR CIM_DATA_DIR CIM_RUNTIME, the toolchain's paths, and
-#                cim's settings (CIM_SITES_DIR, CIM_SITE, CIM_AGENT_LIFETIME, CIM_PYTHON,
-#                CIM_UV_VERSION) from the environment, else cim.local.env, else cim.env
+#   paths.sh     cim_paths: CIM_STATE_DIR CIM_DATA_DIR _CIM_RUNTIME, the toolchain's paths, and
+#                cim's settings (ANFS_CIM_SITES_DIR, ANFS_CIM_SITE, ANFS_CIM_AGENT_LIFETIME, ANFS_CIM_PYTHON,
+#                ANFS_CIM_UV_VERSION) from the environment, else cim.local.env, else cim.env
 #   site.sh      cim_site (SITE_NAME SITE_DIR SITE_CONF SITE_INV SITE_CLUSTER SITE_NETWORK
 #                SITE_SERVICES SITE_STATE SITE_DATA SITE_DISCOVERED SITE_LOGS, and SITE_FROM: why
 #                this site), cim_site_dirs, cim_site_default, cim_site_say (a list's first
@@ -34,9 +34,9 @@
 # shellcheck disable=SC2034 # its globals are the library's and the commands' (cim.sh)
 CIM_SITE_FILE=site.yml
 
-# Where the library is: a tool sets CIM_LIB_DIR before sourcing; else this file's directory's parent
-if [[ -z "${CIM_LIB_DIR:-}" ]]; then
-  CIM_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Where the library is: a tool sets ANFS_CIM_LIB_HOME before sourcing; else this file's directory's parent
+if [[ -z "${ANFS_CIM_LIB_HOME:-}" ]]; then
+  ANFS_CIM_LIB_HOME="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 fi
 
 # The rest of the library, beside this file

@@ -64,7 +64,7 @@
   check_mode: false
   changed_when: false
   when:
-    - lookup('ansible.builtin.env', 'CIM_STATE') | length > 0
+    - lookup('ansible.builtin.env', '_CIM_STATE') | length > 0
     - not (cluster_telemetry_verify | default(false) | bool)
 
 - name: Say it
