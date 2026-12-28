@@ -3,7 +3,7 @@
 # with the stack tools: no sudo, VENTOY_DISK is the mounted directory), and unmounted and
 # detached again, whatever happened. Then each PiKVM is told its storage changed.
 #
-# The image itself is made once by hand: ventoy disk prepare runs Ventoy's installer as root,
+# The image itself is made once by hand: ventoy disk install runs Ventoy's installer as root,
 # with the operator's anfs install, which this play cannot give it. A PiKVM that has the image
 # connected is disconnected for the write and connected again after it, as it was: the node must
 # not see the block device change under it.
@@ -27,7 +27,7 @@
     msg: >-
       There is no image at {{ media_image }} yet. Make it once, in a terminal (Ventoy's
       installer, with your sudo):
-      ventoy disk prepare {{ media_image }} --size 64G
+      ventoy disk install {{ media_image }} --size 64G
       then run cim media apply again.
   when: not media_image_stat.stat.exists
   tags: [boot-config]
@@ -96,7 +96,7 @@
 
 # --- the plugin files, rendered for the site ---------------------------------------------------
 # Rendered into cim's staging directory (its state, not the image) in a dry run too, so the dry
-# run's `ventoy plugin sync -n` can say what would change on the image.
+# run's `ventoy plugin apply -n` can say what would change on the image.
 - name: The nodes that get a preseed
   ansible.builtin.include_tasks:
     file: preseed-hosts.yml
@@ -220,7 +220,7 @@
         dest: "{{ media_inject_dir }}/preseed.cfg"
         mode: "0644"
     # Reproducible (sorted, no times, no owners, gzip -n): the same preseed is the same archive,
-    # so ventoy plugin sync leaves it alone
+    # so ventoy plugin apply leaves it alone
     - name: The archive Ventoy unpacks into the RAM disk's root
       ansible.builtin.shell: |
         set -eu
@@ -301,13 +301,14 @@
 
     - name: Copy the ISOs on (ventoy cp; one there already is left)
       ansible.builtin.command:
-        argv: [ventoy, cp, -y, "store:{{ item }}", "disk:"]
+        argv: [ventoy, cp, -y, --json, "store:{{ item }}", "disk:"]
       environment:
         VENTOY_DISK: "{{ media_mount }}"
         VENTOY_ARCH: "{{ media_arch }}"
       loop: "{{ media_isos }}"
       register: media_cp
-      changed_when: "'Copying' in media_cp.stdout"
+      # its rows, a JSON line each (the plan shape): a copy is a create done
+      changed_when: "'\"change\":\"create\",\"status\":\"done\"' in media_cp.stdout"
       when: not ansible_check_mode
 
     - name: Which ISOs are on it (the dry run's account)
@@ -329,20 +330,27 @@
              | map(attribute=4) | list | default([], true) or 'every ISO is on the image' }}
       when: ansible_check_mode
 
-    - name: The plugin files (ventoy plugin sync)
+    - name: The plugin files (ventoy plugin apply)
       ansible.builtin.command:
-        argv: "{{ ['ventoy', 'plugin', 'sync', '-y', '--json'] + (['-n'] if ansible_check_mode else []) + [media_staging] }}"
+        argv: "{{ ['ventoy', 'plugin', 'apply', '-y', '--json'] + (['-n'] if ansible_check_mode else []) + [media_staging] }}"
       environment:
         VENTOY_DISK: "{{ media_mount }}"
       register: media_sync
-      # rc first: on a failure stdout is empty and the error is ventoy's stderr
-      changed_when: media_sync.rc == 0 and (media_sync.stdout | from_json | rejectattr('status', 'equalto', 'same') | list | length) > 0
+      # rc first: on a failure stdout is empty and the error is ventoy's stderr. Its rows are JSON
+      # lines (the plan shape: item, change, status), then a summary and a next
+      changed_when: >-
+        media_sync.rc == 0 and (media_sync.stdout_lines | map('from_json') | selectattr('item', 'defined')
+        | rejectattr('change', 'equalto', 'keep') | list | length) > 0
       check_mode: false
       tags: [boot-config]
 
     - name: Say what the plugin files did
       ansible.builtin.debug:
-        msg: "{{ media_sync.stdout | from_json | rejectattr('status', 'equalto', 'same') | map(attribute='file') | zip(media_sync.stdout | from_json | rejectattr('status', 'equalto', 'same') | map(attribute='status')) | map('join', ': ') | list }}"
+        msg: >-
+          {{ media_sync.stdout_lines | map('from_json') | selectattr('item', 'defined')
+             | rejectattr('change', 'equalto', 'keep') | map(attribute='item')
+             | zip(media_sync.stdout_lines | map('from_json') | selectattr('item', 'defined')
+             | rejectattr('change', 'equalto', 'keep') | map(attribute='change')) | map('join', ': ') | list }}
       when: media_sync is changed
       tags: [boot-config]
   always:

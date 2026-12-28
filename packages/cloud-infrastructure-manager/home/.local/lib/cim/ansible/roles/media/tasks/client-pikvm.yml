@@ -10,7 +10,7 @@
 - name: Require kvmd >= 4.230
   ansible.builtin.assert:
     that: media_kvmd.stdout is version('4.230', '>=')
-    fail_msg: "{{ inventory_hostname }} has kvmd {{ media_kvmd.stdout }}: NFS storage needs 4.230 (pikvm update)"
+    fail_msg: "{{ inventory_hostname }} has kvmd {{ media_kvmd.stdout }}: NFS storage needs 4.230 (pikvm upgrade)"
     quiet: true
 
 - name: Where the backplane is

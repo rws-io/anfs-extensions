@@ -3,7 +3,7 @@
 # address role), so that once this passes cim reaches it at its target, by its name, with the
 # site key alone. No password is ever used: the site's key is on the host already, put there by
 # its installer (a node's Debian preseed, which also gave it its address) or by the operator once
-# (for a PiKVM cim runs pikvm copy-id, and the operator types root's password into it; for a
+# (for a PiKVM cim runs pikvm key create, and the operator types root's password into it; for a
 # TrueNAS cim prints the steps in its web UI). The backplane is the machine cim runs on: only
 # its address, with sudo.
 

@@ -1641,12 +1641,12 @@ SH
   grep -q '^ARG kvm1$' "$HOME/ansible-run"
 }
 
-@test "device enroll of a PiKVM that does not take the key: copy-id needs a terminal" {
+@test "device enroll of a PiKVM that does not take the key: key create needs a terminal" {
   ready_site
   kvm_stubs
   SSH_RC=255 run "$CIM" device enroll kvm1 -y
   [ "$status" -eq 77 ]
-  [[ "$output" == *"pikvm copy-id asks for root's password"* ]]
+  [[ "$output" == *"pikvm key create asks for root's password"* ]]
   [ ! -e "$HOME/ansible-run" ]
 }
 

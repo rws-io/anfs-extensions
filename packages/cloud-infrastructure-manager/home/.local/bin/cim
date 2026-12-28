@@ -308,7 +308,7 @@ key alone, its record started afresh (STATUS enrolled); next, cim host apply <ho
 enroll.yml: the automation account, the site's keys and sudo (a node: as bootstrap_user,
 root; a PiKVM is managed as root), then the identity and static address (a PiKVM, a TrueNAS
 and its storage port; the backplane, here, with sudo). cim never handles a password: a PiKVM
-that does not take the key yet gets it from pikvm copy-id, you typing root's password into it;
+that does not take the key yet gets it from pikvm key create, you typing root's password into it;
 a TrueNAS's first contact is in its web UI, and enroll prints the steps (75). A node has to be
 prepared already (cim device prepare), or adopted (cim device adopt runs enroll)." \
   --opt "-y --yes: Do not ask" "${_site[@]}" --arg "device...: Devices in hosts.yml, on the LAN" \
@@ -593,7 +593,7 @@ cli_cmd "media apply" "The boot media end to end: NFS on both ends, the image
 Runs media.yml: the backplane exports the image's directory (to the site's kvm block), each
 PiKVM mounts it as kvmd's storage, and the image gets the site's ISOs (media_isos: iso pull,
 ventoy cp) and plugin files (a Debian preseed per node with an install_disk, ventoy.json:
-ventoy plugin sync); then each PiKVM is told (pikvm msd reset). --boot-config writes the boot
+ventoy plugin apply); then each PiKVM is told (pikvm msd reset). --boot-config writes the boot
 configuration alone, which is quick. The image is made once by hand: the play says how.
 Ansible asks for your sudo password when sudo needs one." \
   --opt "--boot-config: Only the boot configuration: the preseeds, the boot menu, ventoy.json" \

@@ -1,6 +1,6 @@
 # bootstrap on a PiKVM: an appliance with a read-only root filesystem, managed as root with the
 # site's key (group_vars/pikvm.yml: ansible_user root); no automation account. cim puts the site
-# key on root first if it is not there (pikvm copy-id: the operator types root's password).
+# key on root first if it is not there (pikvm key create: the operator types root's password).
 # Here, with the key: root's authorized keys become exactly the site's, and root may use kvmd's
 # socket, which pikvm msd needs.
 - name: The root filesystem read/write, for the change

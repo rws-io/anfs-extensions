@@ -352,8 +352,8 @@ cmd_device_enroll() {
   done
   anfs_confirm "enroll logs in to $* with the site's key, makes the site's keys the only ones, and sets each one's address" "Enroll $*?"
   # A PiKVM's root takes the site key before the play can: when it does not yet, the key is put
-  # there once with pikvm copy-id, and the operator types root's password into it. It runs in the
-  # site's agent, which holds the site key alone: copy-id installs the agent's keys, so no key
+  # there once with pikvm key create, and the operator types root's password into it. It runs in the
+  # site's agent, which holds the site key alone: key create installs the agent's keys, so no key
   # file is needed (the private key may only be in CIM_SSH_PRIVATE_KEY)
   for host in "$@"; do
     os="$(HOST="$host" cim_yq '.all.hosts[strenv(HOST)].os' "$SITE_INV/hosts.yml")"
@@ -361,10 +361,10 @@ cmd_device_enroll() {
     ip="${CURRENT[$host]:-}"
     [[ -n "$ip" ]] || anfs_die "$host is not on the network (cim device list)"
     cim_key_works root "$ip" && continue
-    [[ -t 0 ]] || anfs_fail 77 "$host does not take the site's key yet: pikvm copy-id asks for root's password, run it in a terminal"
+    [[ -t 0 ]] || anfs_fail 77 "$host does not take the site's key yet: pikvm key create asks for root's password, run it in a terminal"
     ( cim_agent_start
-      cim_run pikvm copy-id -H "root@$ip" ) \
-      || anfs_die "pikvm copy-id could not put the site's key on $host"
+      cim_run pikvm key create -H "root@$ip" ) \
+      || anfs_die "pikvm key create could not put the site's key on $host"
   done
   CIM_RECORD=enroll CIM_BECOME="$become" cim_playbook enroll "enroll-$(cim_limit "$@" | tr , -)" -l "$(cim_limit "$@")"
   anfs_next "cim host apply $*"
