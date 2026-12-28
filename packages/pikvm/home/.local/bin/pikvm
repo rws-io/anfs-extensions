@@ -361,7 +361,7 @@ cmd_status() {
   fi
   anfs_field msd_free "${S[msd_free]:-}"
   anfs_field address "${S[address]:-}"
-  anfs_items addresses ${addrs[@]+"${addrs[@]}"}
+  anfs_items addresses "${addrs[@]}"
   anfs_detail
 }
 

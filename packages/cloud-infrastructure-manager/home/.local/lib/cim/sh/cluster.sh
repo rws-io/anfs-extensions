@@ -158,7 +158,7 @@ cim_cluster_token_verify() {
   local -a k=()
   [[ "$(yq -r '.proxmox.insecure | tostring' "$SITE_CONF" 2>/dev/null)" == false ]] || k=(-k)
   code="$(printf 'header = "Authorization: PVEAPIToken=%s"\n' "$(head -n1 "$f")" \
-    | curl -sS -o /dev/null -w '%{http_code}' --max-time 10 ${k[@]+"${k[@]}"} -K - "$url" 2>/dev/null)" || code="${code:-000}"
+    | curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "${k[@]}" -K - "$url" 2>/dev/null)" || code="${code:-000}"
   if [[ "$code" == 200 ]]; then
     echo "  ok: cim's API token (cim@pve!cim) authenticates at $url" >&2
     return 0

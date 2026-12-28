@@ -37,7 +37,7 @@ cli_validate_site() {
     mapfile -t dirs < <(cim_site_dirs)
     (( ${#dirs[@]} )) || { anfs_finding cim site skip "no sites in $(anfs_display "$CIM_SITES_DIR")" fix="cim site new <name>"; return 0; }
   fi
-  for d in ${dirs[@]+"${dirs[@]}"}; do cim_validate_site_dir "$d"; done
+  for d in "${dirs[@]}"; do cim_validate_site_dir "$d"; done
 }
 
 # One site's rows. Usage: cim_validate_site_dir <dir>
@@ -99,7 +99,7 @@ cim_validate_site_dir() {
         fix=()
         [[ "$REPLY" != *kind* ]] || fix=(fix="cim kinds")
         anfs_finding "$SITE_NAME $(cim_entry_label "$layer" "$name")" entry fail "$REPLY" \
-          file="$file" ${line:+line=$line} field="$name" ${fix[@]+"${fix[@]}"}
+          file="$file" ${line:+line=$line} field="$name" "${fix[@]}"
       else
         anfs_finding "$SITE_NAME $(cim_entry_label "$layer" "$name")" entry ok "a $(cim_entry_kind "$layer" "$name")" \
           file="$file" ${line:+line=$line} field="$name"

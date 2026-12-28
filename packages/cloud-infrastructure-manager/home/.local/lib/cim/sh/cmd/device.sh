@@ -172,7 +172,7 @@ cmd_device_define() {
   for (( i = 0; i < ${#changes[@]}; i += 2 )); do
     [[ -z "${changes[i+1]}" ]] || anfs_info "    ${changes[i]}: $(cim_hosts_scalar "${changes[i+1]}")"
   done
-  for w in ${ADD_WARNINGS[@]+"${ADD_WARNINGS[@]}"}; do anfs_warn "$w"; done
+  for w in "${ADD_WARNINGS[@]}"; do anfs_warn "$w"; done
   if $dry; then
     anfs_result device "$name" mac "${mac:-$dmac}" target "$target" role "${role:-}" os "${os:-}" install_disk "${disk:-${ddisk:-}}" current "$current" action "would define"
     return 0

@@ -87,7 +87,7 @@ cmd_host_show() {
   anfs_items failed $FAILED_RUNS
   local -a tasks=()
   [[ -z "$FAILED_TASKS" ]] || mapfile -t tasks <<< "$FAILED_TASKS"
-  anfs_items failed_tasks ${tasks[@]+"${tasks[@]}"}
+  anfs_items failed_tasks "${tasks[@]}"
   anfs_field failed_run "$FAILED_RUN" "${FAILED_RUNS:+cim host log $host --failed}"
   anfs_block --label "Defined ($(anfs_display "$SITE_INV/hosts.yml"))" definition \
     "$(HOST="$host" yq '.all.hosts[strenv(HOST)]' "$SITE_INV/hosts.yml")" --yaml

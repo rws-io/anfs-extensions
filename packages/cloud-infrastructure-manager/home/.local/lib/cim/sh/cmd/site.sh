@@ -84,7 +84,7 @@ cim_ip_blocks_plan() {
     S_BLOCK_ROLES+=("$role") S_BLOCKS[$role]="${range%-*} ${range#*-}"
   done
   IFS=, read -ra items <<< "$given"
-  for item in ${items[@]+"${items[@]}"}; do
+  for item in "${items[@]}"; do
     item="${item// /}"
     [[ -n "$item" ]] || continue
     [[ "$item" =~ ^([a-z][a-z0-9_]*)=(([0-9]+)-([0-9]+))?$ ]] \
@@ -101,13 +101,13 @@ cim_ip_blocks_plan() {
   done
   local -a kept=()
   for role in "${S_BLOCK_ROLES[@]}"; do [[ -z "${S_BLOCKS[$role]+set}" ]] || kept+=("$role"); done
-  S_BLOCK_ROLES=(${kept[@]+"${kept[@]}"})
+  S_BLOCK_ROLES=("${kept[@]}")
   # the DHCP pool's last octets, when it is in the LAN
   if [[ "$pool" == *-* ]] && cim_cidr "$lan" && base=$CIDR_NET && cim_ip2int "${pool%%-*}"; then
     plo=$((REPLY - base))
     cim_ip2int "${pool#*-}" && phi=$((REPLY - base)) || plo=""
   fi
-  for role in ${S_BLOCK_ROLES[@]+"${S_BLOCK_ROLES[@]}"}; do
+  for role in "${S_BLOCK_ROLES[@]}"; do
     read -r lo hi <<< "${S_BLOCKS[$role]}"
     for r in "${S_BLOCK_ROLES[@]}"; do
       [[ "$r" != "$role" ]] || break
@@ -124,7 +124,7 @@ cim_ip_blocks_plan() {
 # The blocks, one line each as all.yml has them ("  node: [100, 119]")
 cim_ip_blocks_yaml() {
   local role lo hi
-  for role in ${S_BLOCK_ROLES[@]+"${S_BLOCK_ROLES[@]}"}; do
+  for role in "${S_BLOCK_ROLES[@]}"; do
     read -r lo hi <<< "${S_BLOCKS[$role]}"
     printf '  %s: [%s, %s]\n' "$role" "$lo" "$hi"
   done
@@ -133,7 +133,7 @@ cim_ip_blocks_yaml() {
 # The blocks as --ip-blocks takes them, for a person and --json: node=100-119,...
 cim_ip_blocks_line() {
   local role out=""
-  for role in ${S_BLOCK_ROLES[@]+"${S_BLOCK_ROLES[@]}"}; do out+="${out:+,}$role=${S_BLOCKS[$role]/ /-}"; done
+  for role in "${S_BLOCK_ROLES[@]}"; do out+="${out:+,}$role=${S_BLOCKS[$role]/ /-}"; done
   printf '%s\n' "$out"
 }
 

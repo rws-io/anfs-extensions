@@ -25,7 +25,7 @@ cim_plan_begin() {
 # --json each is a line of its own)
 cim_plan_print() {
   local l sign layer entry what
-  for l in ${PLAN_LINES[@]+"${PLAN_LINES[@]}"}; do
+  for l in "${PLAN_LINES[@]}"; do
     read -r sign layer entry what <<< "$l"
     anfs_info "$(printf '%s %-20s %s' "$sign" "$(cim_entry_label "$layer" "$entry")" "$what")"
   done
@@ -37,12 +37,12 @@ cim_plan_end() {
   # --json: JSON Lines from the output helpers, an item per line ({"item":"network router",
   # "status":"create","detail":"1 to add, ..."}), the notes as warnings, the counts in the summary
   if anfs_json_on; then
-    for l in ${PLAN_LINES[@]+"${PLAN_LINES[@]}"}; do
+    for l in "${PLAN_LINES[@]}"; do
       read -r sign layer entry what <<< "$l"
       case "$sign" in +) sign=create ;; -) sign=destroy ;; *) sign=change ;; esac
       anfs_item "$(cim_entry_label "$layer" "$entry")" "$sign" "$what"
     done
-    for l in ${PLAN_NOTES[@]+"${PLAN_NOTES[@]}"}; do anfs_warn "$l"; done
+    for l in "${PLAN_NOTES[@]}"; do anfs_warn "$l"; done
     anfs_summary "$(printf 'Plan: %d to create, %d to change, %d to destroy.%s' "$PLAN_ADD" "$PLAN_CHANGE" "$PLAN_DESTROY" \
       "$($APPROXIMATE && echo " (approximate)")")"
     return 0
@@ -51,7 +51,7 @@ cim_plan_end() {
   (( ${#PLAN_LINES[@]} > 0 )) || echo "No changes."
   printf 'Plan: %d to create, %d to change, %d to destroy.%s\n' "$PLAN_ADD" "$PLAN_CHANGE" "$PLAN_DESTROY" \
     "$($APPROXIMATE && echo " (approximate: a check run cannot know all a task will change)")"
-  for l in ${PLAN_NOTES[@]+"${PLAN_NOTES[@]}"}; do anfs_warn "$l"; done
+  for l in "${PLAN_NOTES[@]}"; do anfs_warn "$l"; done
 }
 
 # Whether apply goes ahead without asking: -y; a fresh plan with no - line; no terminal and no
@@ -130,7 +130,7 @@ cim_plan_cluster() {
   [[ -z "$REPLY" ]] || anfs_die_next "$(cim_validate_site_cmd)" "$(anfs_display "$SITE_CLUSTER"): $REPLY"
   cim_ansible_ready
   cim_discover_ensure
-  local -a lines=("${PLAN_LINES[@]+"${PLAN_LINES[@]}"}") notes=("${PLAN_NOTES[@]+"${PLAN_NOTES[@]}"}")
+  local -a lines=(""${PLAN_LINES[@]}"") notes=(""${PLAN_NOTES[@]}"")
   local a=$PLAN_ADD c=$PLAN_CHANGE d=$PLAN_DESTROY
   observed="$(cim_cluster_observed_file)"
   rm -f "$observed" "$(cim_cluster_guests_file)" "$(cim_cluster_telemetry_file)" "$(cim_cluster_storage_file)" \
@@ -149,13 +149,13 @@ cim_plan_cluster() {
     cim_cluster_plan_observed
   else
     cim_cluster_plan
-    if (( changed > 0 )) && ! printf '%s\n' "${PLAN_LINES[@]+"${PLAN_LINES[@]}"}" | grep -q '^. cluster cluster '; then
+    if (( changed > 0 )) && ! printf '%s\n' ""${PLAN_LINES[@]}"" | grep -q '^. cluster cluster '; then
       PLAN_LINES+=("~ cluster cluster $changed task(s) would change")
       PLAN_CHANGE=$((PLAN_CHANGE + 1))
     fi
   fi
-  PLAN_LINES=("${lines[@]+"${lines[@]}"}" "${PLAN_LINES[@]+"${PLAN_LINES[@]}"}")
-  PLAN_NOTES=("${notes[@]+"${notes[@]}"}" "${PLAN_NOTES[@]+"${PLAN_NOTES[@]}"}")
+  PLAN_LINES=(""${lines[@]}"" ""${PLAN_LINES[@]}"")
+  PLAN_NOTES=(""${notes[@]}"" ""${PLAN_NOTES[@]}"")
   PLAN_ADD=$((PLAN_ADD + a)) PLAN_CHANGE=$((PLAN_CHANGE + c)) PLAN_DESTROY=$((PLAN_DESTROY + d))
   APPROXIMATE=true
 }
@@ -208,7 +208,7 @@ cim_noun_plan() {
   cim_site_lock
   cim_layer_names "$layer" "$@"
   cim_plan_begin
-  cim_plan_layer "$layer" ${NAMES[@]+"${NAMES[@]}"}
+  cim_plan_layer "$layer" "${NAMES[@]}"
   cim_plan_end
 }
 
@@ -222,7 +222,7 @@ cmd_plan() {
   cim_plan_begin
   for layer in $CIM_LAYERS; do
     cim_layer_names "$layer"
-    cim_plan_layer "$layer" ${NAMES[@]+"${NAMES[@]}"}
+    cim_plan_layer "$layer" "${NAMES[@]}"
   done
   cim_plan_end
 }
@@ -491,7 +491,7 @@ cim_noun_test() {
   cim_site
   cim_site_lock
   cim_layer_names "$layer" "$@"
-  cim_test_layer "$layer" ${NAMES[@]+"${NAMES[@]}"}
+  cim_test_layer "$layer" "${NAMES[@]}"
 }
 
 # The whole site's checks: every layer, in order, each whatever the one before said
@@ -502,7 +502,7 @@ cmd_test() {
   cim_site_lock
   for layer in $CIM_LAYERS; do
     cim_layer_names "$layer"
-    cim_test_layer "$layer" ${NAMES[@]+"${NAMES[@]}"} || rc=1
+    cim_test_layer "$layer" "${NAMES[@]}" || rc=1
   done
   return "$rc"
 }

@@ -87,7 +87,7 @@ cmd_media_apply() {
   cim_ansible_ready
   cim_discover_ensure
   anfs_confirm "$what" "Apply the boot media?"
-  CIM_BECOME=true cim_playbook media "media${extra:+-boot-config}" ${extra[@]+"${extra[@]}"}
+  CIM_BECOME=true cim_playbook media "media${extra:+-boot-config}" "${extra[@]}"
 }
 
 cmd_media_test() {

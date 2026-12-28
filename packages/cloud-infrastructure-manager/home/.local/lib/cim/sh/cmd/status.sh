@@ -107,7 +107,7 @@ cmd_status() {
           done < <(cim_layer_entries "$layer")
         fi ;;
     esac
-    fold_in="$(printf '%s\n' ${lines[@]+"${lines[@]}"})"
+    fold_in="$(printf '%s\n' "${lines[@]}")"
     cim_status_fold <<< "$fold_in"
     lnext="$L_NEXT" lwhy="$L_WHY"
     case "$layer" in
