@@ -92,7 +92,7 @@ cim_site() {
   case ${#dirs[@]} in
     1) cim_site_set "${dirs[0]}"; SITE_FROM="the only site in $(anfs_display "$ANFS_CIM_SITES_DIR")" ;;
     0)
-      anfs_die_next "cim site new <name>" "no sites in $(anfs_display "$ANFS_CIM_SITES_DIR")"
+      anfs_die_next "cim site create <name>" "no sites in $(anfs_display "$ANFS_CIM_SITES_DIR")"
       ;;
     *)
       for d in "${dirs[@]}"; do name+="${name:+, }${d##*/}"; done

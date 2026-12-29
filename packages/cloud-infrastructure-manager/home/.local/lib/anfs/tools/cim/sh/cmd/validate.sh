@@ -35,7 +35,7 @@ cli_validate_site() {
   done
   if (( $# == 0 )); then
     mapfile -t dirs < <(cim_site_dirs)
-    (( ${#dirs[@]} )) || { anfs_finding cim site skip "no sites in $(anfs_display "$ANFS_CIM_SITES_DIR")" fix="cim site new <name>"; return 0; }
+    (( ${#dirs[@]} )) || { anfs_finding cim site skip "no sites in $(anfs_display "$ANFS_CIM_SITES_DIR")" fix="cim site create <name>"; return 0; }
   fi
   for d in "${dirs[@]}"; do cim_validate_site_dir "$d"; done
 }

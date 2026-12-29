@@ -463,7 +463,7 @@ kvm_stubs() {
 
 @test "every new or moved command has an example, and each argument its help; sections in device alone" {
   local c bad=""
-  for c in "site new" "site list" "site show" "site use" "site key" "site agent" "device adopt" "host list" "host show" "host log" \
+  for c in "site create" "site list" "site show" "site use" "site key" "site agent" "device adopt" "host list" "host show" "host log" \
       "host ssh" "host update" "host plan" "host apply" "host test" "cluster show" "cluster plan" "cluster apply" \
       "cluster test" "network list" "network show" "network plan" "network apply" "network test" "network destroy" \
       "service list" "service show" "service plan" "service apply" "service test" "service destroy" plan apply test status; do
@@ -531,7 +531,7 @@ kvm_stubs() {
   for c in list show log ssh update plan apply test; do [[ "$output" == *"$c"* ]] || { echo "no host $c"; false; }; done
   [[ "$output" != *upgrade* ]]
   run "$CIM" __complete site ""
-  for c in new list show use key agent validate; do [[ "$output" == *"$c"* ]] || { echo "no site $c"; false; }; done
+  for c in create list show use key agent validate; do [[ "$output" == *"$c"* ]] || { echo "no site $c"; false; }; done
   run "$CIM" __complete host log ""
   [[ "$output" == *node2* && "$output" == *kvm1* ]]
   run "$CIM" __complete host apply ""
@@ -756,7 +756,7 @@ kvm_stubs() {
   cd "$HOME"
   run "$CIM" site show
   [ "$status" -eq 1 ]
-  [[ "$output" == *"no sites in ~/.config/anfs/tools/cim/sites"*"next: cim site new <name>"* ]]
+  [[ "$output" == *"no sites in ~/.config/anfs/tools/cim/sites"*"next: cim site create <name>"* ]]
 }
 
 @test "a site is a directory with a site.yml: cm.yml is not one, CM_SITES_DIR is not read" {
@@ -798,14 +798,14 @@ kvm_stubs() {
   [ "$(echo "$output" | yq -p json '.key_authorized | tag')" = '!!bool' ]
 }
 
-@test "site new: the whole site from the skeleton and the options, and its key; refused when it exists; -n makes nothing" {
+@test "site create: the whole site from the skeleton and the options, and its key; refused when it exists; -n makes nothing" {
   site sg "RJ - SG" 172.31.1.0/24
-  run "$CIM" site new roc -n --lan 172.31.9.0/24 --gateway 172.31.9.1
+  run "$CIM" site create roc -n --lan 172.31.9.0/24 --gateway 172.31.9.1
   [ "$status" -eq 0 ]
   [[ "$output" == *"index    1"* && "$output" == *"domain   roc.rws.internal"* && "$output" == *"pool     172.31.9.200-172.31.9.254"* ]]
   [ ! -e "$SITES/roc" ]
   [ ! -e "$XDG_DATA_HOME/anfs/tools/cim/sites/roc" ]
-  run "$CIM" site new roc --name "RJ - US - ROC" --lan 172.31.9.0/24 --gateway 172.31.9.1 --storage 172.31.10.0/24
+  run "$CIM" site create roc --name "RJ - US - ROC" --lan 172.31.9.0/24 --gateway 172.31.9.1 --storage 172.31.10.0/24
   [ "$status" -eq 0 ]
   [[ "$output" == *"next: cim site use roc, cim site agent, then the devices: cim device discover"* ]]
   gv="$SITES/roc/inventory/group_vars/all.yml"
@@ -839,16 +839,16 @@ kvm_stubs() {
   [ "$status" -eq 0 ]
   run "$CIM" site list
   [[ "$output" == *$'roc\tok\t-\tRJ - US - ROC\t172.31.9.0/24'* ]]
-  run "$CIM" site new roc --lan 172.31.9.0/24 --gateway 172.31.9.1
+  run "$CIM" site create roc --lan 172.31.9.0/24 --gateway 172.31.9.1
   [ "$status" -eq 73 ]
 }
 
-@test "site new --ip-blocks: an existing scheme over the defaults, in all.yml; overlaps and the pool refused" {
-  run "$CIM" site new lab -n --lan 10.40.0.0/24 --gateway 10.40.0.1 --domain lab.internal --ip-blocks node=10-19,backplane=1-9
+@test "site create --ip-blocks: an existing scheme over the defaults, in all.yml; overlaps and the pool refused" {
+  run "$CIM" site create lab -n --lan 10.40.0.0/24 --gateway 10.40.0.1 --domain lab.internal --ip-blocks node=10-19,backplane=1-9
   [ "$status" -eq 0 ] || { echo "$output"; false; }
   [[ "$output" == *"ip-plan  backplane=1-9,kvm=20-29,nas=30-39,routing=40-49,interconnect=50-59,node=10-19,services=120-149,exposed=150-199"* ]]
   [ ! -e "$SITES/lab" ]
-  run "$CIM" site new lab --lan 10.40.0.0/24 --gateway 10.40.0.1 --domain lab.internal --pool '' \
+  run "$CIM" site create lab --lan 10.40.0.0/24 --gateway 10.40.0.1 --domain lab.internal --pool '' \
     --ip-blocks 'node=10-19, backplane=1-9, routing=, ceph=60-69'
   [ "$status" -eq 0 ] || { echo "$output"; false; }
   gv="$SITES/lab/inventory/group_vars/all.yml"
@@ -866,37 +866,37 @@ kvm_stubs() {
   [ "$status" -eq 0 ] || { echo "$output"; false; }
   [ "$(yq .all.hosts.pve1.target_ip "$SITES/lab/inventory/hosts.yml")" = 10.40.0.11 ]
   # refused: an overlap (a default it moved onto), a range out of 1-254, a bad item, the DHCP pool
-  run "$CIM" site new lab2 -n --lan 10.40.0.0/24 --gateway 10.40.0.1 --domain x.internal --ip-blocks node=10-19
+  run "$CIM" site create lab2 -n --lan 10.40.0.0/24 --gateway 10.40.0.1 --domain x.internal --ip-blocks node=10-19
   [ "$status" -eq 64 ]
   [[ "$output" == *"the IP plan's node block .10-.19 overlaps backplane's .10-.19"* ]]
-  run "$CIM" site new lab2 -n --lan 10.40.0.0/24 --gateway 10.40.0.1 --domain x.internal --ip-blocks node=200-300
+  run "$CIM" site create lab2 -n --lan 10.40.0.0/24 --gateway 10.40.0.1 --domain x.internal --ip-blocks node=200-300
   [ "$status" -eq 64 ]
   [[ "$output" == *"first and last are 1-254"* ]]
-  run "$CIM" site new lab2 -n --lan 10.40.0.0/24 --gateway 10.40.0.1 --domain x.internal --ip-blocks node:10-19
+  run "$CIM" site create lab2 -n --lan 10.40.0.0/24 --gateway 10.40.0.1 --domain x.internal --ip-blocks node:10-19
   [ "$status" -eq 64 ]
   [[ "$output" == *"<role>=<first>-<last>"* ]]
-  run "$CIM" site new lab2 -n --lan 10.40.0.0/24 --gateway 10.40.0.1 --domain x.internal --ip-blocks exposed=150-210
+  run "$CIM" site create lab2 -n --lan 10.40.0.0/24 --gateway 10.40.0.1 --domain x.internal --ip-blocks exposed=150-210
   [ "$status" -eq 64 ]
   [[ "$output" == *"exposed block .150-.210 is in the DHCP pool 10.40.0.200-10.40.0.254"* ]]
 }
 
-@test "site new refuses a bad name, a gateway outside the LAN, and no domain; ANFS_CIM_SITES_DIR defaults to ~/.config/anfs/tools/cim/sites" {
-  run "$CIM" site new Bad --lan 10.0.0.0/24 --gateway 10.0.0.1 --domain x.internal
+@test "site create refuses a bad name, a gateway outside the LAN, and no domain; ANFS_CIM_SITES_DIR defaults to ~/.config/anfs/tools/cim/sites" {
+  run "$CIM" site create Bad --lan 10.0.0.0/24 --gateway 10.0.0.1 --domain x.internal
   [ "$status" -eq 64 ]
   [[ "$output" == *"'Bad' is not a site name (lowercase letters, digits and -)"* ]]
-  run "$CIM" site new lab --lan 10.0.0.0/24 --gateway 10.9.9.1 --domain x.internal
+  run "$CIM" site create lab --lan 10.0.0.0/24 --gateway 10.9.9.1 --domain x.internal
   [ "$status" -eq 64 ]
   [[ "$output" == *"--gateway is needed, an address in 10.0.0.0/24"* ]]
-  run "$CIM" site new lab --lan 10.0.0.0/24 --gateway 10.0.0.1
+  run "$CIM" site create lab --lan 10.0.0.0/24 --gateway 10.0.0.1
   [ "$status" -eq 64 ]
   [[ "$output" == *"--domain is needed"* ]]
   # a ANFS_CIM_SITES_DIR set to what is not there is a mistake; none set, the default is made
-  ANFS_CIM_SITES_DIR="$HOME/nowhere" run "$CIM" site new lab --lan 10.0.0.0/24 --gateway 10.0.0.1 --domain x.internal
+  ANFS_CIM_SITES_DIR="$HOME/nowhere" run "$CIM" site create lab --lan 10.0.0.0/24 --gateway 10.0.0.1 --domain x.internal
   [ "$status" -eq 1 ]
   [[ "$output" == *"ANFS_CIM_SITES_DIR is ~/nowhere, which is not a directory"* ]]
   [ ! -e "$HOME/nowhere" ]
   unset ANFS_CIM_SITES_DIR
-  run "$CIM" site new lab --lan 10.0.0.0/24 --gateway 10.0.0.1 --domain x.internal
+  run "$CIM" site create lab --lan 10.0.0.0/24 --gateway 10.0.0.1 --domain x.internal
   [ "$status" -eq 0 ] || { echo "$output"; false; }
   [ -f "$XDG_CONFIG_HOME/anfs/tools/cim/sites/lab/site.yml" ]
   # the key stays DATA, beside the toolchain
@@ -905,16 +905,16 @@ kvm_stubs() {
   [[ "$output" == lab$'\t'ok* ]]
 }
 
-@test "site new -i offers each default, and Enter takes it" {
+@test "site create -i offers each default, and Enter takes it" {
   site sg "RJ - SG" 172.31.1.0/24
-  run bash -c "printf '\n\n\n\n\n\n\n\n\n\n' | _ANFS_TEST_TERMINAL=1 '$CIM' site new lab -i -n --lan 10.7.0.0/24 --gateway 10.7.0.1"
+  run bash -c "printf '\n\n\n\n\n\n\n\n\n\n' | _ANFS_TEST_TERMINAL=1 '$CIM' site create lab -i -n --lan 10.7.0.0/24 --gateway 10.7.0.1"
   [ "$status" -eq 0 ]
   [[ "$output" == *"(INDEX) [1]"* && "$output" == *"(DOMAIN) [lab.rws.internal]"* ]]
   [[ "$output" == *"pool     10.7.0.200-10.7.0.254"* ]]
 }
 
-@test "a new site goes end to end: site new, discover, define, list" {
-  run "$CIM" site new lab --lan 172.31.1.0/24 --gateway 172.31.1.1 --domain lab.example.internal
+@test "a new site goes end to end: site create, discover, define, list" {
+  run "$CIM" site create lab --lan 172.31.1.0/24 --gateway 172.31.1.1 --domain lab.example.internal
   [ "$status" -eq 0 ]
   run "$CIM" device discover --site lab --from "$BATS_TEST_DIRNAME/fixtures/nmap-sg.txt"
   [ "$status" -eq 0 ]
@@ -932,9 +932,9 @@ kvm_stubs() {
   [ -f "$XDG_STATE_HOME/anfs/tools/cim/sites/lab/ssh/config" ]
 }
 
-@test "a site cim site new made has what the hosts need: the IP plan, the groups, the automation account" {
+@test "a site cim site create made has what the hosts need: the IP plan, the groups, the automation account" {
   sg_site
-  run "$CIM" site new roc --name "RJ - US - ROC" --lan 172.31.9.0/24 --gateway 172.31.9.1 --storage 172.31.10.0/24
+  run "$CIM" site create roc --name "RJ - US - ROC" --lan 172.31.9.0/24 --gateway 172.31.9.1 --storage 172.31.10.0/24
   [ "$status" -eq 0 ]
   run "$CIM" status --site roc
   [ "$status" -eq 0 ]
@@ -1008,7 +1008,7 @@ kvm_stubs() {
   [[ "$output" == *"ANFS_CIM_SSH_PRIVATE_KEY is not a private key"* ]]
 }
 
-@test "the key is never made as a side effect: only new and key --generate make one; anything else is 77" {
+@test "the key is never made as a side effect: only site create and key --generate make one; anything else is 77" {
   sg_site
   discover
   stub_venv

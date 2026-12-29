@@ -14,8 +14,8 @@ setup() {
   [ "$status" -eq 1 ] || { echo "$output"; false; }
 }
 
-# site new checks --storage and --block through ${!key}: the names it builds are the ones it sets
-@test "site new's CIDR checks name the variables it sets (_S_STORAGE, _S_BLOCK)" {
+# site create checks --storage and --block through ${!key}: the names it builds are the ones it sets
+@test "site create's CIDR checks name the variables it sets (_S_STORAGE, _S_BLOCK)" {
   local f="$SH/cmd/site.sh" opt key
   key="$(sed -n 's/^ *key="\(.*\)\${opt^^}"$/\1/p' "$f")"
   [ -n "$key" ]

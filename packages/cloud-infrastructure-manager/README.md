@@ -7,9 +7,9 @@ telemetry `docs/cim-network.md` and `docs/cim-services.md`.
 
 ## A site
 
-A directory with a `site.yml`, in `$ANFS_CIM_SITES_DIR` (`cim site new <site>` makes one, from
+A directory with a `site.yml`, in `$ANFS_CIM_SITES_DIR` (`cim site create <site>` makes one, from
 `~/.local/lib/anfs/tools/cim/skel/site/`, with its key). `ANFS_CIM_SITES_DIR` defaults to `~/.config/anfs/tools/cim/sites`
-(`$XDG_CONFIG_HOME/anfs/tools/cim/sites`), made by the first `cim site new`; set it to keep the sites
+(`$XDG_CONFIG_HOME/anfs/tools/cim/sites`), made by the first `cim site create`; set it to keep the sites
 elsewhere (`cim config set ANFS_CIM_SITES_DIR=~/lab/cim`).
 
 Why CONFIG, not a data directory: a site is what the person declares (the hosts, the cluster, the
@@ -30,11 +30,11 @@ unless `ANFS_CIM_SSH_PRIVATE_KEY`), so the site's repo never holds a private key
 
 **The IP plan** is `ip_blocks` in `inventory/group_vars/all.yml`: per role, the LAN's last
 octets `[first, last]`; `cim device define` gives a new host its role's first + its name's index
-(node3 in `[100, 119]` is `.103`). `cim site new` writes the defaults (backplane .10-.19, kvm
+(node3 in `[100, 119]` is `.103`). `cim site create` writes the defaults (backplane .10-.19, kvm
 .20-.29, nas .30-.39, routing .40-.49, interconnect .50-.59, node .100-.119, services .120-.149,
 exposed .150-.199); `--ip-blocks node=10-19,backplane=1-9` changes or adds the roles it names
 (`routing=` takes one out), so an existing scheme fits: blocks may not overlap each other or the
-DHCP pool. After `site new`, edit `ip_blocks` by hand before defining the devices it is for; a
+DHCP pool. After `site create`, edit `ip_blocks` by hand before defining the devices it is for; a
 host defined already keeps its `target_ip` (edit that in `hosts.yml`, then `cim host apply`).
 
 **A kind that is a playbook**: `lib/anfs/tools/cim/kinds/<kind>/playbook.yml` instead of an OpenTofu module,
@@ -143,7 +143,7 @@ else the only site in `ANFS_CIM_SITES_DIR`. Every list and `cim status` name it 
 |---|---|
 | `cim status [--json]` | every layer's STATUS, a summary, its NEXT; the one next thing to do |
 | `cim plan`, `cim apply [-y]`, `cim test` | the whole site: every layer in order (apply: behind the gate, stopping at the first blocked or failed) |
-| `cim site new\|list\|show\|use\|key\|agent` | the sites, the one cim uses, its key and agent |
+| `cim site create\|list\|show\|use\|key\|agent` | the sites, the one cim uses, its key and agent |
 | `cim device list\|show\|discover\|define\|prepare\|adopt\|enroll\|remove` | the metal, on its way to hosts |
 | `cim host list\|show\|log\|ssh\|update` | the enrolled |
 | `cim host plan\|apply\|test [HOST…]` | the hosts layer: the hosts named, else every host |
@@ -308,7 +308,7 @@ directory is in, else the host's log.
 one object; an action is JSON Lines (an item per entry or host, its notes, `next`); a plan an
 item per entry (`create`, `change`, `destroy`) and the counts. **Confirmation:** without a fresh plan, apply shows the plan and asks;
 `-y` does not ask; with no terminal a plan with no `-` line goes ahead, one with any is 64.
-**The key** is made only by `cim site new` and `cim site key --generate`; anything else finding
+**The key** is made only by `cim site create` and `cim site key --generate`; anything else finding
 none is 77.
 
 ## Logs

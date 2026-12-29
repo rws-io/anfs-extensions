@@ -73,7 +73,7 @@ CLI_COMMON="status device host plan apply"
 CLI_HELP_STYLE=sections
 # The version is the package's (cli.sh reads package.yml, the file the push hook bumps)
 cli_package_version
-# shellcheck disable=SC2034 # read by the commands (cim site new, the logs)
+# shellcheck disable=SC2034 # read by the commands (cim site create, the logs)
 _CIM_VERSION="${CLI_VERSION:-0.0.0}"
 
 # The library (functions only), then cim's own commands
@@ -153,7 +153,7 @@ A site is a directory with a site.yml, in ANFS_CIM_SITES_DIR (default ~/.config/
 you declare). The one a command works on: --site,
 else the site directory you are in, else ANFS_CIM_SITE (\`cim site use\` sets it), else the only
 one there. Every list and \`cim status\` name it first, on stderr."
-cli_cmd "site new" "A new site's files and its key
+cli_cmd "site create" "A new site's files and its key
 
 The whole site in \$ANFS_CIM_SITES_DIR (default ~/.config/anfs/tools/cim/sites, made here), from cim's
 skeleton: site.yml, the inventory (hosts.yml, zz-groups.yml, group_vars), cluster.yml,
@@ -177,9 +177,9 @@ changes or adds some (no overlaps, nor the DHCP pool). -i asks for each; -n show
   --opt "--ip-blocks IP_BLOCKS: The IP plan's blocks over the defaults: node=10-19,..." \
   --opt "-n --dry-run: Show the settings, make nothing" \
   --arg "name: The site's name, a DNS label: its directory in ANFS_CIM_SITES_DIR" \
-  --example "cim site new roc --name 'US - ROC' --lan 172.31.9.0/24 --gateway 172.31.9.1" \
-  --example "cim site new lab -i -n  # asked for each setting, nothing made" \
-  --example "cim site new lab --lan 10.40.0.0/24 --ip-blocks node=10-19,backplane=1-9"
+  --example "cim site create roc --name 'US - ROC' --lan 172.31.9.0/24 --gateway 172.31.9.1" \
+  --example "cim site create lab -i -n  # asked for each setting, nothing made" \
+  --example "cim site create lab --lan 10.40.0.0/24 --ip-blocks node=10-19,backplane=1-9"
 cli_cmd "site list" "The sites, the one cim uses marked
 
 STATUS ok, or what is missing (no inventory, no name in site.yml). CURRENT is true for the

@@ -16,7 +16,7 @@
 #                this site), cim_site_dirs, cim_site_default, cim_site_say (a list's first
 #                line); cim_yq, cim_yq_rows, cim_require_yq, cim_conf
 #   key.sh       cim_key_resolve (KEY_SOURCE KEY_FILE KEY_PUB KEY_FP KEY_AUTHORIZED),
-#                cim_key_require (none: 77), cim_key_generate (cim site new, cim site key --generate only)
+#                cim_key_require (none: 77), cim_key_generate (cim site create, cim site key --generate only)
 #   agent.sh     cim_agent_paths, cim_agent_state, cim_agent_ensure, cim_agent_stop, ...
 #   logs.sh      the run logs (logs/runs/) and each host's (logs/hosts/<host>.log)
 #   layers.sh    the layers, the records (entries/<layer>/<name>.state), the names, the gate

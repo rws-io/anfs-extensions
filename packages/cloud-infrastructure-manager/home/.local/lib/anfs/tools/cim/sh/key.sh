@@ -3,7 +3,7 @@
 # content a tool manages), $SITE_DATA/ssh/id_ed25519; the public keys the site allows in its
 # repo, ssh/authorized_keys. Sourced by cim.sh; functions only. The secret is never printed.
 #
-# The key is never made as a side effect: only `cim site new` and `cim site key --generate` call
+# The key is never made as a side effect: only `cim site create` and `cim site key --generate` call
 # cim_key_generate. Anything else that needs a key and finds none stops, 77, with the fix
 # (cim_key_require): a key made in passing is one nobody knows to keep, or to remove.
 
@@ -93,7 +93,7 @@ cim_key_summary() {
 }
 
 # Make the site's key file and add its public key to the site's authorized_keys. Never replaces
-# a key (73). Called by cim site new and cim site key --generate alone.
+# a key (73). Called by cim site create and cim site key --generate alone.
 cim_key_generate() {
   local file pub auth
   file="$(cim_key_file)" auth="$(cim_key_authorized_file)"

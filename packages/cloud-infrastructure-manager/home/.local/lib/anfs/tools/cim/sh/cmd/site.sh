@@ -1,5 +1,5 @@
-# cim's site commands: site new, list, show, use, key, agent. A site is a directory with a
-# site.yml, in ANFS_CIM_SITES_DIR (site.sh); `site new` makes the whole site from skel/site/
+# cim's site commands: site create, list, show, use, key, agent. A site is a directory with a
+# site.yml, in ANFS_CIM_SITES_DIR (site.sh); `site create` makes the whole site from skel/site/
 # (site.yml, inventory/, cluster.yml, network.yml, services.yml, ssh/), with its settings from the
 # options, else defaults from the network this machine is on and the sites there already; then
 # its key (one of the two places a key is ever made: cim site key --generate is the other). With
@@ -38,7 +38,7 @@ cim_other_sites() {
   done < <(cim_site_dirs)
 }
 
-# Defaults, one per option (complete_<kind>: -i offers it; site new takes it when not given)
+# Defaults, one per option (complete_<kind>: -i offers it; site create takes it when not given)
 complete_lan() { cim_current_network; [[ -z "$NET_LAN" ]] || echo "$NET_LAN"; }
 complete_gateway() { cim_current_network; [[ -z "$NET_GW" ]] || echo "$NET_GW"; }
 complete_dns() { local g="${CLI_OPT[gateway]:-}"; [[ -n "$g" ]] || g="$(complete_gateway)"; [[ -z "$g" ]] || echo "$g"; }
@@ -140,7 +140,7 @@ cim_ip_blocks_line() {
 # all.yml: the site-wide settings
 cim_render_all_yml() {
   cat <<EOF
-# Site-wide settings for $S_NAME. Made by \`cim site new\`; edit freely.
+# Site-wide settings for $S_NAME. Made by \`cim site create\`; edit freely.
 site_name: "$S_NAME"
 site_slug: $S_SLUG
 site_index: $S_INDEX                       # selects the tenant supernet 10.<site_index>.0.0/16
@@ -166,7 +166,7 @@ lan_dns: [$S_DNS]
 lan_mtu: 1500
 $([[ -n "$S_POOL" ]] && echo "lan_dhcp_pool: $S_POOL   # never assign statics here" || echo "# lan_dhcp_pool:                    # first-last, if the LAN has DHCP")
 
-# The IP plan: the LAN's blocks, keyed by host role, [first, last] last octet (cim site new
+# The IP plan: the LAN's blocks, keyed by host role, [first, last] last octet (cim site create
 # --ip-blocks sets them; edit them here before devices are defined). A block's start is its
 # shared address; members are start + index, so node3 in [100, 119] = .103. \`cim device
 # define\` takes a host's target_ip from its role's block when it is defined (a host defined
@@ -195,11 +195,11 @@ cim_render_site_yml() {
   printf '%s\n' "$t"
 }
 
-cmd_site_new() {
+cmd_site_create() {
   local slug="$1" dir key opt
   cim_paths
   cim_site_name_ok "$slug" || cli_usage_err "'$slug' is not a site name (lowercase letters, digits and -)"
-  # the default is made by the first site new (an explicit command: core's XDG rule); a
+  # the default is made by the first site create (an explicit command: core's XDG rule); a
   # directory set by hand that is not there is a mistake, said
   $_CIM_SITES_DEFAULT || [[ -d "$ANFS_CIM_SITES_DIR" ]] \
     || anfs_die "ANFS_CIM_SITES_DIR is $(anfs_display "$ANFS_CIM_SITES_DIR"), which is not a directory"
@@ -275,7 +275,7 @@ cmd_site_list() {
   done < <(cim_site_dirs)
   printf '%s' "$rows" | anfs_table
   if [[ -z "$rows" ]] && ! anfs_json_on; then
-    anfs_warn "no sites in $(anfs_display "$ANFS_CIM_SITES_DIR") (cim site new <name> makes one)"
+    anfs_warn "no sites in $(anfs_display "$ANFS_CIM_SITES_DIR") (cim site create <name> makes one)"
   fi
 }
 
