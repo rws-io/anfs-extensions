@@ -285,7 +285,8 @@ gateway, `.1`, of the `mgmt` bridge pmm made), is `os: debian`, and cim leaves i
 is: its target is where it is. Discovery adds it (ARP never reports this machine's own MAC: its
 interface's, marked `discovered_local`), and `cim device list` offers it: `cim device define
 10.40.0.1 node2 --role backplane --os debian --target-ip 10.40.0.1`, then `cim device enroll
-node2`. A backplane with no boot media (`media_isos` in `group_vars/backplane.yml`) has none
+node2`. A backplane whose boot media is declared and not set up yet says `media_deferred: true` beside
+`media_isos`: its hosts' checks pass over it (`cim media test` does not). A backplane with no boot media (`media_isos` in `group_vars/backplane.yml`) has none
 checked.
 
 `cim host update H…` runs `update.yml` (PiKVMs: `pikvm-update`), recorded: a pass is the host's

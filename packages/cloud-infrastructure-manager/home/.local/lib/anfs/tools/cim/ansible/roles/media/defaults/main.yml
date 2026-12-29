@@ -5,6 +5,9 @@
 
 # The site's ISOs: catalog ids (iso catalog ls), pulled into the operator's store and copied on
 media_isos: []
+# A site that keeps its boot media declared and does not have it set up yet says media_deferred: true
+# in group_vars/backplane.yml: the hosts' checks (cim host apply, host test) pass over it. The media
+# commands (cim media apply, media test) do not: asked for, it is set up and checked whole.
 # The ISO the Debian preseeds go with (Ventoy's auto_install), one of media_isos
 media_debian_iso: debian-netinst
 # The architecture the ISOs are for (the nodes'), whatever the backplane is

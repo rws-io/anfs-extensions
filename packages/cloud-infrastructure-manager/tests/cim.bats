@@ -1374,7 +1374,36 @@ SH
   [ "$(yq '.[0]["ansible.builtin.assert"].that' "$a/roles/address/tasks/debian.yml")" = "address_current == target_ip" ]
   ! grep -q 'nmcli\|hostname:\|ip addr\|interfaces' "$a/roles/address/tasks/debian.yml"
   # host-verify: a backplane with no boot media has none checked
-  [ "$(yq '.[] | select(.hosts == "backplane") | .tasks[] | select(.name == "The backplane'"'"'s side") | .when' "$a/playbooks/host-verify.yml")" = "media_isos | default([]) | length > 0" ]
+  [ "$(yq '.[] | select(.hosts == "backplane") | .tasks[] | select(.name == "The backplane'"'"'s side") | .when' "$a/playbooks/host-verify.yml")" = "media_isos | default([]) | length > 0 and not media_v_deferred | bool" ]
+}
+
+@test "host-verify: media_deferred passes over boot media that is declared and not set up, said; --tags media still checks it" {
+  local venv cols a="$CIM_LIB/ansible" i="$BATS_TEST_TMPDIR/inv"
+  test_venv
+  venv="$REPLY" cols="$TEST_COLLECTIONS"
+  [[ -x "$venv/bin/ansible-playbook" ]] || skip "no cim venv at $venv (cim setup, or CIM_TEST_VENV)"
+  mkdir -p "$i/group_vars"
+  printf 'all: {vars: {site_slug: sg, site_domain: lab.internal, lan_cidr: 127.0.0.0/24, lan_gateway: 127.0.0.1, lan_dns: [127.0.0.1], automation_user: ansible}, children: {node: {hosts: {}}, backplane: {hosts: {bpx: {ansible_connection: local, os: raspios, target_ip: 127.0.0.1}}}, pikvm: {hosts: {kvx: {ansible_connection: local, os: pikvm, target_ip: 127.0.0.21}}}}}\n' > "$i/hosts.yml"
+  export ANSIBLE_CONFIG="$a/ansible.cfg" ANSIBLE_COLLECTIONS_PATH="$cols" _CIM_STATE="$BATS_TEST_TMPDIR/state"
+  verify() { run "$venv/bin/ansible-playbook" -i "$i/hosts.yml" -e ansible_become=false -e "ansible_python_interpreter=$venv/bin/python" "$a/playbooks/host-verify.yml" "$@" </dev/null; }
+  mkdir -p "$HOME/.local/bin"
+  printf '#!/bin/sh\necho /store/debian.iso\n' > "$HOME/.local/bin/iso"
+  chmod +x "$HOME/.local/bin/iso"
+  export PATH="$HOME/.local/bin:$PATH"
+  # declared alone: checked, and there is none
+  printf 'media_isos: [debian-netinst]\n' > "$i/group_vars/backplane.yml"
+  verify
+  [ "$status" -ne 0 ] || { echo "$output"; false; }
+  [[ "$output" == *"cim media apply"* ]] || { echo "$output"; false; }
+  # deferred: neither side is checked, and it says so
+  printf 'media_isos: [debian-netinst]\nmedia_deferred: true\n' > "$i/group_vars/backplane.yml"
+  verify
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [[ "$output" == *"declared and deferred"* ]] || { echo "$output"; false; }
+  # asked for by name: checked whole
+  verify --tags media
+  [ "$status" -ne 0 ] || { echo "$output"; false; }
+  [[ "$output" != *"declared and deferred"* ]] || { echo "$output"; false; }
 }
 
 @test "device ls: every device, defined or discovered, its STATUS and NEXT; the list flags take some" {

@@ -111,20 +111,38 @@
   become: true
   gather_facts: false
   tags: [media]
+  vars:
+    # declared, and not to be set up yet (media_deferred, group_vars/backplane.yml): passed over,
+    # unless the media's checks are what was asked for (cim media test: --tags media)
+    media_v_deferred: "{{ 'media' not in ansible_run_tags and (groups['backplane'] | default([])
+                          | map('extract', hostvars) | selectattr('media_deferred', 'defined')
+                          | selectattr('media_deferred') | list | length > 0) }}"
   tasks:
     # a backplane with no boot media declared (group_vars/backplane.yml's media_isos) serves none
     - name: The backplane's side
       ansible.builtin.include_role:
         name: media
         tasks_from: verify-server
-      when: media_isos | default([]) | length > 0
+      when: media_isos | default([]) | length > 0 and not media_v_deferred | bool
+
+    - name: The boot media is deferred
+      ansible.builtin.debug:
+        msg: "the boot media is declared and deferred (media_deferred): not checked; cim media apply sets it up"
+      when: media_isos | default([]) | length > 0 and media_v_deferred | bool
 
 - name: The boot media, each PiKVM's side
   hosts: pikvm
   gather_facts: false
   tags: [media]
+  vars:
+    # declared, and not to be set up yet (media_deferred, group_vars/backplane.yml): passed over,
+    # unless the media's checks are what was asked for (cim media test: --tags media)
+    media_v_deferred: "{{ 'media' not in ansible_run_tags and (groups['backplane'] | default([])
+                          | map('extract', hostvars) | selectattr('media_deferred', 'defined')
+                          | selectattr('media_deferred') | list | length > 0) }}"
   tasks:
     - name: The PiKVM's side
       ansible.builtin.include_role:
         name: media
         tasks_from: verify-client
+      when: not media_v_deferred | bool
