@@ -195,7 +195,8 @@ there, nothing of it applied, the entry `failed`, and says what (`cim network pl
 the plan now). After each member, its address is waited for on ssh before the next is touched.
 
 **Installing a node** (`cim device prepare <node>`): an unattended Debian onto its `install_disk`,
-confirmed by typing its name. With a `pcm-netboot` entry in `services.yml` it goes over PXE: the
+confirmed by typing its name (`-y` does instead for a node a person marked `disposable: true` in
+`hosts.yml`, and for no other). With a `pcm-netboot` entry in `services.yml` it goes over PXE: the
 node is armed for one install (its MAC alone is answered), boots from the network with no menu,
 and is disarmed as its install starts, so a reboot goes to its disk; `--reboot` does that network
 boot from here, once, on a node that answers ssh, and `--disarm` calls it off

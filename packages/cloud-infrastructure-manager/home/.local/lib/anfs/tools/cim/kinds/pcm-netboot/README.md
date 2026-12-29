@@ -24,7 +24,8 @@ cim device prepare node3 --erase --reboot  # it runs already: erased, and reboot
 cim device prepare node3 --disarm          # call it off
 ```
 
-Each asks for the node's name, typed, before anything is armed (`--disarm` does not). Then:
+Each asks for the node's name, typed, before anything is armed (`--disarm` does not; a node
+marked `disposable: true` in `hosts.yml` takes `-y` instead). Then:
 
 1. **Armed**: the node's preseed (the media role's, `roles/media/tasks/preseed.yml`: the one the
    boot media carry) under a random name, its MAC in dnsmasq's `cim-pxe.hosts`, and last its boot

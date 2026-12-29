@@ -6061,6 +6061,41 @@ YML
   grep -qx 'ARG pxe_disarm=true' "$HOME/ansible-run"
 }
 
+@test "device prepare -y: a disposable node's needs no terminal; without -y, or with any other value of disposable, its name typed" {
+  ready_site
+  kvm_stubs
+  local hosts="$SITES/sg/inventory/hosts.yml" v
+  yq -i '.all.hosts.node2.install_disk = "/dev/disk/by-id/nvme-X"' "$hosts"
+  printf 'pxe: {kind: pcm-netboot, host: node3}\n' > "$SITES/sg/services.yml"
+  lib 'cim_site sg; cim_record_apply services pxe passed x'
+  # another node's mark is not this one's; nor is anything but true
+  yq -i '.all.hosts.node3.disposable = true' "$hosts"
+  for v in null false '"yes"' '"True"' 1; do
+    V="$v" yq -i '.all.hosts.node2.disposable = env(V)' "$hosts"
+    SSH_RC=255 run "$CIM" device prepare node2 -y </dev/null
+    [ "$status" -eq 77 ] || { echo "$v: $output"; false; }
+    [ ! -e "$HOME/ansible-run" ]
+  done
+  yq -i '.all.hosts.node2.disposable = true' "$hosts"
+  SSH_RC=255 run "$CIM" device prepare node2 </dev/null
+  [ "$status" -eq 77 ]
+  [[ "$output" == *"it is disposable: -y does without"* ]]
+  [ ! -e "$HOME/ansible-run" ]
+  SSH_RC=255 run "$CIM" device prepare node2 -y </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [[ "$output" == *"ALL OF /dev/disk/by-id/nvme-X IS ERASED"*"node2 is disposable (hosts.yml), and -y: not asked"*"node2 is armed for one install"* ]]
+  grep -qx 'ARG pxe_node=node2' "$HOME/ansible-run"
+  # a host still needs --erase
+  rm "$HOME/ansible-run"
+  enrolled node2
+  run "$CIM" device prepare node2 -y </dev/null
+  [ "$status" -eq 73 ]
+  [ ! -e "$HOME/ansible-run" ]
+  run "$CIM" device prepare node2 -y --erase --reboot </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  grep -q "sh -s '70:70:FC:05:2D:69' go" "$HOME/ssh-run"
+}
+
 @test "bootnext.sh: the IPv4 PXE entry of the node's NIC, once; refused on another machine, without UEFI, efibootmgr or an entry" {
   local b="$BATS_TEST_TMPDIR/b" sh="$CIM_LIB/kinds/pcm-netboot/bootnext.sh"
   mkdir -p "$b/bin" "$b/sys/class/net/eno1"

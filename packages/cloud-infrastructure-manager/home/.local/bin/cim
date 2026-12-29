@@ -292,8 +292,8 @@ the lines that change are written (cim host log <device> says what)." \
 cli_cmd "device prepare" "A node's OS, unattended, over PXE or from the boot media
 
 A node's Debian, unattended, onto its install_disk (hosts.yml), all of it. The install erases
-the disk: you confirm it by typing the node's name, -y or not. A node that is prepared already,
-or is a host, is prepared again only with --erase. With PXE (a pcm-netboot entry in
+the disk: you confirm it by typing the node's name, -y or not; only a node marked
+\`disposable: true\` in hosts.yml, by hand, takes -y instead. A node that is prepared already, or is a host, is prepared again only with --erase. With PXE (a pcm-netboot entry in
 services.yml), the node is armed: its next network boot, within 2 hours, installs it with no
 menu, and it is disarmed as its install starts, so a later boot goes to its disk. --reboot
 does that boot too, once, on a node cim reaches by ssh. Without PXE, its preseed is written to
@@ -302,7 +302,7 @@ runs Debian at its target: cim device enroll." \
   --opt "--erase: Prepare a node that is prepared already, erasing it" \
   --opt "--reboot: PXE: reboot it into the install now (ssh, UEFI's BootNext)" \
   --opt "--disarm: PXE: call it off, nothing is installed" \
-  --opt "-y --yes: Do not ask (the erase is confirmed by name all the same)" "${_site[@]}" \
+  --opt "-y --yes: Do not ask (the erase is confirmed by name all the same, but a disposable node's)" "${_site[@]}" \
   --arg "device: A node in hosts.yml, with its install_disk" \
   --example "cim device prepare node3" \
   --example "cim device prepare node3 --erase --reboot  # again, over PXE, from here" \

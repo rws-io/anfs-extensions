@@ -238,10 +238,11 @@ cim_node_bootnext() {
 
 # A node's OS, unattended: over PXE when the site has that service (<pxe>, its entry), else from the
 # boot media (its preseed made, media.yml; then the operator boots it from the KVM's drive).
-# Erases the node's install_disk, so a typed confirmation (the host's name), -y or not.
+# Erases the node's install_disk, so a typed confirmation (the host's name), -y or not; only a node
+# marked disposable: true in hosts.yml (by a person: no command sets it) takes -y instead.
 # Usage: cim_node_prepare <host> <erase: true|false> <pxe entry, or ""> <reboot: true|false>
 cim_node_prepare() {
-  local host="$1" erase="$2" pxe="$3" reboot="$4" disk target ans boot=""
+  local host="$1" erase="$2" pxe="$3" reboot="$4" disk target ans boot="" disposable
   disk="$(HOST="$host" cim_yq '.all.hosts[strenv(HOST)].install_disk' "$SITE_INV/hosts.yml")"
   [[ -n "$disk" ]] || anfs_fail 75 "$host has no install_disk yet: cim device define $host -i (the disk its install takes, all of it)"
   target="$(HOST="$host" cim_yq '.all.hosts[strenv(HOST)].target_ip' "$SITE_INV/hosts.yml")"
@@ -258,10 +259,15 @@ cim_node_prepare() {
   fi
   echo "$host $($erase && echo "is to be prepared again" || echo "is to be prepared"): Debian, unattended, onto $disk, at $target. ALL OF $disk IS ERASED." >&2
   ! $reboot || echo "$host reboots now, once from the network ($boot)." >&2
-  [[ -t 0 ]] || anfs_fail 77 "$host's install erases $disk: you confirm it by typing its name, which needs a terminal"
-  printf 'Type %s to erase %s and install Debian on it: ' "$host" "$disk" >&2
-  read -r ans || true
-  [[ "$ans" == "$host" ]] || anfs_die "not confirmed: nothing done"
+  disposable="$(HOST="$host" cim_yq '.all.hosts[strenv(HOST)].disposable' "$SITE_INV/hosts.yml")"
+  if [[ "$disposable" == true ]] && ${CLI_OPT[yes]:-false}; then
+    echo "$host is disposable (hosts.yml), and -y: not asked." >&2
+  else
+    [[ -t 0 ]] || anfs_fail 77 "$host's install erases $disk: you confirm it by typing its name, which needs a terminal$([[ "$disposable" != true ]] || echo " (it is disposable: -y does without)")"
+    printf 'Type %s to erase %s and install Debian on it: ' "$host" "$disk" >&2
+    read -r ans || true
+    [[ "$ans" == "$host" ]] || anfs_die "not confirmed: nothing done"
+  fi
   if [[ -n "$pxe" ]]; then
     cim_node_prepare_pxe "$host" "$erase" "$pxe" "$reboot" "$disk" "$target"
     return
