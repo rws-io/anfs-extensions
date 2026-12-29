@@ -1,0 +1,642 @@
+# pcm-netboot: a site's PXE on its backplane, for the nodes' unattended installs (pcm's netboot and dnsmasq)
+#
+# A kind that is a playbook (cim's play.sh), run by cim service plan (--check), apply and verify
+# (cim_verify=true) with entry_dir (entry.json, site.json) and secrets_dir (unused: no secret).
+# The entry, in services.yml:
+#
+#   pxe:
+#     kind: pcm-netboot
+#     host: bp1                    # a host in hosts.yml (os raspios or debian) that runs pcm
+#     listen: 172.31.1.11          # its address on the LAN; default: the host's target_ip
+#     http_port: 8080              # the default
+#
+# It installs nothing: it answers no node until cim device prepare arms one (arm.yml), for one
+# install. The site's router keeps its DHCP: dnsmasq only adds a boot server to its answer (proxy
+# DHCP), for the armed MACs alone; any other machine gets no answer from it.
+#
+# On the host, as the account cim reaches it as, with that account's pcm:
+#   1. listen is an address of the host's in the LAN; nothing but these services holds the ports
+#      there (67 and 4011 udp, 69 udp, http_port)
+#   2. lingering on, podman-restart.service enabled (dnsmasq is `restart: always`; netboot, which is
+#      not, is brought up at boot by cim-pxe.service, 7)
+#   3. net.ipv4.ip_unprivileged_port_start at or below 67 (roles/unprivileged_ports; never raised)
+#   4. pcm's netboot up, its HTTP port in local.env
+#   5. in it, through pcm exec (its image owns its volumes): Debian's netboot kernel and initrd,
+#      pinned by sha256; iPXE (the build the image downloads, checked against its sha256) and its
+#      first script, over TFTP; nginx serving /cim/
+#   6. dnsmasq.d/cim-pxe.conf, beside the pcm-dnsmasq kind's cim.conf when the site has one: this
+#      kind never writes that file nor DNSMASQ_DNS_PORT (DNS stays that kind's, or off), and that
+#      one never writes this. A change restarts dnsmasq (the site's DNS is away for that moment);
+#      arming a node does not (a SIGHUP, which reads the armed MACs again)
+#   7. cim-pxe.service (systemd, the account's; pxe.py): disarms a node once its install starts
+# verify: the same looked at, and what a node would ask for asked of it (pxe.py check).
+
+- name: The entry
+  hosts: localhost
+  gather_facts: false
+  vars:
+    nb_entry: "{{ lookup('ansible.builtin.file', entry_dir ~ '/entry.json') | from_json }}"
+    nb_site: "{{ lookup('ansible.builtin.file', entry_dir ~ '/site.json') | from_json }}"
+  tasks:
+    - name: The host is one of the site's that runs pcm
+      ansible.builtin.assert:
+        that:
+          - nb_entry.host | default('', true) | length > 0
+          - nb_entry.host in groups['all']
+          - hostvars[nb_entry.host].os | default('') in ['raspios', 'debian']
+        fail_msg: >-
+          {{ nb_entry.name }}: host: {{ nb_entry.host | default('(none)', true) }} is not a host in hosts.yml
+          with os raspios or debian (pcm runs there: the site's backplane)
+        quiet: true
+
+    - name: Note it
+      ansible.builtin.set_fact:
+        nb: >-
+          {{ {'entry': nb_entry,
+              'mode': 'verify' if (cim_verify | default(false) | bool) else ('plan' if ansible_check_mode else 'apply'),
+              'listen': nb_entry.listen | default(hostvars[nb_entry.host].target_ip | default(''), true) | string,
+              'port': nb_entry.http_port | default(8080, true) | int,
+              'lan': (nb_site.lan | default({})).cidr | default('', true) | string} }}
+
+    - name: It listens on the LAN
+      ansible.builtin.assert:
+        that:
+          - nb.lan | length > 0
+          - nb.listen is match('^([0-9]{1,3}\.){3}[0-9]{1,3}$')
+          - nb.listen | ansible.utils.ipaddr(nb.lan) | default('', true) | string | length > 0
+          - nb.port > 0 and nb.port < 65536
+        fail_msg: >-
+          {{ nb_entry.name }}: listen: {{ nb.listen or '(none)' }} must be the host's address in the site's LAN
+          ({{ nb.lan or 'lan_cidr: none' }}), where the nodes boot, and http_port 1-65535
+        quiet: true
+
+    - name: The host
+      ansible.builtin.add_host:
+        name: "{{ nb_entry.host }}"
+        groups: cim_netboot_host
+      changed_when: false
+
+- name: pcm's netboot and dnsmasq on the host
+  hosts: cim_netboot_host
+  gather_facts: false
+  vars:
+    nb: "{{ hostvars['localhost'].nb }}"
+    # The installer, Debian 13.8's: a dated directory, so its files are these for good. d-i takes the
+    # kernel's modules from the mirror's current release, so a point release with a new kernel
+    # needs the new pin; the old one then stops at "no kernel modules", before any disk (README)
+    nb_release: 20250803+deb13u8
+    nb_mirror: https://deb.debian.org/debian/dists/trixie/main/installer-amd64
+    nb_installer:
+      linux: 14159c607ad9762133db41e479dafecde1d6a5fe715a8d65d292a3262e4b6bed
+      initrd.gz: 8931fe75c6fefc90009f833afd6bb52d10e6f30d9723664eeee5f4258a7eabc3
+    # iPXE 2.0.0's snponly (the firmware's own driver, for the NIC it booted from), which the image downloads
+    nb_ipxe: menus/secureboot-x86_64/snponly.efi
+    nb_ipxe_sha256: b1e67c3e4a1e8708ddfd0079ad4505e3a02245acb55ee9a95437ab3c507be82a
+    nb_home: "{{ ansible_facts.env.HOME }}"
+    nb_config: "{{ ansible_facts.env.XDG_CONFIG_HOME | default(nb_home ~ '/.config', true) }}/anfs/tools/pcm/containers/netboot"
+    nb_units: "{{ ansible_facts.env.XDG_CONFIG_HOME | default(nb_home ~ '/.config', true) }}/systemd/user"
+    nb_data: "{{ (nb_show.stdout | from_json).data }}"
+    nb_dns_dir: "{{ (nb_dns_show.stdout | from_json).data }}/dnsmasq.d"
+    nb_cim: "{{ nb_data }}/cim"
+    nb_url: "http://{{ nb.listen }}:{{ nb.port }}/cim"
+    nb_pcm: "{{ nb_home }}/.local/bin/pcm"
+    nb_path: "{{ nb_home }}/.local/bin:{{ nb_home }}/.local/share/mise/shims:{{ ansible_facts.env.PATH }}"
+    nb_env: {PATH: "{{ nb_path }}", XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts.user_uid }}"}
+    nb_look: "{{ nb.mode != 'apply' }}"
+    nb_low: "{{ (nb_dhcp_ports + [nb_tftp_port]) | map('int') | min }}"
+    nb_watch_todo: "{{ nb_unit_set is changed or nb_pxe_set is changed or nb_settings_set is changed or nb_watch.stdout | trim != 'active' or nb_watch_on.stdout | trim != 'enabled' }}"
+    # what a test points elsewhere
+    nb_proc: /proc
+    nb_dhcp_ports: [67, 4011]
+    nb_tftp_port: 69
+    nb_wait: 60
+    nb_settings: "{{ {'url': nb_url, 'release': nb_release, 'hosts_file': nb_dns_dir ~ '/cim-pxe.hosts',
+                      'log': nb_data ~ '/config/log/nginx/cim.log',
+                      'exec': [nb_pcm, 'exec', 'netboot', '--'],
+                      'hup': [nb_pcm, 'exec', 'dnsmasq', '--', 'kill', '-HUP', '1']} | to_nice_json }}\n"
+    # the container's files, under its /config
+    nb_files:
+      - path: cim/www/ok
+        content: |
+          cim
+      - path: menus/cim/autoexec.ipxe
+        content: |
+          #!ipxe
+          # cim (kinds/pcm-netboot): iPXE reads this first. A node's own boot script, when cim has
+          # armed it; else iPXE leaves and the firmware goes on to the next boot entry, the disk.
+          dhcp || exit 1
+          chain --autofree {{ nb_url }}/boot/${mac:hexraw}.ipxe || exit 1
+      - path: nginx/site-confs/default
+        content: |
+          # cim (kinds/pcm-netboot): what PXE serves, and the image's own assets. Written by cim
+          # service apply; an edit here is undone by the next apply.
+          server {
+            listen {{ nb.port }};
+            location /cim/ {
+              alias /config/cim/www/;
+              autoindex off;
+              access_log /config/log/nginx/cim.log combined;
+            }
+            location / { root /assets; autoindex on; }
+          }
+    nb_want: >-
+      {%- set o = [{'path': 'menus/cim/snponly.efi', 'sha256': nb_ipxe_sha256}] -%}
+      {%- for f in nb_files -%}{%- set _ = o.append({'path': f.path, 'sha256': f.content | hash('sha256')}) -%}{%- endfor -%}
+      {%- for k, v in nb_installer.items() -%}
+      {%- set _ = o.append({'path': 'cim/www/debian/' ~ nb_release ~ '/' ~ k, 'sha256': v}) -%}
+      {%- endfor -%}
+      {{- o -}}
+    nb_dns_conf: |
+      # cim (kinds/pcm-netboot): PXE beside the router's DHCP. Written by cim service apply; an edit
+      # here is undone by the next apply. No address is handed out (proxy), and only a MAC in
+      # cim-pxe.hosts (the armed nodes, pxe.py's) is answered at all.
+      dhcp-range={{ nb.lan | ansible.utils.ipaddr('network') }},proxy,{{ nb.lan | ansible.utils.ipaddr('netmask') }}
+      dhcp-hostsfile=/etc/dnsmasq.d/cim-pxe.hosts
+      dhcp-ignore=tag:!cim-armed
+      log-dhcp
+      pxe-service=tag:cim-armed,x86-64_EFI,cim,cim/snponly.efi,{{ nb.listen }}
+      pxe-service=tag:cim-armed,BC_EFI,cim,cim/snponly.efi,{{ nb.listen }}
+    nb_unit: |
+      # cim (kinds/pcm-netboot): disarms a node once its PXE install starts, or its time is up
+      [Unit]
+      Description=cim: PXE installs disarmed once they start
+      [Service]
+      Environment=PATH={{ nb_path }}
+      # netboot is `restart: unless-stopped`, which podman-restart.service leaves down at boot
+      ExecStartPre=-{{ nb_pcm }} up netboot
+      ExecStart=/usr/bin/env python3 -B {{ nb_cim }}/pxe.py watch {{ nb_cim }}
+      TimeoutStartSec=300
+      Restart=always
+      RestartSec=5
+      [Install]
+      WantedBy=default.target
+  tasks:
+    - name: Its account and paths
+      ansible.builtin.setup:
+        gather_subset: [min]
+
+    - name: pcm, for this account
+      ansible.builtin.stat:
+        path: "{{ nb_pcm }}"
+        get_checksum: false
+      register: nb_pcm_stat
+
+    - name: pcm is installed for {{ ansible_facts.user_id }}
+      ansible.builtin.assert:
+        that: nb_pcm_stat.stat.exists
+        fail_msg: >-
+          {{ inventory_hostname }}: {{ ansible_facts.user_id }} has no pcm ({{ nb_pcm }}): install anfs/pcm
+          for that account, its sources anfs/extensions among them (anfs source list), then plan again
+        quiet: true
+
+    - name: The netboot and dnsmasq resources
+      ansible.builtin.command:
+        argv: ["{{ nb_pcm }}", path, "{{ item }}"]
+      environment: "{{ nb_env }}"
+      loop: [netboot, dnsmasq]
+      register: nb_defs
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Their versions
+      ansible.builtin.slurp:
+        src: "{{ item.stdout | trim }}/container.yml"
+      loop: "{{ nb_defs.results }}"
+      loop_control: {label: "{{ item.item }}"}
+      register: nb_manifests
+      failed_when: false
+
+    - name: pcm has the versions cim needs
+      ansible.builtin.assert:
+        that: nb_version is version(nb_needs, '>=')
+        fail_msg: >-
+          {{ inventory_hostname }}: pcm's {{ item.item.item }} {{ 'is not defined' if item.item.rc != 0 else 'is ' ~ nb_version }},
+          and cim needs {{ nb_needs }} or later (anfs source pull anfs/extensions)
+        quiet: true
+      vars:
+        nb_version: "{{ (((item.content | default('') | b64decode | from_yaml) or {}).version | default('0', true)) | string }}"
+        nb_needs: "{{ '0.3.0' if item.item.item == 'dnsmasq' else '0.2.0' }}"
+      loop: "{{ nb_manifests.results }}"
+      loop_control: {label: "{{ item.item.item }}"}
+
+    - name: Where pcm keeps netboot's data (pcm show netboot)
+      ansible.builtin.command:
+        argv: ["{{ nb_pcm }}", show, netboot, --json]
+      environment: "{{ nb_env }}"
+      register: nb_show
+      changed_when: false
+      check_mode: false
+
+    - name: Where pcm keeps dnsmasq's data (pcm show dnsmasq)
+      ansible.builtin.command:
+        argv: ["{{ nb_pcm }}", show, dnsmasq, --json]
+      environment: "{{ nb_env }}"
+      register: nb_dns_show
+      changed_when: false
+      check_mode: false
+
+    - name: The netboot resource against the one last brought up
+      ansible.builtin.include_role:
+        name: pcm_resource
+      vars:
+        pcm_resource_name: netboot
+        pcm_resource_dir: "{{ nb_defs.results[0].stdout | trim }}"
+
+    # 1. the address, and who holds the ports on it
+    - name: The host's IPv4 addresses
+      ansible.builtin.command:
+        argv: [ip, -4, -o, addr, show]
+      environment: {PATH: "{{ nb_path }}:/usr/sbin:/sbin"}
+      register: nb_addrs
+      changed_when: false
+      check_mode: false
+
+    - name: Who holds the ports
+      ansible.builtin.script:
+        cmd: "{{ playbook_dir }}/../pcm-dnsmasq/dnsq.py holders {{ nb.listen }} {{ item }} --proc {{ nb_proc }}"
+        executable: python3
+      loop: "{{ nb_dhcp_ports + [nb_tftp_port, nb.port] }}"
+      register: nb_holders
+      changed_when: false
+      check_mode: false
+
+    - name: listen is the host's, and its ports are free for these services
+      ansible.builtin.assert:
+        that:
+          - nb_here
+          - nb_others | length == 0
+        fail_msg: >-
+          {{ inventory_hostname }}: {{ '' if nb_here else 'listen: ' ~ nb.listen ~ ' is not an address of the host (ip -4 addr). ' }}
+          {{ nb_others | map('join', ' ') | join('; ') }}
+          {{ 'Another DHCP, TFTP or web server answers there: turn it off, or set http_port' if nb_others | length > 0 else '' }}
+        quiet: true
+      vars:
+        nb_here: "{{ nb_addrs.stdout is search('\\sinet ' ~ (nb.listen | regex_escape) ~ '/') }}"
+        nb_others: >-
+          {%- set o = [] -%}
+          {%- for r in nb_holders.results -%}
+          {%- for h in r.stdout | from_json | rejectattr('mine') -%}
+          {%- if h.proto == ('tcp' if r.item == nb.port else 'udp') -%}
+          {%- set _ = o.append([h.address ~ ':' ~ r.item ~ '/' ~ h.proto, 'is held by', h.user, '(' ~ (h.processes | join(', ') or 'nothing it can see') ~ ')']) -%}
+          {%- endif -%}
+          {%- endfor -%}
+          {%- endfor -%}
+          {{- o -}}
+
+    # 2. the containers and the service outlive the account's sessions, and start at boot
+    - name: Lingering for {{ ansible_facts.user_id }}
+      ansible.builtin.stat:
+        path: "{{ nb_linger_dir | default('/var/lib/systemd/linger') }}/{{ ansible_facts.user_id }}"
+        get_checksum: false
+      register: nb_linger
+
+    - name: They outlive its sessions (loginctl enable-linger)
+      ansible.builtin.command:
+        argv: [loginctl, enable-linger, "{{ ansible_facts.user_id }}"]
+      become: true
+      when: not nb_linger.stat.exists and nb.mode == 'apply'
+
+    - name: podman-restart.service, the account's (starts its `restart always` containers at boot)
+      ansible.builtin.command:
+        argv: [systemctl, --user, is-enabled, podman-restart.service]
+      environment: "{{ nb_env }}"
+      register: nb_restart
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Enable it
+      ansible.builtin.command:
+        argv: [systemctl, --user, enable, podman-restart.service]
+      environment: "{{ nb_env }}"
+      when: nb_restart.stdout | trim != 'enabled' and nb.mode == 'apply'
+
+    # 3. rootless podman binds DHCP's and TFTP's ports
+    - name: Rootless containers bind port {{ nb_low }}
+      ansible.builtin.include_role:
+        name: unprivileged_ports
+      vars:
+        unprivileged_ports_start: "{{ nb_low }}"
+        unprivileged_ports_apply: "{{ nb.mode == 'apply' }}"
+
+    # cim's own directory on the host: the settings, the armed nodes, pxe.py
+    - name: The directories
+      ansible.builtin.file:
+        path: "{{ item[0] }}"
+        state: directory
+        mode: "{{ item[1] }}"
+      loop:
+        - ["{{ nb_cim }}", "0700"]
+        - ["{{ nb_cim }}/armed", "0700"]
+        - ["{{ nb_dns_dir }}", "0755"]
+        - ["{{ nb_config }}", "0700"]
+        - ["{{ nb_units }}", "0755"]
+      loop_control: {label: "{{ item[0] }}"}
+      when: nb.mode == 'apply'
+
+    - name: pxe.py's settings
+      ansible.builtin.copy:
+        dest: "{{ nb_cim }}/settings.json"
+        content: "{{ nb_settings }}"
+        mode: "0644"
+      register: nb_settings_set
+      check_mode: "{{ nb_look }}"
+
+    - name: pxe.py
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/pxe.py"
+        dest: "{{ nb_cim }}/pxe.py"
+        mode: "0755"
+      register: nb_pxe_set
+      check_mode: "{{ nb_look }}"
+
+    # 4. netboot
+    - name: local.env, its HTTP port
+      ansible.builtin.lineinfile:
+        path: "{{ nb_config }}/local.env"
+        regexp: "^NETBOOT_HTTP_PORT="
+        line: "NETBOOT_HTTP_PORT={{ nb.port }}"
+        create: true
+        mode: "0600"
+      register: nb_env_set
+      check_mode: "{{ nb_look }}"
+
+    - name: What runs
+      ansible.builtin.command:
+        argv: ["{{ nb_pcm }}", ps, "{{ item }}", --json]
+      environment: "{{ nb_env }}"
+      loop: [netboot, dnsmasq]
+      register: nb_ps
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Note it
+      ansible.builtin.set_fact:
+        nb_up: "{{ nb_ps.results | map(attribute='rc') | first == 0
+                   and 'netboot' in ((nb_ps.results[0].stdout | default('[]', true) | from_json) | map(attribute='service') | list) }}"
+        nb_dns_up: "{{ nb_ps.results[1].rc == 0
+                       and 'dnsmasq' in ((nb_ps.results[1].stdout | default('[]', true) | from_json) | map(attribute='service') | list) }}"
+        nb_why: "{{ (['its settings changed'] if nb_env_set is changed else []) + ([pcm_resource.what] if pcm_resource.changed else []) }}"
+
+    - name: pcm down netboot
+      ansible.builtin.command:
+        argv: ["{{ nb_pcm }}", down, netboot]
+      environment: "{{ nb_env }}"
+      when: nb.mode == 'apply' and nb_up and nb_why | length > 0
+
+    - name: pcm up netboot
+      ansible.builtin.command:
+        argv: ["{{ nb_pcm }}", up, netboot]
+      environment: "{{ nb_env }}"
+      when: nb.mode == 'apply' and (not nb_up or nb_why | length > 0)
+
+    # 5. its first start downloads iPXE's build (and netboot.xyz's menus, which cim does not use)
+    - name: The image's iPXE is there
+      ansible.builtin.stat:
+        path: "{{ nb_data }}/config/{{ nb_ipxe }}"
+        checksum_algorithm: sha256
+      register: nb_ipxe_stat
+      until: nb.mode != 'apply' or nb_ipxe_stat.stat.checksum | default('') == nb_ipxe_sha256
+      retries: "{{ nb_wait if nb.mode == 'apply' else 1 }}"
+      delay: 3
+      failed_when: false
+
+    - name: It is the one cim pins
+      ansible.builtin.assert:
+        that: nb_ipxe_stat.stat.checksum | default('') == nb_ipxe_sha256
+        fail_msg: >-
+          {{ inventory_hostname }}: netboot's {{ nb_ipxe }} is {{ 'not there (pcm logs netboot: it downloads it from GitHub at its first start)'
+          if not nb_ipxe_stat.stat.exists | default(false) else 'not the iPXE cim pins (its sha256 differs): nothing is served with it' }}
+        quiet: true
+      when: nb.mode == 'apply'
+
+    - name: What it serves now
+      ansible.builtin.stat:
+        path: "{{ nb_data }}/config/{{ item.path }}"
+        checksum_algorithm: sha256
+      loop: "{{ nb_want }}"
+      loop_control: {label: "{{ item.path }}"}
+      register: nb_have
+
+    - name: Note what differs
+      ansible.builtin.set_fact:
+        nb_differs: >-
+          {%- set o = [] -%}
+          {%- for r in nb_have.results if r.stat.checksum | default('') != r.item.sha256 -%}
+          {%- set _ = o.append(r.item.path) -%}
+          {%- endfor -%}
+          {{- o -}}
+
+    - name: Debian's netboot kernel and initrd, checked against their sha256
+      ansible.builtin.command:
+        argv: ["{{ nb_pcm }}", exec, netboot, --, sh, -euc,
+               'mkdir -p "${1%/*}"; curl -fsSL --retry 3 -o "$1.tmp" "$2"; echo "$3  $1.tmp" | sha256sum -c - >/dev/null; mv "$1.tmp" "$1"',
+               sh, "/config/cim/www/debian/{{ nb_release }}/{{ item.key }}",
+               "{{ nb_mirror }}/{{ nb_release }}/images/netboot/debian-installer/amd64/{{ item.key }}", "{{ item.value }}"]
+      environment: "{{ nb_env }}"
+      loop: "{{ nb_installer | dict2items }}"
+      loop_control: {label: "{{ item.key }}"}
+      when: nb.mode == 'apply' and 'cim/www/debian/' ~ nb_release ~ '/' ~ item.key in nb_differs
+
+    - name: cim's files
+      ansible.builtin.command:
+        argv: ["{{ nb_pcm }}", exec, netboot, --, sh, -euc,
+               'mkdir -p "${1%/*}"; cat > "$1.tmp"; chmod 644 "$1.tmp"; mv "$1.tmp" "$1"', sh, "/config/{{ item.path }}"]
+        stdin: "{{ item.content }}"
+        stdin_add_newline: false
+      environment: "{{ nb_env }}"
+      loop: "{{ nb_files }}"
+      loop_control: {label: "{{ item.path }}"}
+      when: nb.mode == 'apply' and item.path in nb_differs
+
+    # TFTP serves only what the image's user owns (--tftp-secure)
+    - name: iPXE where TFTP serves it, and nginx reads its site again
+      ansible.builtin.command:
+        argv: ["{{ nb_pcm }}", exec, netboot, --, sh, -euc,
+               'cp "/config/$1" /config/menus/cim/snponly.efi; chown -R nbxyz:nbxyz /config/menus/cim; nginx -c /config/nginx/nginx.conf -s reload',
+               sh, "{{ nb_ipxe }}"]
+      environment: "{{ nb_env }}"
+      when: nb.mode == 'apply' and nb_differs | length > 0
+
+    # 6. dnsmasq: its armed nodes' file before the config that names it
+    - name: dnsmasq.d/cim-pxe.hosts, the armed nodes (pxe.py's; made once, empty)
+      ansible.builtin.copy:
+        dest: "{{ nb_dns_dir }}/cim-pxe.hosts"
+        content: ""
+        mode: "0644"
+        force: false
+      when: nb.mode == 'apply'
+
+    - name: dnsmasq.d/cim-pxe.conf, proxy DHCP
+      ansible.builtin.copy:
+        dest: "{{ nb_dns_dir }}/cim-pxe.conf"
+        content: "{{ nb_dns_conf }}"
+        mode: "0644"
+      register: nb_dns_set
+      check_mode: "{{ nb_look }}"
+
+    - name: pcm down dnsmasq (it reads its config at start alone)
+      ansible.builtin.command:
+        argv: ["{{ nb_pcm }}", down, dnsmasq]
+      environment: "{{ nb_env }}"
+      when: nb.mode == 'apply' and nb_dns_up and nb_dns_set is changed
+
+    - name: pcm up dnsmasq
+      ansible.builtin.command:
+        argv: ["{{ nb_pcm }}", up, dnsmasq]
+      environment: "{{ nb_env }}"
+      when: nb.mode == 'apply' and (not nb_dns_up or nb_dns_set is changed)
+
+    # 7. the service that disarms
+    - name: cim-pxe.service
+      ansible.builtin.copy:
+        dest: "{{ nb_units }}/cim-pxe.service"
+        content: "{{ nb_unit }}"
+        mode: "0644"
+      register: nb_unit_set
+      check_mode: "{{ nb_look }}"
+
+    - name: Whether it runs
+      ansible.builtin.command:
+        argv: [systemctl, --user, is-active, cim-pxe.service]
+      environment: "{{ nb_env }}"
+      register: nb_watch
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Whether it starts at boot
+      ansible.builtin.command:
+        argv: [systemctl, --user, is-enabled, cim-pxe.service]
+      environment: "{{ nb_env }}"
+      register: nb_watch_on
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: It runs, and starts at boot
+      ansible.builtin.command:
+        argv: "{{ item }}"
+      environment: "{{ nb_env }}"
+      loop:
+        - [systemctl, --user, daemon-reload]
+        - [systemctl, --user, enable, cim-pxe.service]
+        - [systemctl, --user, restart, cim-pxe.service]
+      when: nb.mode == 'apply' and nb_watch_todo
+
+    - name: What was brought up, recorded
+      ansible.builtin.include_role:
+        name: pcm_resource
+        tasks_from: record
+      vars:
+        pcm_resource_name: netboot
+      when: nb.mode == 'apply'
+
+    # what a node would ask for
+    - name: It answers
+      ansible.builtin.command:
+        argv: [python3, -B, "{{ nb_cim }}/pxe.py", check, "{{ nb.listen }}", "{{ nb.port }}", "{{ nb_tftp_port }}", cim/snponly.efi, "{{ nb_ipxe_sha256 }}"]
+      register: nb_check
+      until: nb.mode != 'apply' or nb_check.stdout | trim == '[]'
+      retries: "{{ 15 if nb.mode == 'apply' else 1 }}"
+      delay: 2
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: nb.mode != 'plan'
+
+    - name: The nodes armed now
+      ansible.builtin.command:
+        argv: [python3, -B, "{{ nb_cim }}/pxe.py", list, "{{ nb_cim }}"]
+      register: nb_armed
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: What it found to do
+      ansible.builtin.set_fact:
+        nb_lines: >-
+          {%- set l = [] -%}
+          {%- if not nb_linger.stat.exists -%}
+          {%- set _ = l.append(['+', 'loginctl enable-linger ' ~ ansible_facts.user_id ~ ' on ' ~ inventory_hostname ~ ': its containers outlive its sessions']) -%}
+          {%- endif -%}
+          {%- if nb_restart.stdout | trim != 'enabled' -%}
+          {%- set _ = l.append(['+', 'podman-restart.service enabled for ' ~ ansible_facts.user_id ~ ': dnsmasq starts at boot']) -%}
+          {%- endif -%}
+          {%- if unprivileged_ports.line | default('') -%}
+          {%- set _ = l.append(['~', unprivileged_ports.line ~ ': rootless podman binds :' ~ nb_low]) -%}
+          {%- endif -%}
+          {%- if nb_env_set is changed -%}
+          {%- set _ = l.append(['~', 'local.env: NETBOOT_HTTP_PORT=' ~ nb.port]) -%}
+          {%- endif -%}
+          {%- if not nb_up -%}
+          {%- set _ = l.append(['~', 'pcm up netboot on ' ~ inventory_hostname ~ ': not running']) -%}
+          {%- elif nb_why -%}
+          {%- set _ = l.append(['~', 'pcm down and up netboot on ' ~ inventory_hostname ~ ': ' ~ nb_why | join('; ')]) -%}
+          {%- endif -%}
+          {%- for k in nb_installer if 'cim/www/debian/' ~ nb_release ~ '/' ~ k in nb_differs -%}
+          {%- set _ = l.append(['+', 'Debian ' ~ nb_release ~ ' netboot ' ~ k ~ ', downloaded and checked']) -%}
+          {%- endfor -%}
+          {%- if nb_differs | reject('match', 'cim/www/debian/') | list -%}
+          {%- set _ = l.append(['~', 'netboot serves iPXE over TFTP and cim\'s files at ' ~ nb_url]) -%}
+          {%- endif -%}
+          {%- if nb_dns_set is changed -%}
+          {%- set _ = l.append(['~', 'dnsmasq.d/cim-pxe.conf: proxy DHCP in ' ~ nb.lan ~ ', for armed nodes alone'
+                                     ~ ('; dnsmasq restarts, the DNS it serves away for that moment' if nb_dns_up else '')]) -%}
+          {%- endif -%}
+          {%- if not nb_dns_up -%}
+          {%- set _ = l.append(['~', 'pcm up dnsmasq on ' ~ inventory_hostname ~ ': not running']) -%}
+          {%- endif -%}
+          {%- if nb_watch_todo -%}
+          {%- set _ = l.append(['~', 'cim-pxe.service: disarms a node once its install starts']) -%}
+          {%- endif -%}
+          {{- l -}}
+        nb_problems: "{{ (nb_check.stdout | default('[]', true) | from_json) if nb.mode != 'plan' and nb_check.rc | default(1) == 0
+                         else ([] if nb.mode == 'plan' else ['pxe.py check did not run']) }}"
+        nb_notes: >-
+          {%- set n = [] -%}
+          {%- for a in (nb_armed.stdout | default('[]', true) | from_json if nb_armed.rc == 0 else []) -%}
+          {%- set _ = n.append(a.host ~ ' is armed: its next network boot erases it and installs Debian (cim device prepare ' ~ a.host ~ ' --disarm)') -%}
+          {%- endfor -%}
+          {{- n -}}
+
+    - name: PXE as declared, answering
+      ansible.builtin.assert:
+        that: (nb_lines + nb_problems) | length == 0
+        fail_msg: "{{ ((nb_lines | map(attribute=1) | list) + nb_problems) | join('; ') }}"
+        success_msg: >-
+          {{ inventory_hostname }} ({{ nb.listen }}): PXE for armed nodes in {{ nb.lan }}, Debian {{ nb_release }};
+          {{ nb_notes | join('; ') or 'no node is armed' }}
+      when: nb.mode == 'verify'
+
+    - name: It answers (apply)
+      ansible.builtin.assert:
+        that: nb_problems | length == 0
+        fail_msg: "{{ nb_problems | join('; ') }}"
+        quiet: true
+      when: nb.mode == 'apply'
+
+- name: What was found, for cim
+  hosts: localhost
+  gather_facts: false
+  vars:
+    nb_on: "{{ hostvars[nb.entry.host] }}"
+  tasks:
+    - name: The plan (plan.json)
+      ansible.builtin.copy:
+        dest: "{{ entry_dir }}/plan.json"
+        content: "{{ {'lines': nb_on.nb_lines, 'notes': nb_on.nb_notes} | to_nice_json }}"
+        mode: "0644"
+      check_mode: false
+      changed_when: false
+      when: nb.mode == 'plan'
+
+    - name: What it publishes (outputs.json)
+      ansible.builtin.copy:
+        dest: "{{ entry_dir }}/outputs.json"
+        content: "{{ {'host': nb.entry.host, 'address': nb.listen, 'url': 'http://' ~ nb.listen ~ ':' ~ nb.port ~ '/cim'} | to_nice_json }}"
+        mode: "0644"
+      changed_when: false
+      when: nb.mode == 'apply'

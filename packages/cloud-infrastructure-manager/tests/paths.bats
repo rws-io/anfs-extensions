@@ -31,7 +31,7 @@ offending() {
     grep -q "^    ${p}_data: \"{{ (${p}_show.stdout | from_json).data }}\"$" "$f" || { echo "$kind: ${p}_data"; false; }
     n=$((n + 1))
   done
-  [ "$n" -eq 3 ]
+  [ "$n" -eq 4 ]
 }
 
 @test "no file names cim's library or state outside anfs/tools/cim" {

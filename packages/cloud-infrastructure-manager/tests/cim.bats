@@ -5788,6 +5788,229 @@ YML
   [[ "$output" == *"service dns is a pcm-dnsmasq: cim does not destroy what it made"* ]]
 }
 
+# The pcm-netboot kind (PXE): its play, arm.yml and pxe.py run for real against this machine as the
+# site's backplane. pcm is a fake whose container's /config is $DATA/config (exec runs the command
+# here, with that path), tests/fake-netboot.py its servers. PLAY the kind's command line, ARM
+# arm.yml's, ENTRY the run directory, CIMD cim's directory, DNSD dnsmasq.d
+pcm_netboot_play() {
+  local venv cols ans i sha
+  test_venv
+  venv="$REPLY" cols="$TEST_COLLECTIONS"
+  [[ -x "$venv/bin/ansible-playbook" ]] || skip "no cim venv at $venv (cim setup, or CIM_TEST_VENV)"
+  ans="$CIM_LIB/ansible"
+  FAKE="$BATS_TEST_TMPDIR/fake" ENTRY="$BATS_TEST_TMPDIR/entry"
+  local vols="$HOME/.local/share/anfs/organizations/local/containers"
+  DATA="$vols/netboot/volumes/netboot" DNSD="$vols/dnsmasq/volumes/dnsmasq/dnsmasq.d" CIMD="$DATA/cim"
+  mkdir -p "$FAKE/netboot" "$FAKE/dnsmasq" "$FAKE/bin" "$FAKE/sysctl.d" "$ENTRY" "$HOME/.local/bin" \
+    "$BATS_TEST_TMPDIR/linger" "$DATA/config/menus/secureboot-x86_64" "$DATA/config/nginx/site-confs"
+  touch "$BATS_TEST_TMPDIR/linger/$(id -un)"
+  printf 'version: 0.2.0\n' > "$FAKE/netboot/container.yml"
+  printf 'version: 0.3.0\n' > "$FAKE/dnsmasq/container.yml"
+  echo 65535 > "$FAKE/port_start"
+  # what the image downloads at its first start; longer than a TFTP block
+  head -c 1300 /dev/zero | tr '\0' i > "$DATA/config/menus/secureboot-x86_64/snponly.efi"
+  sha="$(sha256sum < "$DATA/config/menus/secureboot-x86_64/snponly.efi" | cut -d' ' -f1)"
+  python3 -B "$BATS_TEST_DIRNAME/fake-netboot.py" "$DATA" "$FAKE/ports" >/dev/null 2>&1 3>&- &
+  FAKE_PID=$!
+  for i in $(seq 100); do [ -f "$FAKE/ports" ] && break; sleep 0.1; done
+  read -r HTTP TFTP < "$FAKE/ports"
+  cat > "$HOME/.local/bin/pcm" <<SH
+#!/usr/bin/env bash
+echo "\$*" >> "$FAKE/pcm-calls"
+case "\$1" in
+  path) echo "$FAKE/\$2" ;;
+  show) echo "{\"container\":\"anfs/\$2\",\"data\":\"$vols/\$2/volumes/\$2\"}" ;;
+  ps) if [ -f "$FAKE/up-\$2" ]; then echo "[{\"service\":\"\$2\"}]"; else echo '[]'; fi ;;
+  up) touch "$FAKE/up-\$2" ;;
+  down) rm -f "$FAKE/up-\$2" ;;
+  exec)
+    [ ! -f "$FAKE/exec-fails" ] || exit 1
+    [ "\$2" = netboot ] || exit 0
+    shift 3
+    args=(); for a in "\$@"; do args+=("\${a//\/config\//$DATA/config/}"); done
+    PATH="$FAKE/bin:\$PATH" "\${args[@]}" ;;
+esac
+SH
+  # in the container: chown and nginx as they are asked, curl's file is its URL's last part
+  printf '#!/bin/sh\necho "${0##*/} $*" >> "%s/inside"\n' "$FAKE" | tee "$FAKE/bin/chown" > "$FAKE/bin/nginx"
+  cat > "$FAKE/bin/curl" <<SH
+#!/usr/bin/env bash
+echo "curl \$*" >> "$FAKE/inside"
+while [ \$# -gt 1 ]; do [ "\$1" != -o ] || out="\$2"; shift; done
+printf '%s' "\${1##*/}" > "\$out"
+SH
+  cat > "$HOME/.local/bin/systemctl" <<SH
+#!/usr/bin/env bash
+echo "\$*" >> "$FAKE/systemctl-calls"
+case "\$2" in
+  is-enabled) if [ -f "$FAKE/enabled-\$3" ]; then echo enabled; else echo disabled; exit 1; fi ;;
+  enable) touch "$FAKE/enabled-\$3" ;;
+  restart) touch "$FAKE/active-\$3" ;;
+  is-active) if [ -f "$FAKE/active-\$3" ]; then echo active; else echo inactive; exit 3; fi ;;
+esac
+SH
+  printf '#!/usr/bin/env bash\nsed -n "s/^net.ipv4.ip_unprivileged_port_start = //p" "$2" > "%s/port_start"\n' "$FAKE" > "$HOME/.local/bin/sysctl"
+  chmod +x "$HOME/.local/bin"/{pcm,systemctl,sysctl} "$FAKE/bin"/*
+  mkdir -p "$BATS_TEST_TMPDIR/site/inventory" "$BATS_TEST_TMPDIR/site/ssh"
+  echo 'ssh-ed25519 AAAATEST site' > "$BATS_TEST_TMPDIR/site/ssh/authorized_keys"
+  cat > "$BATS_TEST_TMPDIR/site/inventory/hosts.yml" <<YML
+all:
+  vars: {site_slug: sg, site_domain: lab.internal, lan_cidr: 127.0.0.0/24, lan_gateway: 127.0.0.1, lan_dns: [127.0.0.1], automation_user: ansible}
+  hosts:
+    bp1: {target_ip: 127.0.0.1, os: raspios, ansible_connection: local}
+    node3: {target_ip: 127.0.0.103, os: debian, mac_address: "B0:41:6F:12:66:F1", install_disk: /dev/disk/by-id/nvme-X}
+    kvm1: {target_ip: 127.0.0.21, os: pikvm}
+YML
+  printf '{"name": "pxe", "kind": "pcm-netboot", "host": "bp1", "http_port": %s}\n' "$HTTP" > "$ENTRY/entry.json"
+  printf '{"name": "sg", "lan": {"cidr": "127.0.0.0/24"}}\n' > "$ENTRY/site.json"
+  export ANSIBLE_CONFIG="$ans/ansible.cfg" ANSIBLE_COLLECTIONS_PATH="$cols" PYTHONDONTWRITEBYTECODE=1 PYTHONWARNINGS=ignore
+  export _CIM_STATE="$BATS_TEST_TMPDIR/state"
+  local -a base=("$venv/bin/ansible-playbook" -i "$BATS_TEST_TMPDIR/site/inventory/hosts.yml" -e "ansible_python_interpreter=$venv/bin/python")
+  PLAY=("${base[@]}" "$CIM_LIB/kinds/pcm-netboot/playbook.yml" -e "entry_dir=$ENTRY" -e "secrets_dir=$BATS_TEST_TMPDIR/secrets"
+    -e "nb_linger_dir=$BATS_TEST_TMPDIR/linger" -e "nb_ipxe_sha256=$sha" -e nb_wait=1 -e "nb_tftp_port=$TFTP"
+    -e "{\"nb_dhcp_ports\": [$TFTP], \"nb_installer\": {\"linux\": \"$(printf linux | sha256sum | cut -d' ' -f1)\", \"initrd.gz\": \"$(printf initrd.gz | sha256sum | cut -d' ' -f1)\"}}"
+    -e "unprivileged_ports_proc=$FAKE/port_start" -e "unprivileged_ports_dropin=$FAKE/sysctl.d/60-cim-unprivileged-ports.conf"
+    -e "unprivileged_ports_sysctl=$HOME/.local/bin/sysctl" -e unprivileged_ports_become=false)
+  ARM=("${base[@]}" "$CIM_LIB/kinds/pcm-netboot/arm.yml" -e pxe_host=bp1 -e pxe_node=node3)
+}
+
+@test "pcm-netboot's play runs: plan changes nothing; apply serves iPXE, its script, the installer; beside pcm-dnsmasq's files; idempotent; verify" {
+  pcm_netboot_play
+  local www="$DATA/config/cim/www" rel
+  # a site whose DNS is pcm-dnsmasq's, running
+  mkdir -p "$DNSD" "$HOME/.config/anfs/tools/pcm/containers/dnsmasq"
+  echo 'listen-address=127.0.0.1' > "$DNSD/cim.conf"
+  echo 'DNSMASQ_DNS_PORT=53' > "$HOME/.config/anfs/tools/pcm/containers/dnsmasq/local.env"
+  touch "$FAKE/up-dnsmasq"
+  run "${PLAY[@]}" --check --diff </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  run yq -p=json -r '.lines[] | .[0] + " " + .[1]' "$ENTRY/plan.json"
+  [[ "$output" == *"~ pcm up netboot on bp1: not running"*"+ Debian "*" netboot linux, downloaded and checked"* ]] || { echo "$output"; false; }
+  [[ "$output" == *"~ dnsmasq.d/cim-pxe.conf: proxy DHCP in 127.0.0.0/24, for armed nodes alone; dnsmasq restarts, the DNS it serves away for that moment"* ]]
+  [ ! -e "$CIMD" ] && [ ! -e "$DNSD/cim-pxe.conf" ] && [ ! -e "$www" ] && [ ! -e "$FAKE/up-netboot" ] && [ "$(cat "$FAKE/port_start")" = 65535 ]
+  # apply
+  run "${PLAY[@]}" </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  rel="$(ls "$www/debian")"
+  [ "$(cat "$www/debian/$rel/linux" "$www/debian/$rel/initrd.gz")" = linuxinitrd.gz ]
+  cmp "$DATA/config/menus/secureboot-x86_64/snponly.efi" "$DATA/config/menus/cim/snponly.efi"
+  grep -qxF "chain --autofree http://127.0.0.1:$HTTP/cim/boot/\${mac:hexraw}.ipxe || exit 1" "$DATA/config/menus/cim/autoexec.ipxe"
+  grep -q "listen $HTTP;" "$DATA/config/nginx/site-confs/default" && grep -q '^nginx .*-s reload' "$FAKE/inside"
+  grep -qx "chown -R nbxyz:nbxyz $DATA/config/menus/cim" "$FAKE/inside"
+  grep -qx "NETBOOT_HTTP_PORT=$HTTP" "$HOME/.config/anfs/tools/pcm/containers/netboot/local.env"
+  [ "$(cat "$FAKE/port_start")" = "$TFTP" ]
+  grep -qx 'dhcp-range=127.0.0.0,proxy,255.255.255.0' "$DNSD/cim-pxe.conf" && grep -qx 'dhcp-ignore=tag:!cim-armed' "$DNSD/cim-pxe.conf"
+  ! grep -qE '^(listen-address|port|server|interface)' "$DNSD/cim-pxe.conf"
+  [ "$(grep -cE '^(down|up) dnsmasq$' "$FAKE/pcm-calls")" -eq 2 ]
+  # pcm-dnsmasq's own are as they were
+  [ "$(cat "$DNSD/cim.conf")" = 'listen-address=127.0.0.1' ] && [ "$(cat "$HOME/.config/anfs/tools/pcm/containers/dnsmasq/local.env")" = 'DNSMASQ_DNS_PORT=53' ]
+  grep -q "^ExecStart=.*pxe.py watch $CIMD$" "$HOME/.config/systemd/user/cim-pxe.service" && [ -f "$FAKE/active-cim-pxe.service" ]
+  [ "$(yq -p=json -r .url "$ENTRY/outputs.json")" = "http://127.0.0.1:$HTTP/cim" ]
+  # again: nothing to do, nothing restarted
+  : > "$FAKE/pcm-calls" && : > "$FAKE/systemctl-calls"
+  run "${PLAY[@]}" --check </dev/null
+  [ "$(yq -p=json -o=json -I0 '.lines' "$ENTRY/plan.json")" = '[]' ] || { cat "$ENTRY/plan.json"; false; }
+  run "${PLAY[@]}" </dev/null
+  [ "$status" -eq 0 ] && ! grep -qE '^(up|down|exec)' "$FAKE/pcm-calls" && ! grep -q restart "$FAKE/systemctl-calls"
+  run "${PLAY[@]}" -e cim_verify=true </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  flat
+  [[ "$FLAT" == *"PXE for armed nodes in 127.0.0.0/24, Debian $rel; no node is armed"* ]]
+  # what it serves changed by hand: verify says so, over TFTP
+  echo x >> "$DATA/config/menus/cim/snponly.efi"
+  run "${PLAY[@]}" -e cim_verify=true </dev/null
+  [ "$status" -ne 0 ]
+  flat
+  [[ "$FLAT" == *"tftp://127.0.0.1:$TFTP/cim/snponly.efi is not the iPXE cim pins"* ]] || { echo "$FLAT"; false; }
+}
+
+@test "pcm-netboot's play refuses: a host that runs no pcm, listen off the LAN or not the host's, a port held by another, another iPXE" {
+  pcm_netboot_play
+  printf '{"name": "pxe", "kind": "pcm-netboot", "host": "kvm1"}\n' > "$ENTRY/entry.json"
+  run "${PLAY[@]}" --check </dev/null
+  [ "$status" -ne 0 ]; flat
+  [[ "$FLAT" == *"host: kvm1 is not a host in hosts.yml with os raspios or debian"* ]]
+  printf '{"name": "pxe", "kind": "pcm-netboot", "host": "bp1", "listen": "10.40.0.1"}\n' > "$ENTRY/entry.json"
+  run "${PLAY[@]}" --check </dev/null
+  [ "$status" -ne 0 ]; flat
+  [[ "$FLAT" == *"listen: 10.40.0.1 must be the host's address in the site's LAN"* ]]
+  printf '{"name": "pxe", "kind": "pcm-netboot", "host": "bp1", "listen": "127.0.0.77", "http_port": %s}\n' "$HTTP" > "$ENTRY/entry.json"
+  run "${PLAY[@]}" --check </dev/null
+  [ "$status" -ne 0 ]; flat
+  [[ "$FLAT" == *"listen: 127.0.0.77 is not an address of the host"* ]]
+  printf '{"name": "pxe", "kind": "pcm-netboot", "host": "bp1", "http_port": %s}\n' "$HTTP" > "$ENTRY/entry.json"
+  mkdir -p "$FAKE/proc/net" "$FAKE/proc/1"
+  printf '  sl\n  1: 00000000:%04X 00000000:0000 07 00000000:00000000 00:00000000 00000000     0        0 111 2 0 0\n' "$TFTP" > "$FAKE/proc/net/udp"
+  printf 'Name:\ttftpd\nUid:\t0\t0\t0\t0\n' > "$FAKE/proc/1/status"
+  run "${PLAY[@]}" -e "nb_proc=$FAKE/proc" </dev/null
+  [ "$status" -ne 0 ]; flat
+  [[ "$FLAT" == *"0.0.0.0:$TFTP/udp is held by root (tftpd)"* ]] || { echo "$FLAT"; false; }
+  [ ! -e "$DNSD/cim-pxe.conf" ] && ! grep -q '^up' "$FAKE/pcm-calls"
+  echo other > "$DATA/config/menus/secureboot-x86_64/snponly.efi"
+  run "${PLAY[@]}" </dev/null
+  [ "$status" -ne 0 ]; flat
+  [[ "$FLAT" == *"not the iPXE cim pins (its sha256 differs)"* ]] || { echo "$FLAT"; false; }
+  [ ! -e "$DNSD/cim-pxe.conf" ]
+}
+
+@test "pcm-netboot arms a node for one install: its preseed, its boot script, its MAC alone; the preseed's fetch disarms it, as do --disarm and the time; not without its service" {
+  pcm_netboot_play
+  local boot="$DATA/config/cim/www/boot/b0416f1266f1.ipxe" cfg url
+  run "${PLAY[@]}" </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  rm "$FAKE/active-cim-pxe.service"
+  run "${ARM[@]}" </dev/null
+  [ "$status" -ne 0 ]; flat
+  [[ "$FLAT" == *"cim-pxe.service, which disarms a node once its install starts, is not running"* ]]
+  [ ! -e "$boot" ]
+  touch "$FAKE/active-cim-pxe.service"
+  : > "$FAKE/pcm-calls"
+  run "${ARM[@]}" </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  grep -qx 'b0:41:6f:12:66:f1,set:cim-armed' "$DNSD/cim-pxe.hosts"
+  grep -qx 'exec dnsmasq -- kill -HUP 1' "$FAKE/pcm-calls" && ! grep -q '^down' "$FAKE/pcm-calls"
+  grep -q '^kernel http://127.0.0.1:.*/linux priority=critical initrd=initrd.magic || exit 1$' "$boot"
+  cfg="$(ls "$DATA/config/cim/www/preseed"/*.cfg)"
+  grep -qx 'd-i netcfg/choose_interface select b0:41:6f:12:66:f1' "$cfg" && grep -q 'NOPASSWD: ALL' "$cfg"
+  [ -z "$(ls -d "${TMPDIR:-/tmp}"/cim-pxe-* 2>/dev/null)" ]
+  run "${PLAY[@]}" --check </dev/null
+  [[ "$(yq -p=json -r '.notes[0]' "$ENTRY/plan.json")" == "node3 is armed: its next network boot erases it"* ]]
+  # the kernel's fetch leaves it armed; the preseed's, whole, disarms it
+  url="$(sed -n 's/^initrd --name preseed.cfg \([^ ]*\) .*/\1/p' "$boot")"
+  fetch() { python3 -c 'import sys, urllib.request as u; sys.stdout.buffer.write(u.urlopen(sys.argv[1]).read())' "$1"; }
+  [ "$(fetch "$(awk '/^kernel/ {print $2}' "$boot")")" = linux ]
+  python3 -B "$CIMD/pxe.py" watch "$CIMD" --once
+  [ -e "$boot" ]
+  # one cut short (fewer bytes than the file) is not a fetch
+  printf 'x "GET /cim/preseed/%s HTTP/1.1" 200 10 "-"\n' "${cfg##*/}" >> "$DATA/config/log/nginx/cim.log"
+  python3 -B "$CIMD/pxe.py" watch "$CIMD" --once
+  [ -e "$boot" ]
+  fetch "$url" > "$BATS_TEST_TMPDIR/got" && cmp "$BATS_TEST_TMPDIR/got" "$cfg"
+  # the container away as it disarms: the offer is gone at once, and it goes on until it is done
+  touch "$FAKE/exec-fails"
+  python3 -B "$CIMD/pxe.py" watch "$CIMD" --once
+  ! grep -q set:cim-armed "$DNSD/cim-pxe.hosts" && [ -e "$boot" ]
+  rm "$FAKE/exec-fails"
+  run python3 -B "$CIMD/pxe.py" watch "$CIMD" --once
+  [ "$output" = 'node3 disarmed: its install started' ]
+  [ ! -e "$boot" ] && [ ! -e "$cfg" ] && [ "$(python3 -B "$CIMD/pxe.py" list "$CIMD")" = '[]' ]
+  # the same preseed again; disarmed by hand, twice
+  run "${ARM[@]}" </dev/null
+  [ "$status" -eq 0 ] && cmp "$BATS_TEST_TMPDIR/got" "$DATA"/config/cim/www/preseed/*.cfg
+  run "${ARM[@]}" -e pxe_disarm=true </dev/null
+  [ "$status" -eq 0 ] && [ ! -e "$boot" ] && ! grep -q set:cim-armed "$DNSD/cim-pxe.hosts"
+  run "${ARM[@]}" -e pxe_disarm=true </dev/null
+  [ "$status" -eq 0 ]
+  # its time up
+  python3 -B "$CIMD/pxe.py" arm "$CIMD" node3 B0:41:6F:12:66:F1 "$BATS_TEST_TMPDIR/got" --hours 0
+  run python3 -B "$CIMD/pxe.py" watch "$CIMD" --once
+  [ "$output" = 'node3 disarmed: its time was up' ] && [ ! -e "$boot" ]
+  # an arming that fails half way leaves nothing armed
+  touch "$FAKE/exec-fails"
+  run python3 -B "$CIMD/pxe.py" arm "$CIMD" node3 B0:41:6F:12:66:F1 "$BATS_TEST_TMPDIR/got"
+  [ "$status" -ne 0 ] && ! grep -q set:cim-armed "$DNSD/cim-pxe.hosts"
+}
+
 # The pcm-dnsmasq kind's filters, plain Python: the site's names, in order, the first of a name
 # winning; and cim.conf
 dnsmasq_filter() {

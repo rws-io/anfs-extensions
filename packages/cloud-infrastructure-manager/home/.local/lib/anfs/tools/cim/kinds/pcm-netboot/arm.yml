@@ -1,0 +1,81 @@
+# pcm-netboot, a node armed or disarmed for one unattended install over PXE: run by cim device
+# prepare, never by a plan or an apply. pxe_host (the entry's host), pxe_node, pxe_disarm.
+# The preseed is the media role's, the one Ventoy's media carry; pxe.py does the rest, and says
+# in what order and why (its boot script last, disarmed once the preseed is fetched).
+- name: A node's install over PXE
+  hosts: "{{ pxe_host }}"
+  gather_facts: false
+  vars:
+    pxe_disarm: false
+    nb_home: "{{ ansible_facts.env.HOME }}"
+    nb_pcm: "{{ nb_home }}/.local/bin/pcm"
+    nb_path: "{{ nb_home }}/.local/bin:{{ nb_home }}/.local/share/mise/shims:{{ ansible_facts.env.PATH }}"
+    nb_cim: "{{ (nb_show.stdout | from_json).data }}/cim"
+  tasks:
+    - name: Its account and paths
+      ansible.builtin.setup:
+        gather_subset: [min]
+
+    - name: Where pcm keeps netboot's data (pcm show netboot)
+      ansible.builtin.command:
+        argv: ["{{ nb_pcm }}", show, netboot, --json]
+      environment: {PATH: "{{ nb_path }}"}
+      register: nb_show
+      changed_when: false
+
+    - name: Disarm {{ pxe_node }}
+      ansible.builtin.command:
+        argv: [python3, -B, "{{ nb_cim }}/pxe.py", disarm, "{{ nb_cim }}", "{{ hostvars[pxe_node].mac_address }}"]
+      environment: {PATH: "{{ nb_path }}", XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts.user_uid }}"}
+      register: nb_disarmed
+      changed_when: nb_disarmed.stdout == 'disarmed'
+      when: pxe_disarm | bool
+
+    - name: Arm {{ pxe_node }}
+      when: not pxe_disarm | bool
+      block:
+        # nothing is armed that nothing would disarm
+        - name: The service that disarms it
+          ansible.builtin.command:
+            argv: [systemctl, --user, is-active, cim-pxe.service]
+          environment: {PATH: "{{ nb_path }}", XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts.user_uid }}"}
+          register: nb_watch
+          changed_when: false
+          failed_when: false
+
+        - name: It runs
+          ansible.builtin.assert:
+            that: nb_watch.stdout | trim == 'active'
+            fail_msg: >-
+              cim-pxe.service, which disarms a node once its install starts, is not running on
+              {{ inventory_hostname }}: nothing is armed without it (cim service apply the pcm-netboot entry)
+            quiet: true
+
+        - name: A private directory for the preseed
+          ansible.builtin.tempfile: {state: directory, prefix: cim-pxe-}
+          register: nb_tmp
+
+        - name: Its preseed
+          ansible.builtin.include_role:
+            name: media
+            tasks_from: preseed
+          vars:
+            media_preseed_for: ["{{ pxe_node }}"]
+            media_preseed_dir: "{{ nb_tmp.path }}"
+
+        - name: Armed, for one install
+          ansible.builtin.command:
+            argv: [python3, -B, "{{ nb_cim }}/pxe.py", arm, "{{ nb_cim }}", "{{ pxe_node }}",
+                   "{{ hostvars[pxe_node].mac_address }}", "{{ nb_tmp.path }}/{{ pxe_node }}.cfg"]
+          environment: {PATH: "{{ nb_path }}", XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts.user_uid }}"}
+          register: nb_armed
+
+        - name: Until when
+          ansible.builtin.debug:
+            msg: "{{ pxe_node }} is armed for one install, until {{ nb_armed.stdout }}"
+      always:
+        - name: The private directory, gone
+          ansible.builtin.file:
+            path: "{{ nb_tmp.path }}"
+            state: absent
+          when: nb_tmp.path is defined
