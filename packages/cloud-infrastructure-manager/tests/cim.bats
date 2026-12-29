@@ -6011,6 +6011,48 @@ YML
   [ "$status" -ne 0 ] && ! grep -q set:cim-armed "$DNSD/cim-pxe.hosts"
 }
 
+@test "a node's preseed wipes its disk: each old partition's start (an LVM label), the disk's two ends; another disk, or the wrong machine, untouched" {
+  pcm_netboot_play
+  local cmd r="$BATS_TEST_TMPDIR/root" nic
+  run "${PLAY[@]}" </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  run "${ARM[@]}" </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  grep -qx 'd-i hw-detect/load_firmware boolean false' "$DATA"/config/cim/www/preseed/*.cfg
+  # its early_command, for real, on files for disks: /sys and /dev under $r
+  cmd="$(sed -n 's|^d-i partman/early_command string ||p' "$DATA"/config/cim/www/preseed/*.cfg)"
+  [ -n "$cmd" ]
+  cmd="$(sed -E "s#/(sys/|dev/disk|dev/\\$)#$r/\\1#g; s#\\[ -b #[ -e #" <<< "$cmd")"
+  nic="$r/sys/class/net/enp1s0/address"
+  mkdir -p "$r/bin" "${nic%/*}" "$r/sys/block/nvme0n1" "$r/dev/disk/by-id"
+  printf '#!/bin/sh\nexec %s "$@" conv=notrunc\n' "$(command -v dd)" > "$r/bin/dd"
+  printf '#!/bin/sh\necho "${0##*/} $*" >> "%s/calls"\n' "$r" | tee "$r/bin/lvm" > "$r/bin/debconf-set"
+  chmod +x "$r/bin"/*
+  echo $((40 * 2048)) > "$r/sys/block/nvme0n1/size"
+  ln -s ../../nvme0n1 "$r/dev/disk/by-id/nvme-X"
+  for p in nvme0n1p1 nvme0n1p3; do mkdir "$r/sys/block/nvme0n1/$p"; echo 1 > "$r/sys/block/nvme0n1/$p/partition"; done
+  mkdir "$r/sys/block/nvme0n1/queue"
+  fill() { for f in nvme0n1 nvme0n1p1 nvme0n1p3 nvme1n1p1; do head -c $((40 * 1048576)) /dev/zero | tr '\0' L > "$r/dev/$f"; done; }
+  zeros() { [ "$(tail -c "+$(( $2 * 1048576 + 1 ))" "$1" | head -c $(( $3 * 1048576 )) | tr -d '\0' | wc -c)" -eq "$4" ]; }
+  fill
+  echo 02:00:00:00:00:01 > "$nic"
+  PATH="$r/bin:$PATH" run sh -c "$cmd"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"this machine is not node3"* ]]
+  zeros "$r/dev/nvme0n1" 0 40 $((40 * 1048576))
+  zeros "$r/dev/nvme0n1p3" 0 1 1048576
+  echo b0:41:6f:12:66:f1 > "$nic"
+  PATH="$r/bin:$PATH" run sh -c "$cmd"
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  zeros "$r/dev/nvme0n1p1" 0 1 0
+  zeros "$r/dev/nvme0n1p3" 0 1 0
+  zeros "$r/dev/nvme0n1p3" 1 1 1048576
+  zeros "$r/dev/nvme0n1" 0 16 0
+  zeros "$r/dev/nvme0n1" 24 16 0
+  zeros "$r/dev/nvme1n1p1" 0 1 1048576
+  grep -qx 'lvm vgchange -an' "$r/calls" && grep -qx "debconf-set partman-auto/disk $r/dev/nvme0n1" "$r/calls"
+}
+
 @test "device prepare over PXE: armed once its name is typed; --reboot checked first; --disarm; refused with no service, or one not applied" {
   ready_site
   kvm_stubs

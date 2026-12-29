@@ -6,6 +6,11 @@
 {% set keymap = h.install_keymap | default(media_install_keymap) %}
 {% set timezone = h.install_timezone | default(media_install_timezone) %}
 
+# A NIC whose firmware the installer lacks (Debian's netboot files carry none; a Realtek r8169 asks
+# for rtl_nic/*.fw and runs without it): go on, never wait for removable media. Firmware on the
+# installer's own media (Ventoy's ISO) is still loaded first.
+d-i hw-detect/load_firmware boolean false
+
 # The network: the NIC with {{ media_host }}'s MAC. netcfg takes a MAC for choose_interface and
 # matches it when it runs, once the drivers are loaded (Ventoy's preseed, file=, loads before
 # they are: no test of /sys/class/net here would see it). A second NIC with a link (a storage
@@ -52,11 +57,13 @@ d-i clock-setup/ntp boolean true
 #   is here (checked now, not at the preseed's load: the NIC drivers are loaded by this point)
 # - a /dev/disk/by-id/ name is the safe kind (a /dev/sdX name can be the Ventoy drive on another
 #   boot): resolved here, once the disks are detected, and the install stops if it is not there
-# Then the disk is wiped of what was on it: its volume groups deactivated, its first and last
-# 16 MiB zeroed (the partition tables, GPT's backup at the end too). partman then sees an empty
+# Then the disk is wiped of what was on it: its volume groups deactivated, the first MiB of each of
+# its partitions zeroed (LVM's label is there, not at the disk's start: left, the old volume group
+# is back as soon as a new partition begins at the same place), then the disk's first and last
+# 16 MiB (the partition tables, GPT's backup at the end too). partman then sees an empty
 # disk: removing an old install's LVM (a Proxmox's thin pool) can fail halfway, and partman then
 # drops its automatic partitioning ("No root file system is defined"). Only after the guards.
-d-i partman/early_command string grep -qix '{{ h.mac_address | lower }}' /sys/class/net/*/address || { echo "this machine is not {{ media_host }} ({{ h.mac_address }}): wrong template, nothing erased"; exit 1; }; d="$(readlink -f '{{ h.install_disk }}')"; [ -b "$d" ] || { echo "{{ media_host }}: no disk {{ h.install_disk }}"; exit 1; }; lvm vgchange -an >/dev/null 2>&1 || true; n="${d##*/}"; s="$(cat /sys/block/$n/size)"; dd if=/dev/zero of="$d" bs=1M count=16 2>/dev/null; dd if=/dev/zero of="$d" bs=512 seek=$((s - 32768)) count=32768 2>/dev/null; sync; debconf-set partman-auto/disk "$d"; debconf-set grub-installer/bootdev "$d"
+d-i partman/early_command string grep -qix '{{ h.mac_address | lower }}' /sys/class/net/*/address || { echo "this machine is not {{ media_host }} ({{ h.mac_address }}): wrong template, nothing erased"; exit 1; }; d="$(readlink -f '{{ h.install_disk }}')"; [ -b "$d" ] || { echo "{{ media_host }}: no disk {{ h.install_disk }}"; exit 1; }; lvm vgchange -an >/dev/null 2>&1 || true; n="${d##*/}"; s="$(cat /sys/block/$n/size)"; for p in /sys/block/$n/$n*; do [ ! -e "$p/partition" ] || dd if=/dev/zero of="/dev/${p##*/}" bs=1M count=1 2>/dev/null; done; dd if=/dev/zero of="$d" bs=1M count=16 2>/dev/null; dd if=/dev/zero of="$d" bs=512 seek=$((s - 32768)) count=32768 2>/dev/null; sync; debconf-set partman-auto/disk "$d"; debconf-set grub-installer/bootdev "$d"
 d-i partman-auto/method string regular
 d-i partman-auto/choose_recipe select atomic
 d-i partman-lvm/device_remove_lvm boolean true
