@@ -39,7 +39,9 @@
 #
 # The gate: a layer is applied only while every entry of the layer below is ok by its record
 # (cim_gate). It runs no check (that is test); an empty layer below blocks too, but for an
-# empty network under the services, which stand on the cluster then (cim_layer_below).
+# empty network under the services, which stand on the cluster then (cim_layer_below). A
+# pcm-netboot service stands on its host alone (cim_gate_pxe): it installs the nodes the cluster
+# and the network are made of, so it comes before them.
 
 # shellcheck disable=SC2034 # its globals are the library's and the commands' (cim.sh)
 CIM_LAYERS="hosts cluster network services"
@@ -346,9 +348,34 @@ cim_layer_ok() {
   [[ -z "$GATE_BLOCKERS" ]]
 }
 
-# The gate before applying <layer>: the layer below ok, or exit 75 with what blocks it
+# Whether <layer>'s <names> are the site's PXE and nothing else (pcm-netboot services): their gate
+# is their hosts, not the layer below
+cim_gate_pxe() {
+  local layer="$1" name
+  shift
+  [[ "$layer" == services ]] && (( $# > 0 )) || return 1
+  for name in "$@"; do [[ "$(cim_entry_kind services "$name")" == pcm-netboot ]] || return 1; done
+}
+
+# The PXE services' gate: each one's host declared, and ok by its record; or exit 75
+cim_gate_pxe_hosts() {
+  local name host
+  for name in "$@"; do
+    host="$(cim_entry_get services "$name" .host)"
+    # no host, or not one of the site's: the kind's own refusal says so better
+    [[ -n "$host" ]] && cim_hosts_declared "$host" || continue
+    cim_entry_stage hosts "$host"
+    [[ "$STATUS" == ok ]] || {
+      cim_event blocked services "" below=hosts blocked_by="$host"
+      anfs_fail 75 "service $name is not applied: $host, which it runs on, is $STATUS: $NEXT"
+    }
+  done
+}
+
+# The gate before applying <layer>'s <names>: the layer below ok, or exit 75 with what blocks it
 cim_gate() {
   local below line
+  if cim_gate_pxe "$@"; then cim_gate_pxe_hosts "${@:2}"; return 0; fi
   cim_layer_below "$1"
   below="$REPLY"
   [[ -n "$below" ]] || return 0

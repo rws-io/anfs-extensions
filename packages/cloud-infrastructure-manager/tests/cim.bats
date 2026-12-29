@@ -4451,6 +4451,38 @@ YML
   [[ "$output" == *"services is not applied: network, below it, is not all ok"* && "$output" == *"network router pending"* ]]
 }
 
+@test "the gate: a pcm-netboot service, alone, stands on its host: applied with no node, cluster or network; another service with it is gated" {
+  nas_site
+  cat > "$SITES/sg/network.yml" <<'YML'
+router: {kind: vyos, image: {file_id: "local:import/v.qcow2"}, members: {vyos1: {node: node2}}}
+YML
+  yq -i '.pxe = {"kind": "pcm-netboot", "host": "node3"}' "$SITES/sg/services.yml"
+  rm -f "$(STATE_SG)/entries/hosts/"*.state "$(STATE_SG)/entries/cluster/"*.state
+  # its host not applied: refused, naming it
+  run "$CIM" service apply pxe -y
+  [ "$status" -eq 75 ]
+  [[ "$output" == *"service pxe is not applied: node3, which it runs on, is"* ]]
+  # its host ok, everything else not: past the gate, its play run
+  ok_record hosts node3
+  rm -f "$HOME/ansible-run"
+  run "$CIM" service apply pxe -y
+  [[ "$output" != *"is not applied"* ]] || { echo "$output"; false; }
+  grep -q 'kinds/pcm-netboot/playbook.yml' "$HOME/ansible-run" || { echo "$output"; false; }
+  printf '{"lines": [["+", "a line of the plan"]], "notes": []}\n' > "$BATS_TEST_TMPDIR/plan.json"
+  export STUB_PLAY_PLAN="$BATS_TEST_TMPDIR/plan.json"
+  run "$CIM" service plan pxe
+  [[ "$output" == *"a line of the plan"* && "$output" != *"services is blocked"* ]] || { echo "$output"; false; }
+  run "$CIM" service plan nas
+  [[ "$output" == *"services is blocked: network"* ]] || { echo "$output"; false; }
+  # not with another service, and not for another service
+  for names in "pxe nas" nas ""; do
+    # shellcheck disable=SC2086 # words
+    run "$CIM" service apply $names -y
+    [ "$status" -eq 75 ]
+    [[ "$output" == *"services is not applied: network, below it, is not all ok"* ]] || { echo "$names: $output"; false; }
+  done
+}
+
 # --- Telemetry: the site's receiver, and the signals each layer emits to it (sh/telemetry.sh) ----
 
 # SG with pcm's telemetry on node2 (pcm-telemetry) as its service, on the cluster (network.yml
