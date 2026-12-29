@@ -132,9 +132,9 @@ cim_tofu_vars() {
   case "$3" in
     site)
       if [[ "$layer" == network ]]; then
-        cim_site_json | TELEMETRY="$(cim_telemetry_json)" yq -p=json -o=json -I=2 \
+        cim_site_json | TELEMETRY="$(cim_telemetry_json)" FAILOVER="$(cim_failover_nodes_json)" yq -p=json -o=json -I=2 \
           '{"site": (. + {"telemetry": (strenv(TELEMETRY) | from_json | with_entries(select(.key == "address" or .key == "vl_http_port"))
-            | select(.address != null and .address != "") // {})})}'
+            | select(.address != null and .address != "") // {}), "failover_nodes": (strenv(FAILOVER) | from_json)})}'
       else
         cim_site_json | yq -o=json -I=2 '{"site": .}'
       fi ;;

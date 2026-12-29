@@ -21,6 +21,8 @@ variable "site" {
     automation_user = string
     authorized_keys = list(string) # the site's keys: "ssh-ed25519 AAAA... comment"
     hosts           = map(string)  # name => target_ip, for naming a host instead of an address
+    # The nodes HA may start a VM on (cluster.yml's members, while it declares replication)
+    failover_nodes = optional(list(string), [])
     # The guests' disks: all.yml's guest_datastore; "" is local-zfs (a ZFS node: replication, HA)
     datastore = optional(string, "")
     # The site's telemetry (cim_telemetry_json): an address is node_exporter and journal-upload

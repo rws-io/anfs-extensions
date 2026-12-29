@@ -20,6 +20,8 @@ variable "site" {
     automation_user = string
     authorized_keys = list(string) # the site's keys: "ssh-ed25519 AAAA... comment"
     hosts           = map(string)  # name => target_ip, for naming a host instead of an address
+    # The nodes HA may start a VM on (cluster.yml's members, while it declares replication)
+    failover_nodes = optional(list(string), [])
   })
 }
 

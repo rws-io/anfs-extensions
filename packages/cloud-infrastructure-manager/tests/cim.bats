@@ -3133,6 +3133,15 @@ router_wd() {
   # what a VM of the network sends to, alone: the receiver's other ports are not the router's
   [ "$(yq -o=json -I0 '.site.telemetry' "$wd/site.auto.tfvars.json")" = '{"address":"bp1","vl_http_port":9428}' ]
   [ "$(yq -r '.entry.image.path' "$wd/entry.auto.tfvars.json")" = "~/r.qcow2" ]
+  # the nodes HA may start it on: the members, while the cluster replicates its guests
+  [ "$(yq -o=json -I0 '.site.failover_nodes' "$wd/site.auto.tfvars.json")" = '[]' ]
+  printf 'name: c\nmembers: [pve1, pve2]\n' > "$SITES/sg/cluster.yml"
+  render network router
+  [ "$(yq -o=json -I0 '.site.failover_nodes' "$wd/site.auto.tfvars.json")" = '[]' ]
+  yq -i '.replication = {"schedule": "*/5"}' "$SITES/sg/cluster.yml"
+  render network router
+  [ "$(yq -o=json -I0 '.site.failover_nodes' "$wd/site.auto.tfvars.json")" = '["pve1","pve2"]' ]
+  rm "$SITES/sg/cluster.yml"
   # none declared: the kind's default; no telemetry: {}
   yq -i 'del(.guest_datastore)' "$SITES/sg/inventory/group_vars/all.yml"
   printf '{}\n' > "$SITES/sg/services.yml"

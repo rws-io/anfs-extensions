@@ -23,6 +23,12 @@ variable "node" {
   type        = string
 }
 
+variable "failover_nodes" {
+  description = "The nodes the cluster may start it on when its own is lost (HA): each gets its cloud-init files too, which Proxmox does not replicate"
+  type        = list(string)
+  default     = []
+}
+
 variable "vm_id" {
   description = "Its VM ID"
   type        = number
@@ -122,6 +128,29 @@ resource "proxmox_virtual_environment_file" "network_data" {
   }
 }
 
+# The same files on the nodes HA may start it on: a VM whose snippet is not on its node does not
+# start (rws-ycyj). Written by the apply that changes them, so none is ever an older one.
+locals {
+  snippets = merge(
+    { "user-data" = var.cloud_init.user_data },
+    var.cloud_init.network_data == null ? {} : { "network-config" = var.cloud_init.network_data },
+  )
+  copies = { for c in setproduct(setsubtract(var.failover_nodes, [var.node]), keys(local.snippets)) :
+  "${c[0]}/${c[1]}" => { node = c[0], file = c[1] } }
+}
+
+resource "proxmox_virtual_environment_file" "copy" {
+  for_each     = local.copies
+  content_type = "snippets"
+  datastore_id = var.cloud_init.snippets_datastore
+  node_name    = each.value.node
+
+  source_raw {
+    data      = local.snippets[each.value.file]
+    file_name = "${var.name}-${each.value.file}.yaml"
+  }
+}
+
 resource "proxmox_virtual_environment_vm" "this" {
   name        = var.name
   node_name   = var.node
@@ -177,7 +206,7 @@ resource "proxmox_virtual_environment_vm" "this" {
   }
 
   initialization {
-    datastore_id      = var.cloud_init.datastore
+    datastore_id         = var.cloud_init.datastore
     user_data_file_id    = proxmox_virtual_environment_file.user_data.id
     network_data_file_id = var.cloud_init.network_data == null ? null : proxmox_virtual_environment_file.network_data[0].id
 
@@ -195,7 +224,12 @@ resource "proxmox_virtual_environment_vm" "this" {
   lifecycle {
     # Its configuration is its user-data: a new one is a new VM
     replace_triggered_by = [proxmox_virtual_environment_file.user_data]
+    # Where it runs is HA's to say after a failover: neither moved back nor rebuilt for it. Another
+    # node declared still rebuilds it there: its user-data is a file on that node (above)
+    ignore_changes = [node_name]
   }
+
+  depends_on = [proxmox_virtual_environment_file.copy]
 }
 
 output "vm_id" {
@@ -204,6 +238,11 @@ output "vm_id" {
 
 output "node" {
   value = var.node
+}
+
+output "snippet_copies" {
+  description = "Where else its cloud-init files are: <node>/<file>"
+  value       = sort(keys(local.copies))
 }
 
 output "mac_addresses" {

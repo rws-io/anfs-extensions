@@ -313,10 +313,11 @@ module "member" {
   source   = "../modules/cloud-vm"
   for_each = local.s.members
 
-  name        = each.key
-  node        = each.value.node
-  vm_id       = local.vm_id[each.key]
-  description = "${local.s.description}. Managed by cim (${var.site.name}/${local.s.name}): rebuilt, never edited"
+  name           = each.key
+  node           = each.value.node
+  failover_nodes = var.site.failover_nodes
+  vm_id          = local.vm_id[each.key]
+  description    = "${local.s.description}. Managed by cim (${var.site.name}/${local.s.name}): rebuilt, never edited"
   # cim (the module's) is what the cluster layer replicates and puts under HA
   tags   = ["router", local.s.name]
   cores  = local.s.cores

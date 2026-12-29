@@ -37,3 +37,8 @@ output "commands" {
   description = "Each member's configuration, as the set commands in its user-data"
   value       = local.commands
 }
+
+output "snippet_copies" {
+  description = "Each member's cloud-init files on the nodes HA may start it on: <node>/<file>"
+  value       = { for n, m in module.member : n => m.snippet_copies }
+}

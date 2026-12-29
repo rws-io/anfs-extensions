@@ -15,6 +15,13 @@ cim_cluster_members() {
   yq -r '(.members // [])[]' "$SITE_CLUSTER" 2>/dev/null || true
 }
 
+# The nodes HA may start a guest on, as JSON: the members, while cluster.yml declares replication
+# (HA is only for a replicated guest); else []
+cim_failover_nodes_json() {
+  [[ -f "$SITE_CLUSTER" ]] || { echo '[]'; return 0; }
+  yq -o=json -I=0 'select(.replication // false) | .members // []' "$SITE_CLUSTER" 2>/dev/null | grep . || echo '[]'
+}
+
 # cluster.yml's links, in corosync's order (link0 first), one per line: compute when it names none
 cim_cluster_links() {
   [[ -f "$SITE_CLUSTER" ]] || return 0

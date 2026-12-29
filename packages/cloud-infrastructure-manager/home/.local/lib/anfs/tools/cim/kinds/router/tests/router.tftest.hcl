@@ -32,6 +32,7 @@ variables {
     authorized_keys = ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEXAMPLEKEYexamplekeyEXAMPLEKEYexample cim-sg"]
     hosts           = { bp1 = "172.31.1.11" }
     telemetry       = { address = "172.31.1.11", vl_http_port = 9428 }
+    failover_nodes  = ["node1", "node2", "node3"]
   }
   entry = {
     name  = "edge"
@@ -179,6 +180,10 @@ run "pair" {
     condition     = strcontains(output.user_data.router1, sha256(output.network_config.router1)) && strcontains(output.user_data.router1, "router-amd64-171ab4a72356b26d.qcow2")
     error_message = "the network-config's hash and the image are in the user-data: a change to either rebuilds"
   }
+  assert {
+    condition     = jsonencode(output.snippet_copies) == jsonencode({ router1 = ["node2/network-config", "node2/user-data", "node3/network-config", "node3/user-data"], router2 = ["node1/network-config", "node1/user-data", "node3/network-config", "node3/user-data"] })
+    error_message = "both cloud-init files on every other node HA may start it on"
+  }
 }
 
 # The lab: one router, its image uploaded from the site host, no telemetry, no legs
@@ -242,6 +247,10 @@ run "one_router" {
   assert {
     condition     = yamldecode(output.user_data.router1).fqdn == "router1.lab.internal"
     error_message = "its name in the site's domain"
+  }
+  assert {
+    condition     = length(output.snippet_copies.router1) == 0
+    error_message = "no replication: its files are on its own node alone"
   }
 }
 

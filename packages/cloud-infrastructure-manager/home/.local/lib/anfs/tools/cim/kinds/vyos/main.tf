@@ -187,6 +187,7 @@ module "member" {
 
   name        = each.key
   node        = each.value.node
+  failover_nodes = var.site.failover_nodes
   vm_id       = local.vm_id[each.key]
   description = "${local.s.description}. Managed by cim (${var.site.name}/${local.s.name}): rebuilt, never edited"
   tags        = ["router", local.s.name]

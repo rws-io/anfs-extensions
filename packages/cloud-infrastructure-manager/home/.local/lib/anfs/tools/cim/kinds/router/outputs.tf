@@ -63,3 +63,8 @@ output "user_data" {
   description = "Each member's cloud-init user-data, whole"
   value       = local.user_data
 }
+
+output "snippet_copies" {
+  description = "Each member's cloud-init files on the nodes HA may start it on: <node>/<file>"
+  value       = { for n, m in module.member : n => m.snippet_copies }
+}
