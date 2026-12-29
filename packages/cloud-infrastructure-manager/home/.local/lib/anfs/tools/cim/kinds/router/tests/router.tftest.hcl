@@ -2,7 +2,7 @@
 # addresses, MACs, VM IDs, network-config, nftables, keepalived and cloud-init) from SG's IP plan
 # and the lab's, without a cluster.
 #
-#   cd lib/cim/kinds/router && tofu init -backend=false && tofu test
+#   cd lib/anfs/tools/cim/kinds/router && tofu init -backend=false && tofu test
 
 mock_provider "proxmox" {
   mock_resource "proxmox_virtual_environment_file" {

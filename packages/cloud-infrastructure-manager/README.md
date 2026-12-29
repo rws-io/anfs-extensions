@@ -37,13 +37,13 @@ exposed .150-.199); `--ip-blocks node=10-19,backplane=1-9` changes or adds the r
 DHCP pool. After `site new`, edit `ip_blocks` by hand before defining the devices it is for; a
 host defined already keeps its `target_ip` (edit that in `hosts.yml`, then `cim host apply`).
 
-**A kind that is a playbook**: `lib/cim/kinds/<kind>/playbook.yml` instead of an OpenTofu module,
+**A kind that is a playbook**: `lib/anfs/tools/cim/kinds/<kind>/playbook.yml` instead of an OpenTofu module,
 for what has no provider (the NAS's API). Its run directory is `runs/<layer>/<entry>/` (`entry.json`,
 `site.json`, `plan.json`, `outputs.json`) and its secrets `secrets/<layer>/<entry>/` (0700), both in
 the site's state; it needs no `ANFS_CIM_PROXMOX_API_TOKEN` (it reaches the cluster through the site's
-key), and `destroy` refuses it. `truenas`: `lib/cim/kinds/truenas/README.md`.
+key), and `destroy` refuses it. `truenas`: `lib/anfs/tools/cim/kinds/truenas/README.md`.
 
-**The router** is network.yml's `kind: router` (`lib/cim/kinds/router/`, anfs-p6yf): stack's
+**The router** is network.yml's `kind: router` (`lib/anfs/tools/cim/kinds/router/`, anfs-p6yf): stack's
 `router` image (Debian 13: nftables, keepalived, FRR, dnsmasq, WireGuard; `pmm image export -c
 router`) as one VM or a VRRP pair on the LAN's routing block (`.41`, `.42`, the shared `.40`), the
 guests' gateway. vyos's entry shape: `members`, `nat`, `legs`, plus `firewall`, `dnsmasq`,

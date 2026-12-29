@@ -25,7 +25,7 @@
 # A host's fingerprint: everything its apply converges it from, so a change to any of it marks
 # the host changed. Its entry in hosts.yml; the group_vars its groups read (all, its role's, its
 # os's, storage_network for a node or a nas: zz-groups.yml's) and its host_vars; cim's plays
-# and roles (lib/cim/ansible: which of them reach a host is the plays' to say, so all of them
+# and roles (lib/anfs/tools/cim/ansible: which of them reach a host is the plays' to say, so all of them
 # count); and, for a Debian host, where its telemetry agents send (services.yml's receiver:
 # cim_telemetry_host_fp) and the shares it mounts (cim_nfs_mounts_host_fp). Not cim's version:
 # an upgrade that leaves the plays as they were changes no host. One that changes them marks every host changed, and a host plan that finds
@@ -69,7 +69,7 @@ cim_vars_files() {
   done < <(find "$1" -type f \( -name '*.yml' -o -name '*.yaml' \) | sort)
 }
 
-# cim's plays and roles, hashed (lib/cim/ansible: every playbook, role, template and filter)
+# cim's plays and roles, hashed (lib/anfs/tools/cim/ansible: every playbook, role, template and filter)
 cim_plays_fp() {
   local d="$ANFS_CIM_LIB_HOME/ansible"
   [[ -d "$d" ]] || { echo none; return 0; }

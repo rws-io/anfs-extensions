@@ -1,4 +1,4 @@
-# cim: a network or service entry whose kind is a playbook (lib/cim/kinds/<kind>/playbook.yml),
+# cim: a network or service entry whose kind is a playbook (lib/anfs/tools/cim/kinds/<kind>/playbook.yml),
 # not an OpenTofu module: what has no provider, such as a NAS reached through its own API. Its
 # run directory, $SITE_STATE/runs/<layer>/<entry>/ (a plan's in the site's cache,
 # $SITE_CACHE/runs/<layer>/<entry>/: a plan changes nothing in the state), is made again before

@@ -140,9 +140,11 @@
     tel_password: "{{ hostvars['localhost'].tel_password }}"
     tel_token: "{{ hostvars['localhost'].tel_token }}"
     tel_home: "{{ ansible_facts.env.HOME }}"
-    tel_config: "{{ ansible_facts.env.XDG_CONFIG_HOME | default(tel_home ~ '/.config', true) }}/pcm/containers/telemetry"
-    tel_volumes: "{{ ansible_facts.env.XDG_DATA_HOME | default(tel_home ~ '/.local/share', true) }}/pcm/volumes"
-    tel_scrape: "{{ tel_volumes }}/telemetry/scrape.d/cim-{{ tel.site.name }}.yml"
+    tel_config: "{{ ansible_facts.env.XDG_CONFIG_HOME | default(tel_home ~ '/.config', true) }}/anfs/tools/pcm/containers/telemetry"
+    # the container's data, its volume (pcm show's data: in the organisation that runs it, or
+    # ANFS_PCM_VOLUMES_DIR's tree), what its definition's ${ANFS_PCM_VOLUMES_DIR}/telemetry names
+    tel_data: "{{ (tel_show.stdout | from_json).data }}"
+    tel_scrape: "{{ tel_data }}/scrape.d/cim-{{ tel.site.name }}.yml"
     tel_pcm: "{{ tel_home }}/.local/bin/pcm"
     tel_path: "{{ tel_home }}/.local/bin:{{ tel_home }}/.local/share/mise/shims:{{ ansible_facts.env.PATH }}"
     tel_services: [tempo, victoriametrics, victorialogs, otel-collector, grafana]
@@ -162,7 +164,7 @@
          else ([{'key': 'GRAFANA_SOCKET', 'value': 'false'}] if tel.grafana.declared else []) }}
     tel_env: "{{ tel_env_base + tel_env_socket }}"
     # Grafana on its socket (telemetry 0.8.0, grafana-socket.true.yml): the path telemetry gives it
-    tel_sock: "{{ tel_volumes }}/telemetry/grafana-run/grafana.sock"
+    tel_sock: "{{ tel_data }}/grafana-run/grafana.sock"
     tel_serve_file: "{{ ansible_facts.env.XDG_CONFIG_HOME | default(tel_home ~ '/.config', true) }}/tailscale/serve.yml"
     tel_serve_port: 443
     tel_serve_target: "unix:{{ tel_sock }}"
@@ -220,6 +222,14 @@
           {{ inventory_hostname }}: pcm's telemetry {{ 'is not defined (anfs/telemetry, in the source anfs/extensions: anfs source pull anfs/extensions)'
           if tel_def.rc != 0 else 'is ' ~ (tel_def_manifest.content | b64decode | from_yaml).version ~ ', and cim needs 0.4.0 or later (anfs source pull anfs/extensions)' }}
         quiet: true
+
+    - name: Where pcm keeps its data (pcm show telemetry)
+      ansible.builtin.command:
+        argv: ["{{ tel_pcm }}", show, telemetry, --json]
+      environment: {PATH: "{{ tel_path }}"}
+      register: tel_show
+      changed_when: false
+      check_mode: false
 
     - name: The resource against the one last brought up (anfs-fmeta)
       ansible.builtin.include_role:

@@ -1,7 +1,7 @@
 # tofu test, offline: the provider is mocked, so this checks what the router is made of (its
 # addresses, MACs, VM IDs and set commands) from SG's IP plan, without a cluster.
 #
-#   cd lib/cim/kinds/vyos && tofu init -backend=false && tofu test
+#   cd lib/anfs/tools/cim/kinds/vyos && tofu init -backend=false && tofu test
 
 mock_provider "proxmox" {
   mock_resource "proxmox_virtual_environment_file" {

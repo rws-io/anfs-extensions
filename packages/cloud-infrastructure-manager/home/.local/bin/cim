@@ -133,7 +133,7 @@ says. Recorded: a failed check is the entry's STATUS until an apply or a test pa
   --example "cim test"
 cli_cmd kinds "What network.yml and services.yml entries can be
 
-Each kind is a directory of cim's (lib/cim/kinds/<kind>/): an OpenTofu module, whose
+Each kind is a directory of cim's (lib/anfs/tools/cim/kinds/<kind>/): an OpenTofu module, whose
 variables.tf says what an entry of it holds, or a playbook (playbook.yml, its header the same:
 truenas, a NAS through its API). --json adds the directory." \
   --table "KIND:kind DESCRIPTION:description :dir" \

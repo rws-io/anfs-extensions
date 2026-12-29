@@ -84,7 +84,7 @@ refuses: serve cannot reach a socket inside podman machine). What changes, on th
 
 ```sh
 podman unshare python3 "$(pcm path telemetry)/dashboards/check" --quiet \
-  --socket ~/.local/share/anfs/tools/pcm/volumes/telemetry/grafana-run/grafana.sock \
+  --socket "$(pcm show telemetry --json | yq -p=json -r .data)/grafana-run/grafana.sock" \
   --token-file ~/.local/state/anfs/tools/cim/sites/<site>/secrets/services/telemetry/grafana-token
 ```
 

@@ -1,6 +1,6 @@
 # cim: the network's and the services' entries, and the kinds they name. Each is a top-level key
 # of the site's network.yml or services.yml, `<name>: {kind: <kind>, ...}`, naming a kind cim
-# ships (lib/cim/kinds/<kind>/). A kind is made by OpenTofu (its variables.tf, the inputs: tofu.sh)
+# ships (lib/anfs/tools/cim/kinds/<kind>/). A kind is made by OpenTofu (its variables.tf, the inputs: tofu.sh)
 # or by Ansible (its playbook.yml: play.sh), its engine. A site without the file has none.
 # Each entry is its own: rendered, fingerprinted and recorded on its own, so editing one changes
 # only its STATUS. Sourced by cim.sh; functions only.
@@ -41,7 +41,7 @@ cim_entry_get() {
 # An entry's kind, "" when it names none
 cim_entry_kind() { cim_entry_get "$1" "$2" .kind; }
 
-# The kinds cim ships: each directory of lib/cim/kinds with a variables.tf or a playbook.yml, one
+# The kinds cim ships: each directory of lib/anfs/tools/cim/kinds with a variables.tf or a playbook.yml, one
 # per line
 cim_kinds() {
   local d

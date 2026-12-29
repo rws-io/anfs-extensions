@@ -95,9 +95,11 @@
   vars:
     dns: "{{ hostvars['localhost'].dns }}"
     dns_home: "{{ ansible_facts.env.HOME }}"
-    dns_config: "{{ ansible_facts.env.XDG_CONFIG_HOME | default(dns_home ~ '/.config', true) }}/pcm/containers/dnsmasq"
-    dns_volumes: "{{ ansible_facts.env.XDG_DATA_HOME | default(dns_home ~ '/.local/share', true) }}/pcm/volumes"
-    dns_conf_dir: "{{ dns_volumes }}/dnsmasq/dnsmasq.d"
+    dns_config: "{{ ansible_facts.env.XDG_CONFIG_HOME | default(dns_home ~ '/.config', true) }}/anfs/tools/pcm/containers/dnsmasq"
+    # the container's data, its volume (pcm show's data: in the organisation that runs it, or
+    # ANFS_PCM_VOLUMES_DIR's tree), what its definition's ${ANFS_PCM_VOLUMES_DIR}/dnsmasq names
+    dns_data: "{{ (dns_show.stdout | from_json).data }}"
+    dns_conf_dir: "{{ dns_data }}/dnsmasq.d"
     dns_pcm: "{{ dns_home }}/.local/bin/pcm"
     dns_path: "{{ dns_home }}/.local/bin:{{ dns_home }}/.local/share/mise/shims:{{ ansible_facts.env.PATH }}"
     dns_look: "{{ dns.mode != 'apply' }}"
@@ -153,6 +155,14 @@
       vars:
         dns_def_version: >-
           {{ (((dns_def_manifest.content | default('') | b64decode | from_yaml) or {}).version | default('0', true)) | string }}
+
+    - name: Where pcm keeps its data (pcm show dnsmasq)
+      ansible.builtin.command:
+        argv: ["{{ dns_pcm }}", show, dnsmasq, --json]
+      environment: {PATH: "{{ dns_path }}"}
+      register: dns_show
+      changed_when: false
+      check_mode: false
 
     - name: The resource against the one last brought up (anfs-fmeta)
       ansible.builtin.include_role:

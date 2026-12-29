@@ -2,7 +2,7 @@
 # cim — offline: a temp HOME, sites in a temp ANFS_CIM_SITES_DIR, keys made with the real ssh-keygen,
 # the sites' agents in the test's own _CIM_RUNTIME_DIR, and stand-ins for what reaches a machine:
 # ssh, the Ansible venv's ansible-playbook, OpenTofu (through a mise stand-in), pikvm, sudo. The
-# kinds' own tests are tofu test (lib/cim/kinds/*/tests).
+# kinds' own tests are tofu test (lib/anfs/tools/cim/kinds/*/tests).
 #
 #   bats packages/cloud-infrastructure-manager/tests </dev/null
 
@@ -1614,7 +1614,7 @@ SH
   [[ "$output" == *'$ ansible-playbook -i '* && "$output" == *"enroll.yml -l kvm1,nas1"* ]]
   args="$(grep '^ARG ' "$HOME/ansible-run" | cut -c5- | paste -sd' ')"
   [[ "$args" == "-i $SITES/sg/inventory -i $XDG_STATE_HOME/anfs/tools/cim/sites/sg/discovered.yml "*"/ansible/playbooks/enroll.yml -l kvm1,nas1" ]]
-  grep -q "^ENV ANSIBLE_CONFIG=.*/lib/cim/ansible/ansible.cfg" "$HOME/ansible-run"
+  grep -q "^ENV ANSIBLE_CONFIG=.*/lib/anfs/tools/cim/ansible/ansible.cfg" "$HOME/ansible-run"
   grep -q "^ENV ANSIBLE_COLLECTIONS_PATH=$XDG_DATA_HOME/anfs/tools/cim/collections" "$HOME/ansible-run"
   # kvm1 passed: a host; nas1 did not: still a device
   grep -q '^enrolled [0-9]* [0-9a-f]\{16\}$' "$(STATE_SG)/entries/hosts/kvm1.state"
@@ -2027,7 +2027,7 @@ YAML
   [[ "$output" != *"Updated:"* ]]                                   # never updated: left out
   [[ "$output" == *"Record file: ~/.local/state/anfs/tools/cim/sites/sg/entries/hosts/node2.state"* && "$output" == *"  - enrolled "*" ago: test"* ]]
   [[ "$output" == *"Log: ~/.local/state/anfs/tools/cim/sites/sg/logs/hosts/node2.log (cim host log node2)"* ]]
-  [[ "$output" == *"_CIM_STATE=~/.local/state/anfs/tools/cim/sites/sg ANSIBLE_CONFIG="*"/lib/cim/ansible/ansible.cfg"* ]]
+  [[ "$output" == *"_CIM_STATE=~/.local/state/anfs/tools/cim/sites/sg ANSIBLE_CONFIG="*"/lib/anfs/tools/cim/ansible/ansible.cfg"* ]]
   [[ "$output" == *"ANSIBLE_COLLECTIONS_PATH=~/.local/share/anfs/tools/cim/collections ~/.local/share/anfs/tools/cim/venv/bin/ansible-playbook"* ]]
   [[ "$output" == *"-i ~/sites/sg/inventory -i ~/.local/state/anfs/tools/cim/sites/sg/discovered.yml "*"/playbooks/site.yml -l node2"* ]]
   run env -u _ANFS_TABLE "$CIM" host show node2 --json
@@ -2370,7 +2370,7 @@ EOF
   STUB_RC=2 run "$CIM" host apply node2 -y
   [ "$status" -eq 2 ]
   [ "$(grep '^ARG ' "$HOME/ansible-run" | tail -2 | cut -c5- | paste -sd' ')" = "-l node2" ]
-  log="$(ls "$XDG_STATE_HOME"/cim/sites/sg/logs/runs/*-apply-hosts-node2.log)"
+  log="$(ls "$XDG_STATE_HOME"/anfs/tools/cim/sites/sg/logs/runs/*-apply-hosts-node2.log)"
   grep -q '^\$ ansible-playbook ' "$log"
   grep -q 'PLAY RECAP stub' "$log"
   grep -q '^# exit 2$' "$log"
@@ -3057,7 +3057,7 @@ router_wd() {
   yq -i '.guest_datastore = "tank-vm"' "$SITES/sg/inventory/group_vars/all.yml"
   render network router
   local wd="$(STATE_SG)/tofu/network/router"
-  grep -q 'source = ".*lib/cim/kinds/router"' "$wd/main.tf"
+  grep -q 'source = ".*lib/anfs/tools/cim/kinds/router"' "$wd/main.tf"
   [ "$(yq -r '.site.datastore' "$wd/site.auto.tfvars.json")" = tank-vm ]
   # what a VM of the network sends to, alone: the receiver's other ports are not the router's
   [ "$(yq -o=json -I0 '.site.telemetry' "$wd/site.auto.tfvars.json")" = '{"address":"bp1","vl_http_port":9428}' ]
@@ -3187,7 +3187,7 @@ router_wd() {
   render network router
   local wd="$(STATE_SG)/tofu/network/router"
   grep -q 'backend "local" {}' "$wd/main.tf"
-  grep -q 'source = ".*lib/cim/kinds/vyos"' "$wd/main.tf"
+  grep -q 'source = ".*lib/anfs/tools/cim/kinds/vyos"' "$wd/main.tf"
   grep -q "path = \"$wd/terraform.tfstate\"" "$wd/backend.hcl"
   [ "$(yq -r '.site.hosts.kvm1' "$wd/site.auto.tfvars.json")" = 172.31.1.21 ]
   [ "$(yq -r '.site.authorized_keys[0]' "$wd/site.auto.tfvars.json")" = "$(cat "$SITES/sg/ssh/authorized_keys" | grep -v '^#' | head -1)" ]
@@ -5254,6 +5254,8 @@ pcm_telemetry_play() {
   [[ -x "$venv/bin/ansible-playbook" ]] || skip "no cim venv at $venv (cim setup, or CIM_TEST_VENV)"
   ans="$CIM_LIB/ansible"
   FAKE="$BATS_TEST_TMPDIR/fake" ENTRY="$BATS_TEST_TMPDIR/entry"
+  # where pcm keeps the container's data (pcm show's data: the organisation's, local here)
+  DATA="$HOME/.local/share/anfs/organizations/local/containers/telemetry/volumes/telemetry"
   mkdir -p "$FAKE/def" "$ENTRY" "$HOME/.local/bin" "$BATS_TEST_TMPDIR/linger" "$BATS_TEST_TMPDIR/secrets"
   chmod 700 "$BATS_TEST_TMPDIR/secrets"
   touch "$BATS_TEST_TMPDIR/linger/$(id -un)"
@@ -5263,12 +5265,13 @@ pcm_telemetry_play() {
   local i
   for i in $(seq 100); do [ -f "$FAKE/port" ] && break; sleep 0.1; done
   [ -f "$FAKE/port" ] || { echo "the fake telemetry did not start"; false; }
-  # pcm: path, ps --json (all five once up), up, exec (Grafana's password reset from local.env)
+  # pcm: path, show --json (its data), ps --json (all five once up), up, exec (Grafana's password reset from local.env)
   cat > "$HOME/.local/bin/pcm" <<SH
 #!/usr/bin/env bash
 echo "\$*" >> "$FAKE/pcm-calls"
 case "\$1" in
   path) echo "$FAKE/def" ;;
+  show) echo '{"container":"anfs/telemetry","data":"$DATA"}' ;;
   ps) if [ -f "$FAKE/up" ]; then echo '[{"service":"tempo"},{"service":"victoriametrics"},{"service":"victorialogs"},{"service":"otel-collector"},{"service":"grafana"}]'; else echo '[]'; fi ;;
   up) touch "$FAKE/up" ;;
   exec) sed -n 's/^GRAFANA_ADMIN_PASSWORD=//p' "$HOME/.config/anfs/tools/pcm/containers/telemetry/local.env" > "$FAKE/grafana-password" ;;
@@ -5298,7 +5301,7 @@ YML
 
 @test "pcm-telemetry's play runs: local.env, the scrape file, pcm up, Grafana's password; idempotent; verify wants data from every host" {
   pcm_telemetry_play
-  local env="$HOME/.config/anfs/tools/pcm/containers/telemetry/local.env" scrape="$HOME/.local/share/anfs/tools/pcm/volumes/telemetry/scrape.d/cim-sg.yml"
+  local env="$HOME/.config/anfs/tools/pcm/containers/telemetry/local.env" scrape="$DATA/scrape.d/cim-sg.yml"
   printf 'MY_OWN=kept\nVM_RETENTION=1d\n' > "$BATS_TEST_TMPDIR/person.env"
   mkdir -p "${env%/*}" && cp "$BATS_TEST_TMPDIR/person.env" "$env"
   # plan: what it would do, nothing done, no secret made
@@ -5369,7 +5372,7 @@ YML
 
 @test "pcm-telemetry's play: a router's members (lan_agents) are scraped, and verify wants their node_* and logs" {
   pcm_telemetry_play
-  local scrape="$HOME/.local/share/anfs/tools/pcm/volumes/telemetry/scrape.d/cim-sg.yml"
+  local scrape="$DATA/scrape.d/cim-sg.yml"
   printf '{"name": "sg", "hosts": {"node2": "127.0.0.1", "pve1": "10.40.0.11"}, "lan_agents": [{"name": "router1", "address": "172.31.1.41", "port": 9100, "entry": "network/router"}]}\n' > "$ENTRY/site.json"
   run "${PLAY[@]}" --check </dev/null
   [ "$status" -eq 0 ] || { echo "$output"; false; }
@@ -5428,6 +5431,7 @@ SH
 echo "\$*" >> "$FAKE/pcm-calls"
 case "\$1" in
   path) echo "$FAKE/def" ;;
+  show) echo '{"container":"anfs/telemetry","data":"$DATA"}' ;;
   ps) if [ -f "$FAKE/up" ]; then echo '[{"service":"tempo"},{"service":"victoriametrics"},{"service":"victorialogs"},{"service":"otel-collector"},{"service":"grafana"}]'; else echo '[]'; fi ;;
   up) touch "$FAKE/up" ;;
   exec) while [ "\$1" != -- ]; do shift; done; shift
@@ -5588,22 +5592,25 @@ pcm_openbao_play() {
   [[ -x "$venv/bin/ansible-playbook" ]] || skip "no cim venv at $venv (cim setup, or CIM_TEST_VENV)"
   ans="$CIM_LIB/ansible"
   FAKE="$BATS_TEST_TMPDIR/fake" ENTRY="$BATS_TEST_TMPDIR/entry" SNAPS="$BATS_TEST_TMPDIR/nas/snapshots"
+  # where pcm keeps the container's data (pcm show's data: the organisation's, local here)
+  DATA="$HOME/.local/share/anfs/organizations/local/containers/openbao/volumes/openbao"
   mkdir -p "$FAKE/def" "$ENTRY" "$SNAPS" "$HOME/.local/bin" "$BATS_TEST_TMPDIR/linger" "$BATS_TEST_TMPDIR/secrets" \
-    "$HOME/.local/share/anfs/tools/pcm/volumes/openbao/state/tls"
+    "$DATA/state/tls"
   chmod 700 "$BATS_TEST_TMPDIR/secrets"
   touch "$BATS_TEST_TMPDIR/linger/$(id -un)"
-  cp "$BATS_TEST_DIRNAME/fixtures/openbao-tls/ca.pem" "$HOME/.local/share/anfs/tools/pcm/volumes/openbao/state/tls/ca.pem"
+  cp "$BATS_TEST_DIRNAME/fixtures/openbao-tls/ca.pem" "$DATA/state/tls/ca.pem"
   python3 -B "$BATS_TEST_DIRNAME/fake-openbao.py" "$FAKE" >/dev/null 2>&1 3>&- &
   FAKE_PID=$!
   local i
   for i in $(seq 100); do [ -f "$FAKE/port" ] && break; sleep 0.1; done
   [ -f "$FAKE/port" ] || { echo "the fake openbao did not start"; false; }
-  # pcm: path, ps --json (both once up), up, run (the drill: $FAKE/drill-rc)
+  # pcm: path, show --json (its data), ps --json (both once up), up, run (the drill: $FAKE/drill-rc)
   cat > "$HOME/.local/bin/pcm" <<SH
 #!/usr/bin/env bash
 echo "\$*" >> "$FAKE/pcm-calls"
 case "\$1" in
   path) echo "$FAKE/def" ;;
+  show) echo '{"container":"anfs/openbao","data":"$DATA"}' ;;
   ps) if [ -f "$FAKE/up" ]; then echo '[{"service":"server"},{"service":"snapshots"}]'; else echo '[]'; fi ;;
   up) touch "$FAKE/up" ;;
   run) rc=\$(cat "$FAKE/drill-rc" 2>/dev/null || echo 0)
@@ -5662,7 +5669,7 @@ YML
   grep -qx 'up openbao' "$FAKE/pcm-calls" && [ -f "$FAKE/restart-enabled" ]
   grep -qx 'GET /v1/sys/health' "$FAKE/calls"
   [ "$(yq -p=json -r '.address + " " + .snapshots' "$ENTRY/outputs.json")" = "https://127.0.0.1:$port $SNAPS" ]
-  [[ "$(yq -p=json -r '.ca_cert' "$ENTRY/outputs.json")" == */pcm/volumes/openbao/state/tls/ca.pem ]]
+  [ "$(yq -p=json -r '.ca_cert' "$ENTRY/outputs.json")" = "$DATA/state/tls/ca.pem" ]
   # again: nothing to do
   : > "$FAKE/pcm-calls"
   run "${PLAY[@]}" --check </dev/null
@@ -5857,7 +5864,9 @@ pcm_dnsmasq_play() {
   [[ -x "$venv/bin/ansible-playbook" ]] || skip "no cim venv at $venv (cim setup, or CIM_TEST_VENV)"
   ans="$CIM_LIB/ansible"
   FAKE="$BATS_TEST_TMPDIR/fake" ENTRY="$BATS_TEST_TMPDIR/entry"
-  CONF="${XDG_DATA_HOME:-$HOME/.local/share}/anfs/tools/pcm/volumes/dnsmasq/dnsmasq.d/cim.conf"
+  # where pcm keeps the container's data (pcm show's data: the organisation's, local here)
+  DATA="$HOME/.local/share/anfs/organizations/local/containers/dnsmasq/volumes/dnsmasq"
+  CONF="$DATA/dnsmasq.d/cim.conf"
   mkdir -p "$FAKE/def" "$FAKE/sysctl.d" "$ENTRY" "$HOME/.local/bin" "$BATS_TEST_TMPDIR/linger" "$BATS_TEST_TMPDIR/secrets"
   chmod 700 "$BATS_TEST_TMPDIR/secrets"
   touch "$BATS_TEST_TMPDIR/linger/$(id -un)"
@@ -5868,12 +5877,13 @@ pcm_dnsmasq_play() {
   for i in $(seq 100); do [ -f "$FAKE/port" ] && break; sleep 0.1; done
   [ -f "$FAKE/port" ] || { echo "the fake dnsmasq did not start"; false; }
   PORT="$(cat "$FAKE/port")"
-  # pcm: path, ps --json (once up), up, down
+  # pcm: path, show --json (its data), ps --json (once up), up, down
   cat > "$HOME/.local/bin/pcm" <<SH
 #!/usr/bin/env bash
 echo "\$*" >> "$FAKE/pcm-calls"
 case "\$1" in
   path) echo "$FAKE/def" ;;
+  show) echo '{"container":"anfs/dnsmasq","data":"$DATA"}' ;;
   ps) if [ -f "$FAKE/up" ]; then echo '[{"service":"dnsmasq"}]'; else echo '[]'; fi ;;
   up) touch "$FAKE/up" ;;
   down) rm -f "$FAKE/up" ;;
@@ -6152,7 +6162,7 @@ while True:
 # why. Directories alone (site_files gives them without a time): a file in one is cim's, as the
 # run directories a plan used to make there were.
 plan_tofu_owns() {
-  local s="${XDG_STATE_HOME#"$HOME"/}/cim/sites/sg/tofu"
+  local s="${XDG_STATE_HOME#"$HOME"/}/anfs/tools/cim/sites/sg/tofu"
   local lock="tofu's state lock: tofu's own, made by every plan of an entry whose state is local to lock its state file in, and left (its .terraform.tfstate.lock.info, and the empty state it made, removed when it unlocks)"
   printf '%s\t%s\n' \
     "$s"                     "$lock" \

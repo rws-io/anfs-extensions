@@ -83,9 +83,11 @@
   vars:
     obo: "{{ hostvars['localhost'].obo }}"
     obo_home: "{{ ansible_facts.env.HOME }}"
-    obo_config: "{{ ansible_facts.env.XDG_CONFIG_HOME | default(obo_home ~ '/.config', true) }}/pcm/containers/openbao"
-    obo_volumes: "{{ ansible_facts.env.XDG_DATA_HOME | default(obo_home ~ '/.local/share', true) }}/pcm/volumes"
-    obo_ca: "{{ obo_volumes }}/openbao/state/tls/ca.pem"
+    obo_config: "{{ ansible_facts.env.XDG_CONFIG_HOME | default(obo_home ~ '/.config', true) }}/anfs/tools/pcm/containers/openbao"
+    # the container's data, its volume (pcm show's data: in the organisation that runs it, or
+    # ANFS_PCM_VOLUMES_DIR's tree), what its definition's ${ANFS_PCM_VOLUMES_DIR}/openbao names
+    obo_data: "{{ (obo_show.stdout | from_json).data }}"
+    obo_ca: "{{ obo_data }}/state/tls/ca.pem"
     obo_pcm: "{{ obo_home }}/.local/bin/pcm"
     obo_path: "{{ obo_home }}/.local/bin:{{ obo_home }}/.local/share/mise/shims:{{ ansible_facts.env.PATH }}"
     obo_services: [server, snapshots]
@@ -130,6 +132,14 @@
           {{ inventory_hostname }}: pcm's openbao is not defined (anfs/openbao, in the source anfs/extensions:
           anfs source pull anfs/extensions)
         quiet: true
+
+    - name: Where pcm keeps its data (pcm show openbao)
+      ansible.builtin.command:
+        argv: ["{{ obo_pcm }}", show, openbao, --json]
+      environment: {PATH: "{{ obo_path }}"}
+      register: obo_show
+      changed_when: false
+      check_mode: false
 
     - name: The resource against the one last brought up (anfs-fmeta)
       ansible.builtin.include_role:
@@ -273,7 +283,7 @@
              if obo_ps.rc == 0 else []) | list }}
         obo_settings_changed: "{{ obo_env_set is changed }}"
         obo_nfs: "{{ obo_snaps_fstype in ['nfs', 'nfs4'] }}"
-        obo_published: {ca_cert: "{{ obo_ca }}", root_token_file: "{{ obo_volumes }}/openbao/state/root-token"}
+        obo_published: {ca_cert: "{{ obo_ca }}", root_token_file: "{{ obo_data }}/state/root-token"}
 
     - name: pcm up openbao
       ansible.builtin.command:

@@ -3,7 +3,7 @@
 #
 #   ANFS_CIM_LIB_HOME="${ANFS_CIM_LIB_HOME:-$HOME/.local/lib/anfs/tools/cim}"
 #   [[ -f "$ANFS_CIM_LIB_HOME/sh/cim.sh" ]] || { echo "ctm: anfs/cloud-infrastructure-manager is not installed" >&2; exit 69; }
-#   source "$ANFS_CIM_LIB_HOME/sh/cim.sh"                     # sources the rest of lib/cim/sh/
+#   source "$ANFS_CIM_LIB_HOME/sh/cim.sh"                     # sources the rest of lib/anfs/tools/cim/sh/
 #
 # Functions only, each prefixed cim_, and a few constants: sourcing it runs nothing, reads no
 # file and never declares a command (cim's commands are in sh/cmd/, which only bin/cim sources).
