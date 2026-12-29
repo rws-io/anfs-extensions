@@ -608,7 +608,7 @@ class Run:
         if not users:
             self.todo("+", f"user {m['name']} (uid {m['uid']}, group {m['name']}; no password, nologin)",
                       lambda: self.rpc.call("user.create", {
-                          "username": m["name"], "uid": m["uid"], "full_name": f"cim: {m['name']}, an NFS share's writer",
+                          "username": m["name"], "uid": m["uid"], "full_name": f"{m['name']} NFS share writer (cim)",
                           "group": group_id(), "group_create": False, "password_disabled": True,
                           "shell": "/usr/sbin/nologin", "home": "/var/empty", "smb": False}))
         else:

@@ -211,9 +211,8 @@ cim_tofu_run() {
   else
     TF_IN_AUTOMATION=1 TF_PLUGIN_CACHE_DIR="$CIM_PLUGINS" \
       anfs_run_masked PROXMOX_VE_API_TOKEN PROXMOX_VE_API_SECRET -- \
-      "${TOFU[@]}" -chdir="$WD" "$@" 2>&1 | tee >(sed -E 's/\x1b\[[0-9;]*[A-Za-z]//g' >> "$log") >&"$(cim_out_fd)"
+      "${TOFU[@]}" -chdir="$WD" "$@" 2>&1 | cim_log_tee "$log"
     rc=${PIPESTATUS[0]}
-    wait "$!" 2>/dev/null || true
   fi
   set -e
   printf '# exit %s\n' "$rc" >> "$log"

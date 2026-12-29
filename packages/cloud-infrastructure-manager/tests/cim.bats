@@ -1929,6 +1929,26 @@ YAML
 
 # --- Hosts -----------------------------------------------------------------------------------
 
+@test "a run is recorded once its log is written: a slow log writer loses no apply" {
+  ready_site
+  enrolled kvm1
+  export STUB_SSH_OK=172.31.1.21
+  stub_recap "kvm1 : ok=3 changed=1 unreachable=0 failed=0"
+  # the writer (sed, taking the colours out) starts late, as on a loaded machine
+  mkdir -p "$BATS_TEST_TMPDIR/slow"
+  printf '#!/usr/bin/env bash\n[[ "$*" != *"x1b"* ]] || sleep 1.5\nexec %q "$@"\n' "$(command -v sed)" > "$BATS_TEST_TMPDIR/slow/sed"
+  chmod +x "$BATS_TEST_TMPDIR/slow/sed"
+  PATH="$BATS_TEST_TMPDIR/slow:$PATH" run "$CIM" host apply kvm1 -y
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [[ "$output" == *"host kvm1"*applied* ]] || { echo "$output"; false; }
+  grep -q '^applied ' "$(STATE_SG)/entries/hosts/kvm1.state"
+  # the log's last line is its own, after the run's
+  [[ "$(tail -n1 "$(ls "$(STATE_SG)"/logs/runs/*apply-hosts*.log | tail -n1)")" == "# exit 0" ]]
+  # OpenTofu's runs write theirs the same way
+  grep -q '| cim_log_tee "$log"' "$CIM_LIB/sh/tofu.sh"
+  [ "$(grep -rl 'tee >(' "$CIM_LIB/sh")" = "$CIM_LIB/sh/logs.sh" ]
+}
+
 @test "host ls: the enrolled alone; enrolled, then ok by an apply, changed, failed, missing; NEXT the command" {
   ready_site
   printf 'automation_user: ansible\n' >> "$SITES/sg/inventory/group_vars/all.yml"

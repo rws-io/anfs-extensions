@@ -180,6 +180,8 @@ def call(session, method, params):
         r = match(s["users"], p[0])
     elif method == "user.create":
         a = p[0]
+        if ":" in a.get("full_name", ""):   # as 27.0.1 does: the name goes into passwd
+            raise Err("[EINVAL] user_create.full_name: The ':' character is not allowed.")
         grp = [g for g in s["groups"] if g["id"] == a.get("group")]
         if not grp:
             raise Err(f"[ENOENT] group id {a.get('group')} does not exist")

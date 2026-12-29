@@ -51,6 +51,15 @@ cim_host_log_event() {
   printf -- '-- %s · %s · %s\n' "$(date '+%F %T')" "$(cim_log_command)" "$2" >> "$f"
 }
 
+# A run's output, on stdin: shown as it comes, and written to <log> with its colours taken out. It
+# returns once the log is written, as what is recorded of a run is read from there: the writer is
+# waited for here, in the shell that started it (in the pipeline's own, $! is not the writer's).
+# Usage: <command> 2>&1 | cim_log_tee <log>
+cim_log_tee() {
+  tee >(sed -E 's/\x1b\[[0-9;]*[A-Za-z]//g' >> "$1") >&"$(cim_out_fd)"
+  wait "$!" 2>/dev/null || true
+}
+
 # Each declared host a run's PLAY RECAP names gets the run's section in its log: what the run
 # log says of it alone; a plan's run (_CIM_PLANNING) none, its log is the plan's (in the cache).
 # Usage: cim_host_logs_split <run log> <plan: true|false>
