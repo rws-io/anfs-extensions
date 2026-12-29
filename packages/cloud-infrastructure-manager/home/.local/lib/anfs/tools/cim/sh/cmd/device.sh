@@ -201,26 +201,72 @@ cmd_device_define() {
   anfs_next "cim device list"
 }
 
-# A node's OS, from the boot media: its preseed made (media.yml), then the operator boots it from
-# the KVM's drive. Erases the node's install_disk, so a typed confirmation (the host's name), -y
-# or not. Usage: cim_node_prepare <host> <erase: true|false>
+# The site's PXE service (services.yml's pcm-netboot entry), into REPLY; "" when it declares none
+cim_site_pxe() {
+  local name
+  REPLY=""
+  [[ -f "$SITE_SERVICES" ]] || return 0
+  while IFS= read -r name; do
+    [[ "$(cim_entry_kind services "$name")" == pcm-netboot ]] || continue
+    REPLY="$name"
+    return 0
+  done < <(cim_entry_names services)
+}
+
+# Run the PXE service's arm.yml: <entry> <node> <true: disarm it>
+cim_pxe_play() {
+  cim_playbook "$ANFS_CIM_LIB_HOME/kinds/pcm-netboot/arm.yml" pxe \
+    -e "pxe_host=$(cim_entry_get services "$1" .host)" -e "pxe_node=$2" -e "pxe_disarm=$3"
+}
+
+# On a node that answers ssh, bootnext.sh as root: <check: the PXE entry of its NIC | go: boot it
+# once, now> <node>. As the automation account of a host, else as the bootstrap user; at its
+# address now. Its output into REPLY; returns its status (255: no ssh)
+cim_node_bootnext() {
+  local what="$1" host="$2" mac addr user rc=0
+  mac="$(HOST="$host" cim_yq '.all.hosts[strenv(HOST)].mac_address' "$SITE_INV/hosts.yml")"
+  addr="${CURRENT[$host]:-$(HOST="$host" cim_yq '.all.hosts[strenv(HOST)].target_ip' "$SITE_INV/hosts.yml")}"
+  user="$(cim_bootstrap_user)"
+  ! cim_is_host "$host" || user="$(cim_ssh_user node "")"
+  # shellcheck disable=SC2086,SC2029 # ANFS_PIKVM_SSH_OPTS is words; the MAC is expanded here
+  REPLY="$(cim_agent_start
+    ssh $ANFS_PIKVM_SSH_OPTS "$user@$addr" \
+      "if [ \"\$(id -u)\" = 0 ]; then sh -s '$mac' $what; else sudo -n sh -s '$mac' $what; fi" \
+      2>&1 < "$ANFS_CIM_LIB_HOME/kinds/pcm-netboot/bootnext.sh")" || rc=$?
+  return "$rc"
+}
+
+# A node's OS, unattended: over PXE when the site has that service (<pxe>, its entry), else from the
+# boot media (its preseed made, media.yml; then the operator boots it from the KVM's drive).
+# Erases the node's install_disk, so a typed confirmation (the host's name), -y or not.
+# Usage: cim_node_prepare <host> <erase: true|false> <pxe entry, or ""> <reboot: true|false>
 cim_node_prepare() {
-  local host="$1" erase="$2" disk target ans
+  local host="$1" erase="$2" pxe="$3" reboot="$4" disk target ans boot=""
   disk="$(HOST="$host" cim_yq '.all.hosts[strenv(HOST)].install_disk' "$SITE_INV/hosts.yml")"
   [[ -n "$disk" ]] || anfs_fail 75 "$host has no install_disk yet: cim device define $host -i (the disk its install takes, all of it)"
   target="$(HOST="$host" cim_yq '.all.hosts[strenv(HOST)].target_ip' "$SITE_INV/hosts.yml")"
-  cim_site_kvm
+  if [[ -z "$pxe" ]]; then
+    cim_site_kvm
+  else
+    cim_record_get services "$pxe" applied
+    [[ -n "$REPLY" ]] || anfs_fail 75 "the site's PXE (service $pxe) is not applied yet: cim service apply $pxe"
+    if $reboot; then
+      cim_node_bootnext check "$host" \
+        || anfs_fail 75 "$host cannot be rebooted into PXE from here: ${REPLY:-no ssh to it}. Without --reboot, boot it from the network yourself"
+      boot="$REPLY"
+    fi
+  fi
   echo "$host $($erase && echo "is to be prepared again" || echo "is to be prepared"): Debian, unattended, onto $disk, at $target. ALL OF $disk IS ERASED." >&2
+  ! $reboot || echo "$host reboots now, once from the network ($boot)." >&2
   [[ -t 0 ]] || anfs_fail 77 "$host's install erases $disk: you confirm it by typing its name, which needs a terminal"
   printf 'Type %s to erase %s and install Debian on it: ' "$host" "$disk" >&2
   read -r ans || true
   [[ "$ans" == "$host" ]] || anfs_die "not confirmed: nothing done"
-  if $erase; then
-    # a host no more until it is enrolled again; its old host key goes (the install makes a new one)
-    cim_record_forget hosts "$host"
-    cim_agent_paths
-    [[ ! -f "$CIM_AGENT_DIR/known_hosts" ]] || ssh-keygen -q -f "$CIM_AGENT_DIR/known_hosts" -R "$target" >/dev/null 2>&1 || true
+  if [[ -n "$pxe" ]]; then
+    cim_node_prepare_pxe "$host" "$erase" "$pxe" "$reboot" "$disk" "$target"
+    return
   fi
+  ! $erase || cim_node_forget "$host" "$target"
   _CIM_BECOME=true cim_playbook media media \
     || anfs_die "the boot media is not ready (above): fix that, then cim device prepare $host again"
   cim_host_log_event "$host" "prepared$($erase && echo ", erasing it (its record forgotten)"): its preseed is on the boot media, for $disk at $target; the boot steps printed"
@@ -238,23 +284,74 @@ The boot media has $host's preseed. Now, with $KVM cabled to $host:
 EOT
 }
 
+# A host no more until it is enrolled again; its old host key goes (the install makes a new one)
+cim_node_forget() {
+  cim_record_forget hosts "$1"
+  cim_agent_paths
+  [[ ! -f "$CIM_AGENT_DIR/known_hosts" ]] || ssh-keygen -q -f "$CIM_AGENT_DIR/known_hosts" -R "$2" >/dev/null 2>&1 || true
+}
+
+# cim_node_prepare's over PXE, confirmed already: the node armed for one install, then (reboot)
+# booted from the network once
+cim_node_prepare_pxe() {
+  local host="$1" erase="$2" pxe="$3" reboot="$4" disk="$5" target="$6"
+  cim_pxe_play "$pxe" "$host" false \
+    || anfs_die "$host is not armed (above): fix that, then cim device prepare $host again"
+  if $reboot && ! cim_node_bootnext go "$host"; then
+    cim_pxe_play "$pxe" "$host" true >/dev/null 2>&1 \
+      || anfs_die "$host did not take the reboot (${REPLY:-no ssh to it}) and is still armed: cim device prepare $host --disarm"
+    anfs_die "$host did not take the reboot (${REPLY:-no ssh to it}): disarmed again, nothing erased"
+  fi
+  # only now: the reboot went to it as the host it was
+  ! $erase || cim_node_forget "$host" "$target"
+  cim_host_log_event "$host" "prepared$($erase && echo ", erasing it (its record forgotten)"): armed for one install over PXE, onto $disk at $target$($reboot && echo "; rebooted into it")"
+  if $reboot; then
+    echo "$host is rebooting into its install." >&2
+  else
+    cat >&2 <<EOT
+$host is armed for one install, for 2 hours. Boot it from the network now, once: its boot menu's
+IPv4 PXE entry, for the NIC with its MAC. No menu, nothing to type.
+EOT
+  fi
+  cat >&2 <<EOT
+The install runs unattended and reboots into Debian, at $target, with the site's keys. It is
+disarmed as soon as the install starts, so every boot after that goes to its disk. Then:
+
+  cim device discover
+  cim device enroll $host
+
+To call it off before it boots: cim device prepare $host --disarm
+EOT
+}
+
 cmd_device_prepare() {
-  local host="$1" erase="${CLI_OPT[erase]:-false}" role
+  local host="$1" erase="${CLI_OPT[erase]:-false}" disarm="${CLI_OPT[disarm]:-false}" reboot="${CLI_OPT[reboot]:-false}" role pxe
+  ! $disarm || { ! $erase && ! $reboot; } || cli_usage_err "--disarm takes neither --erase nor --reboot"
   cim_require_yq
   cim_site
   cim_site_lock
   cim_hosts_check "" "$host"
   role="$(HOST="$host" cim_yq '.all.hosts[strenv(HOST)].role' "$SITE_INV/hosts.yml")"
-  [[ "$role" == node ]] || cli_usage_err "prepare is a node's (an unattended Debian, from the boot media): $host is a $role"
+  [[ "$role" == node ]] || cli_usage_err "prepare is a node's (an unattended Debian, over PXE or from the boot media): $host is a $role"
   [[ -n "$(HOST="$host" cim_yq '.all.hosts[strenv(HOST)].mac_address' "$SITE_INV/hosts.yml")" ]] \
     || anfs_die "$host has no MAC yet: cim device define <its MAC> $host"
+  cim_site_pxe
+  pxe="$REPLY"
+  [[ -n "$pxe" ]] || { ! $disarm && ! $reboot; } \
+    || anfs_fail 75 "$SITE_NAME has no PXE service, which --disarm and --reboot are for: a pcm-netboot entry in services.yml (cim kinds)"
   cim_ansible_ready
+  if $disarm; then
+    cim_pxe_play "$pxe" "$host" true || anfs_die "$host may still be armed (above)"
+    cim_host_log_event "$host" "disarmed: PXE does not install it"
+    anfs_item "$host" disarmed "PXE does not install it"
+    return
+  fi
   cim_discover_ensure
   cim_current_load
   if cim_is_host "$host" || cim_node_prepared "$host"; then
     $erase || anfs_fail 73 "$host is prepared already ($(cim_is_host "$host" && echo "a host" || echo "at its target, taking the site's key")): --erase prepares it again, erasing it"
   fi
-  cim_node_prepare "$host" "$erase"
+  cim_node_prepare "$host" "$erase" "$pxe" "$reboot"
 }
 
 # A node installed already (by hand, by pmm, by another tool), taken as it is: nothing erased,

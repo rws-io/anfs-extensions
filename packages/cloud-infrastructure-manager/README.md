@@ -194,6 +194,14 @@ plan that holds anything the confirmed plan did not (the state moved since) stop
 there, nothing of it applied, the entry `failed`, and says what (`cim network plan <entry>` shows
 the plan now). After each member, its address is waited for on ssh before the next is touched.
 
+**Installing a node** (`cim device prepare <node>`): an unattended Debian onto its `install_disk`,
+confirmed by typing its name. With a `pcm-netboot` entry in `services.yml` it goes over PXE: the
+node is armed for one install (its MAC alone is answered), boots from the network with no menu,
+and is disarmed as its install starts, so a reboot goes to its disk; `--reboot` does that network
+boot from here, once, on a node that answers ssh, and `--disarm` calls it off
+(`kinds/pcm-netboot/README.md`). Without one, its preseed goes to the boot media, which the PiKVM
+presents (Ventoy). The preseed is the same one either way (`roles/media/tasks/preseed.yml`).
+
 **Adopting a node installed already** (by hand, by pmm, a cluster that runs already): `cim
 device adopt <node>…` takes it as it is. Nothing is erased or reinstalled and it needs no
 `install_disk` (`device list` offers `adopt` for a node at its target with none). It checks that

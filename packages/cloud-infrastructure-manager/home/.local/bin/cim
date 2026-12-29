@@ -228,7 +228,7 @@ so run it where fnox sets that (the site's directory), or from the key file. Unt
 cli_group device "The devices: the metal, on its way to being hosts
 
 Add, in the order they are used: \`discover\` (what is on the LAN), \`define\` (into
-hosts.yml), \`prepare\` (a node's OS, from the boot media; nodes only) or \`adopt\` (a node
+hosts.yml), \`prepare\` (a node's OS, by PXE or the boot media; nodes only) or \`adopt\` (a node
 installed already, taken as it is), \`enroll\` (first contact, its address; then it is a host).
 Remove: \`remove\` (out of hosts.yml).
 
@@ -289,18 +289,24 @@ the lines that change are written (cim host log <device> says what)." \
   --example "cim device define 70:70:FC:05:2D:01 node1  # the MAC of a device defined without one" \
   --example "cim device define node3 --install-disk /dev/disk/by-id/...  # the disk node3's install takes" \
   --example "cim device define node3 -i  # asked for what is not given"
-cli_cmd "device prepare" "A node's OS, unattended, through the KVM and the boot media
+cli_cmd "device prepare" "A node's OS, unattended, over PXE or from the boot media
 
-A node's Debian, unattended, onto its install_disk (hosts.yml), all of it: its preseed is
-written to the boot media (media.yml), then cim says how to boot it from the PiKVM's drive.
-The install erases the disk: you confirm it by typing the node's name, -y or not. A node that
-is prepared already, or is a host, is prepared again only with --erase. Next, once it runs
-Debian at its target: cim device enroll." \
+A node's Debian, unattended, onto its install_disk (hosts.yml), all of it. The install erases
+the disk: you confirm it by typing the node's name, -y or not. A node that is prepared already,
+or is a host, is prepared again only with --erase. With PXE (a pcm-netboot entry in
+services.yml), the node is armed: its next network boot, within 2 hours, installs it with no
+menu, and it is disarmed as its install starts, so a later boot goes to its disk. --reboot
+does that boot too, once, on a node cim reaches by ssh. Without PXE, its preseed is written to
+the boot media (media.yml) and cim says how to boot it from the PiKVM's drive. Next, once it
+runs Debian at its target: cim device enroll." \
   --opt "--erase: Prepare a node that is prepared already, erasing it" \
+  --opt "--reboot: PXE: reboot it into the install now (ssh, UEFI's BootNext)" \
+  --opt "--disarm: PXE: call it off, nothing is installed" \
   --opt "-y --yes: Do not ask (the erase is confirmed by name all the same)" "${_site[@]}" \
   --arg "device: A node in hosts.yml, with its install_disk" \
   --example "cim device prepare node3" \
-  --example "cim device prepare node2 --erase  # node2 runs already: prepare it again"
+  --example "cim device prepare node3 --erase --reboot  # again, over PXE, from here" \
+  --example "cim device prepare node3 --disarm  # armed, not booted yet: call it off"
 cli_cmd "device enroll" "First contact: the site key, the automation account, its address
 
 Once it passes, each one is a host (cim host), at its target, by its name, taking the site's

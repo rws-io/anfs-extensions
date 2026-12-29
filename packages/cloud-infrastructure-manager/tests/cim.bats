@@ -6011,6 +6011,93 @@ YML
   [ "$status" -ne 0 ] && ! grep -q set:cim-armed "$DNSD/cim-pxe.hosts"
 }
 
+@test "device prepare over PXE: armed once its name is typed; --reboot checked first; --disarm; refused with no service, or one not applied" {
+  ready_site
+  kvm_stubs
+  yq -i '.all.hosts.node2.install_disk = "/dev/disk/by-id/nvme-X"' "$SITES/sg/inventory/hosts.yml"
+  for o in --disarm --reboot; do
+    SSH_RC=255 run "$CIM" device prepare node2 "$o"
+    [ "$status" -eq 75 ]
+    [[ "$output" == *"no PXE service"* ]]
+  done
+  printf 'pxe: {kind: pcm-netboot, host: node3}\n' > "$SITES/sg/services.yml"
+  SSH_RC=255 run "$CIM" device prepare node2
+  [ "$status" -eq 75 ]
+  [[ "$output" == *"service pxe) is not applied yet: cim service apply pxe"* ]]
+  lib 'cim_site sg; cim_record_apply services pxe passed x'
+  SSH_RC=255 run "$CIM" device prepare node2 -y
+  [ "$status" -eq 77 ]
+  [[ "$output" == *"ALL OF /dev/disk/by-id/nvme-X IS ERASED"* ]]
+  # no ssh to it: --reboot is refused before the question
+  SSH_RC=255 run "$CIM" device prepare node2 --reboot
+  [ "$status" -eq 75 ]
+  [[ "$output" == *"node2 cannot be rebooted into PXE from here"* ]]
+  run "$CIM" device prepare node2 --disarm --reboot
+  [ "$status" -eq 64 ]
+  [ ! -e "$HOME/ansible-run" ]
+  command -v script >/dev/null || skip "no script(1) for a terminal"
+  run script -qec "SSH_RC=255 '$CIM' device prepare node2" /dev/null <<< "nope"
+  [ "$status" -ne 0 ] && [ ! -e "$HOME/ansible-run" ]
+  run script -qec "SSH_RC=255 '$CIM' device prepare node2" /dev/null <<< "node2"
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  grep -q 'kinds/pcm-netboot/arm.yml' "$HOME/ansible-run" && ! grep -q 'media.yml' "$HOME/ansible-run"
+  grep -qx 'ARG pxe_host=node3' "$HOME/ansible-run" && grep -qx 'ARG pxe_node=node2' "$HOME/ansible-run" && grep -qx 'ARG pxe_disarm=false' "$HOME/ansible-run"
+  [[ "$output" == *"node2 is armed for one install"*"cim device enroll node2"* && "$output" != *"cim media attach"* ]]
+  # a host, again: asked, armed, then rebooted; its record goes
+  enrolled node2
+  : > "$HOME/ssh-run"
+  run script -qec "'$CIM' device prepare node2 --erase --reboot" /dev/null <<< "node2"
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [ "$(grep -c "sh -s '70:70:FC:05:2D:69' check" "$HOME/ssh-run")" -eq 1 ] && grep -q "sh -s '70:70:FC:05:2D:69' go" "$HOME/ssh-run"
+  [ ! -e "$(STATE_SG)/entries/hosts/node2.state" ]
+  # not armed: neither rebooted nor forgotten
+  enrolled node2
+  : > "$HOME/ssh-run"
+  run script -qec "STUB_RC=2 '$CIM' device prepare node2 --erase --reboot" /dev/null <<< "node2"
+  [ "$status" -ne 0 ]
+  ! grep -q "' go" "$HOME/ssh-run" && [ -e "$(STATE_SG)/entries/hosts/node2.state" ]
+  run "$CIM" device prepare node2 --disarm
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  grep -qx 'ARG pxe_disarm=true' "$HOME/ansible-run"
+}
+
+@test "bootnext.sh: the IPv4 PXE entry of the node's NIC, once; refused on another machine, without UEFI, efibootmgr or an entry" {
+  local b="$BATS_TEST_TMPDIR/b" sh="$CIM_LIB/kinds/pcm-netboot/bootnext.sh"
+  mkdir -p "$b/bin" "$b/sys/class/net/eno1"
+  echo b0:41:6f:12:66:f1 > "$b/sys/class/net/eno1/address"
+  bn() { run env CIM_SYS="$b/sys" PATH="$b/bin:$PATH" sh -s "$@" < "$sh"; }
+  bn 70:70:FC:05:2D:69 go
+  [ "$status" -eq 65 ]
+  bn B0:41:6F:12:66:F1 check
+  [ "$status" -eq 78 ] && [[ "$output" == *"did not boot by UEFI"* ]]
+  mkdir -p "$b/sys/firmware/efi"
+  cat > "$b/bin/efibootmgr" <<SH
+#!/bin/sh
+echo "\$*" >> "$b/calls"
+[ "\$1" = -v ] && cat "$b/entries"
+exit 0
+SH
+  printf '#!/bin/sh\necho "$*" >> "%s/calls"\n' "$b" > "$b/bin/systemctl"
+  chmod +x "$b/bin"/*
+  cat > "$b/entries" <<'TXT'
+BootOrder: 0000,0001,0002,0003,000A
+Boot0000* debian	HD(1,GPT,aa)/File(\EFI\debian\shimx64.efi)
+Boot0001* UEFI: PXE IPv4 other	PciRoot(0x0)/Pci(0x1,0x0)/MAC(707000000001,1)/IPv4(0.0.0.0,0,DHCP)
+Boot0002* UEFI: HTTP IPv4	PciRoot(0x0)/Pci(0x2,0x0)/MAC(b0416f1266f1,1)/IPv4(0.0.0.0,0,DHCP)/Uri()
+Boot0003* UEFI: PXE IPv6	PciRoot(0x0)/Pci(0x2,0x0)/MAC(b0416f1266f1,1)/IPv6([::],0,Static)
+Boot000A* UEFI: PXE IPv4	PciRoot(0x0)/Pci(0x2,0x0)/MAC(b0416f1266f1,1)/IPv4(0.0.0.0,0,DHCP)
+TXT
+  bn B0:41:6F:12:66:F1 check
+  [ "$status" -eq 0 ] && [ "$output" = Boot000A ] && ! grep -q bootnext "$b/calls"
+  bn B0:41:6F:12:66:F1 go
+  [ "$status" -eq 0 ] && grep -qx -- '-q --bootnext 000A' "$b/calls"
+  sleep 3
+  grep -qx reboot "$b/calls"
+  sed -i '/^Boot000A/d' "$b/entries"
+  bn B0:41:6F:12:66:F1 go
+  [ "$status" -eq 78 ] && [[ "$output" == *"no IPv4 PXE entry"* ]]
+}
+
 # The pcm-dnsmasq kind's filters, plain Python: the site's names, in order, the first of a name
 # winning; and cim.conf
 dnsmasq_filter() {
