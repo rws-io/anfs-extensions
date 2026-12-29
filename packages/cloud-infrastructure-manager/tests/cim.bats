@@ -1261,6 +1261,23 @@ SH
   export PATH="$b:$PATH:$BATS_TEST_TMPDIR/brew/bin"
 }
 
+@test "device discover: passwordless sudo is enough, though sudo -v would ask (another rule of the account's wants a password); one that asks needs a terminal" {
+  sg_site
+  net_stubs
+  local sudo="$BATS_TEST_TMPDIR/netbin/sudo"
+  stub() { printf '#!/bin/sh\necho "sudo $*" >> "$HOME/sudo-run"\n[ "$1" = -v ] && exit 1\n[ "$1" = -n ] && exit %s\nexec "$@"\n' "$1" > "$sudo"; }
+  stub 0
+  run "$CIM" device discover --site sg </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  grep -q 'nmap -sn -PR' "$HOME/sudo-run"
+  stub 1
+  : > "$HOME/sudo-run"
+  run "$CIM" device discover --site sg </dev/null
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"needs a password: run it in a terminal"* ]] || { echo "$output"; false; }
+  run ! grep -q 'nmap -sn' "$HOME/sudo-run"
+}
+
 @test "device discover: nmap under sudo by its full path; this machine added, its MAC its interface's" {
   sg_site
   net_stubs
@@ -5846,7 +5863,10 @@ pcm_netboot_play() {
   FAKE_PID=$!
   for i in $(seq 100); do [ -f "$FAKE/ports" ] && break; sleep 0.1; done
   read -r HTTP TFTP < "$FAKE/ports"
-  cat > "$HOME/.local/bin/pcm" <<SH
+  # in the package root, where anfs links its commands: no shell of a play has it on its PATH
+  local root="$HOME/.local/share/anfs/extensions/.local/bin"
+  mkdir -p "$root"
+  cat > "$root/pcm" <<SH
 #!/usr/bin/env bash
 echo "\$*" >> "$FAKE/pcm-calls"
 case "\$1" in
@@ -5882,7 +5902,7 @@ case "\$2" in
 esac
 SH
   printf '#!/usr/bin/env bash\nsed -n "s/^net.ipv4.ip_unprivileged_port_start = //p" "$2" > "%s/port_start"\n' "$FAKE" > "$HOME/.local/bin/sysctl"
-  chmod +x "$HOME/.local/bin"/{pcm,systemctl,sysctl} "$FAKE/bin"/*
+  chmod +x "$root/pcm" "$HOME/.local/bin"/{systemctl,sysctl} "$FAKE/bin"/*
   mkdir -p "$BATS_TEST_TMPDIR/site/inventory" "$BATS_TEST_TMPDIR/site/ssh"
   echo 'ssh-ed25519 AAAATEST site' > "$BATS_TEST_TMPDIR/site/ssh/authorized_keys"
   cat > "$BATS_TEST_TMPDIR/site/inventory/hosts.yml" <<YML

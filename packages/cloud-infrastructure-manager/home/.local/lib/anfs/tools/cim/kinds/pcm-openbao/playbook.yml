@@ -88,8 +88,8 @@
     # ANFS_PCM_VOLUMES_DIR's tree), what its definition's ${ANFS_PCM_VOLUMES_DIR}/openbao names
     obo_data: "{{ (obo_show.stdout | from_json).data }}"
     obo_ca: "{{ obo_data }}/state/tls/ca.pem"
-    obo_pcm: "{{ obo_home }}/.local/bin/pcm"
-    obo_path: "{{ obo_home }}/.local/bin:{{ obo_home }}/.local/share/mise/shims:{{ ansible_facts.env.PATH }}"
+    obo_pcm: "{{ anfs_pcm }}"
+    obo_path: "{{ anfs_path }}"
     obo_services: [server, snapshots]
     obo_look: "{{ obo.mode != 'apply' }}"
     obo_env:
@@ -101,6 +101,9 @@
     - name: Its account and paths
       ansible.builtin.setup:
         gather_subset: [min]
+
+    - name: Its anfs commands
+      ansible.builtin.include_role: {name: anfs_commands}
 
     - name: pcm, for this account
       ansible.builtin.stat:

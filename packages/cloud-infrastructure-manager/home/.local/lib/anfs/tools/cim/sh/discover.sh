@@ -89,7 +89,9 @@ cim_discover_hosts() (
     local -a sudo=()
     if [[ $EUID -ne 0 ]]; then
       sudo=(sudo)
-      sudo -v || anfs_die "nmap's ARP scan needs root: sudo was refused"
+      # -n first: with NOPASSWD in one rule and not in another (Raspberry Pi OS's %sudo), sudo runs
+      # any command unasked and -v alone still wants a password
+      sudo -n true 2>/dev/null || sudo -v || anfs_die "nmap's ARP scan needs root: sudo was refused"
     fi
     anfs_note "scanning $network on $iface"
     printf '$ %s\n' "${sudo[*]:+${sudo[*]} }$nmap -sn -PR $network" >&2

@@ -7,14 +7,16 @@
   gather_facts: false
   vars:
     pxe_disarm: false
-    nb_home: "{{ ansible_facts.env.HOME }}"
-    nb_pcm: "{{ nb_home }}/.local/bin/pcm"
-    nb_path: "{{ nb_home }}/.local/bin:{{ nb_home }}/.local/share/mise/shims:{{ ansible_facts.env.PATH }}"
+    nb_pcm: "{{ anfs_pcm }}"
+    nb_path: "{{ anfs_path }}"
     nb_cim: "{{ (nb_show.stdout | from_json).data }}/cim"
   tasks:
     - name: Its account and paths
       ansible.builtin.setup:
         gather_subset: [min]
+
+    - name: Its anfs commands
+      ansible.builtin.include_role: {name: anfs_commands}
 
     - name: Where pcm keeps netboot's data (pcm show netboot)
       ansible.builtin.command:

@@ -1,0 +1,28 @@
+# anfs_commands: where the account's anfs commands are on this host, for the kinds that run them
+# (pcm, tsm). anfs links its packages' commands into its package root
+# (~/.local/share/anfs/extensions/.local/bin, or ANFS_PACKAGE_ROOT's), and into ~/.local/bin where
+# that is $HOME; the anfs they load their library from can be Homebrew's. A play's shell reads no
+# rc file, so neither is on its PATH. Needs the env facts (setup's min subset). Sets:
+#   anfs_path   the PATH to run them with
+#   anfs_pcm    pcm's full path, and anfs_tsm tsm's; the package root's when there is none (the
+#               play's own check then says it is not installed)
+- name: The PATH with the account's anfs commands
+  ansible.builtin.set_fact:
+    anfs_path: "{{ [anfs_root ~ '/.local/bin', anfs_home ~ '/.local/bin', anfs_home ~ '/.local/share/mise/shims',
+                    ansible_facts.env.PATH, '/home/linuxbrew/.linuxbrew/bin'] | join(':') }}"
+    anfs_bin: "{{ anfs_root }}/.local/bin"
+  vars:
+    anfs_home: "{{ ansible_facts.env.HOME }}"
+    anfs_root: "{{ ansible_facts.env.ANFS_PACKAGE_ROOT | default(anfs_home ~ '/.local/share/anfs/extensions', true) }}"
+
+- name: Where they are
+  ansible.builtin.shell: for c in pcm tsm; do command -v "$c" || echo "$BIN/$c"; done
+  environment: {PATH: "{{ anfs_path }}", BIN: "{{ anfs_bin }}"}
+  register: anfs_commands_found
+  changed_when: false
+  check_mode: false
+
+- name: Note them
+  ansible.builtin.set_fact:
+    anfs_pcm: "{{ anfs_commands_found.stdout_lines[0] }}"
+    anfs_tsm: "{{ anfs_commands_found.stdout_lines[1] }}"

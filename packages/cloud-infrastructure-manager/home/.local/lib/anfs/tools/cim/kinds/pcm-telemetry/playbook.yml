@@ -145,8 +145,8 @@
     # ANFS_PCM_VOLUMES_DIR's tree), what its definition's ${ANFS_PCM_VOLUMES_DIR}/telemetry names
     tel_data: "{{ (tel_show.stdout | from_json).data }}"
     tel_scrape: "{{ tel_data }}/scrape.d/cim-{{ tel.site.name }}.yml"
-    tel_pcm: "{{ tel_home }}/.local/bin/pcm"
-    tel_path: "{{ tel_home }}/.local/bin:{{ tel_home }}/.local/share/mise/shims:{{ ansible_facts.env.PATH }}"
+    tel_pcm: "{{ anfs_pcm }}"
+    tel_path: "{{ anfs_path }}"
     tel_services: [tempo, victoriametrics, victorialogs, otel-collector, grafana]
     # What only an apply changes: a check run and verify look (check_mode on those tasks)
     tel_look: "{{ tel.mode != 'apply' }}"
@@ -168,7 +168,7 @@
     tel_serve_file: "{{ ansible_facts.env.XDG_CONFIG_HOME | default(tel_home ~ '/.config', true) }}/tailscale/serve.yml"
     tel_serve_port: 443
     tel_serve_target: "unix:{{ tel_sock }}"
-    tel_tsm: "{{ tel_home }}/.local/bin/tsm"
+    tel_tsm: "{{ anfs_tsm }}"
     tel_root_url: >-
       {{ tel.grafana.root_url or ('https://' ~ ((tel_ts_status.stdout | default('{}', true) | from_json).Self.DNSName
          | default('', true) | regex_replace('\.$', '')) ~ tel.grafana.serve_path ~ '/') }}
@@ -183,6 +183,9 @@
     - name: Its account and paths
       ansible.builtin.setup:
         gather_subset: [min]
+
+    - name: Its anfs commands
+      ansible.builtin.include_role: {name: anfs_commands}
 
     - name: pcm, for this account
       ansible.builtin.stat:
