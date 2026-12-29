@@ -59,10 +59,13 @@ anfs_tool_paths cim
 # a checkout runs its own (installed, ~/.local/bin/cim is a link into the package and this is
 # ~/.local/lib/anfs/tools/cim)
 ANFS_CIM_LIB_HOME="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/anfs/tools/cim" && pwd)"
-# Installed, it is named by its link, the path a person uses: ~/.local/lib/anfs/tools/cim, not the source's
-if [[ -L "$HOME/.local/lib/anfs/tools/cim" && "$(readlink -f "$HOME/.local/lib/anfs/tools/cim")" == "$ANFS_CIM_LIB_HOME" ]]; then
-  ANFS_CIM_LIB_HOME="$HOME/.local/lib/anfs/tools/cim"
+# Installed, it is named by its link, the path a person uses: ~/.local/lib/anfs/tools/cim (or the
+# package root's: core's anfs_lib_dir), not the source's
+_cim_link=$(anfs_lib_dir cim)
+if [[ -L "$_cim_link" && "$(readlink -f "$_cim_link")" == "$ANFS_CIM_LIB_HOME" ]]; then
+  ANFS_CIM_LIB_HOME="$_cim_link"
 fi
+unset _cim_link
 
 # shellcheck disable=SC2034 # read by cli.sh and the commands
 CLI_TOOL=cim
