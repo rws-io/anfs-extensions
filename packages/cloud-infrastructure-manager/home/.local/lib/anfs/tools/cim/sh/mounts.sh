@@ -9,18 +9,25 @@
 # masked). What a share is there (cim_nfs_shares_json, passed to every play as cim_nfs_shares):
 # its server (the entry's storage_address, else its address, a host's name made its target_ip)
 # and its export (/mnt/<pool>/<share>), for every share of every truenas entry (the default
-# shares, backups and iso, when the entry names none).
+# shares, backups and iso, when the entry names none). A share of a NAS cim has not applied yet
+# has waiting: true: the role passes over its mounts and says so (the NAS is a service, and services
+# come after the hosts: rws-84bk); once it is applied, the host is changed, and mounts them.
 # Sourced by cim.sh; functions only.
 
 # Every truenas entry's shares, as JSON ({} when none): {"<entry>/<share>": {"server", "export"}}
 cim_nfs_shares_json() {
-  local file
+  local file name applied=" "
   file="$(cim_layer_file services)"
   if [[ ! -f "$file" ]] || ! yq '.' "$file" >/dev/null 2>&1; then
     echo '{}'
     return 0
   fi
-  HOSTS="$SITE_INV/hosts.yml" yq -o=json -I=0 '
+  while IFS= read -r name; do
+    [[ -n "$name" ]] || continue
+    cim_record_get services "$name" applied
+    [[ -z "$REPLY" ]] || applied+="$name "
+  done < <(yq -r '(. // {}) | to_entries | .[] | select(.value | tag == "!!map") | select(.value.kind == "truenas") | .key' "$file")
+  APPLIED="$applied" HOSTS="$SITE_INV/hosts.yml" yq -o=json -I=0 '
     (load(strenv(HOSTS)).all.hosts // {}) as $h
     | [(. // {}) | to_entries | .[] | select(.value | tag == "!!map") | select(.value.kind == "truenas")
        | .key as $n | .value as $e
@@ -28,7 +35,8 @@ cim_nfs_shares_json() {
        | (($e.address // "") | tostring) as $a
        | (($sa | select(. != "")) // ($h[$a].target_ip // $a)) as $server
        | ($e.shares // {"backups": {}, "iso": {}}) | to_entries | .[]
-       | {"key": $n + "/" + .key, "value": {"server": $server, "export": "/mnt/" + ($e.pool.name // "") + "/" + .key}}]
+       | {"key": $n + "/" + .key, "value": {"server": $server, "export": "/mnt/" + ($e.pool.name // "") + "/" + .key}
+          * ({"waiting": true} | with_entries(select(strenv(APPLIED) | contains(" " + $n + " ") | not)))}]
     | from_entries' "$file"
 }
 

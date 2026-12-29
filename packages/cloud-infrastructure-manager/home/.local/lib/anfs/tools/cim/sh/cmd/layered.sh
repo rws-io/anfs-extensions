@@ -186,7 +186,7 @@ cim_plan_layer() {
   # below is kept: cim_layer_ok sets REPLY too (the note named no layer)
   local below
   cim_layer_below "$layer"; below="$REPLY"
-  if [[ -n "$below" ]] && ! cim_gate_pxe "$layer" "$@" && ! cim_layer_ok "$below"; then
+  if [[ -n "$below" ]] && ! cim_gate_early "$layer" "$@" && ! cim_layer_ok "$below"; then
     PLAN_NOTES+=("$layer is blocked: $below, below it, is not all ok; apply would stop there (cim status)")
   fi
   case "$layer" in

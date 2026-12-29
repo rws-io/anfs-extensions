@@ -16,7 +16,8 @@
 #                  playbook writes it, a check run's (plan) and a real one's (apply)
 #   outputs.json   what it publishes, after a passing apply (cim service show --json)
 #
-# The playbook gets entry_dir (that directory), secrets_dir ($SITE_STATE/secrets/<layer>/<entry>,
+# The playbook gets entry_dir (that directory; a plan's is in the cache), entry_state (the state's,
+# where an apply keeps what the next run compares with), secrets_dir ($SITE_STATE/secrets/<layer>/<entry>,
 # 0700: what the kind keeps that is secret, never in the site's repo), cluster_file and, for
 # verify, cim_verify=true. plan is its check run (--check --diff), apply a run, verify a run with
 # cim_verify; each through cim_playbook, as the hosts' and the cluster's (the site's agent, its
@@ -117,7 +118,7 @@ cim_play_run() {
   done
   LAST_LOG="$(cim_log_new "$layer-$name-$run")"
   _CIM_MASK="${mask[*]}" _CIM_LOG="$LAST_LOG" cim_playbook "$(cim_kind_dir "$KIND")/playbook.yml" "$layer-$name-$run" \
-    -e "entry_dir=$WD" -e "secrets_dir=$secrets" -e "cluster_file=$SITE_CLUSTER" "$@" || rc=$?
+    -e "entry_dir=$WD" -e "entry_state=$STATE_WD" -e "secrets_dir=$secrets" -e "cluster_file=$SITE_CLUSTER" "$@" || rc=$?
   return "$rc"
 }
 
@@ -196,7 +197,7 @@ cim_play_verify() {
 
 # The line that runs an entry's playbook by hand (cim service show)
 cim_play_line() {
-  printf '%s -e entry_dir=%s -e secrets_dir=%s -e cluster_file=%s\n' \
+  printf '%s -e entry_dir=%s -e entry_state=%s -e secrets_dir=%s -e cluster_file=%s\n' \
     "$(cim_playbook_line "$(cim_kind_dir "$KIND")/playbook.yml")" \
-    "$(anfs_display "$WD")" "$(anfs_display "$SITE_STATE/secrets/$1/$2")" "$(anfs_display "$SITE_CLUSTER")"
+    "$(anfs_display "$WD")" "$(anfs_display "$STATE_WD")" "$(anfs_display "$SITE_STATE/secrets/$1/$2")" "$(anfs_display "$SITE_CLUSTER")"
 }

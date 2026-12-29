@@ -1,5 +1,6 @@
-# The host's nfs_mounts resolved: nfs_mounts_list, [{path, name, server, export, source}]; each
-# checked (an absolute mount point, a share the site's truenas entries have, or server:/export)
+# The host's nfs_mounts resolved: nfs_mounts_list, [{path, name, server, export, source, waiting}];
+# each checked (an absolute mount point, a share the site's truenas entries have, or
+# server:/export); then those of a NAS not applied yet left out (sh/mounts.sh), and said
 - name: The host's NFS mounts, resolved
   ansible.builtin.set_fact:
     nfs_mounts_list: >-
@@ -11,7 +12,8 @@
       {%- endif -%}
       {%- set _ = l.append({'path': path | string, 'name': name | string, 'server': s.server | default(''),
                             'export': s.export | default(''),
-                            'source': (s.server ~ ':' ~ s.export) if s is not none else ''}) -%}
+                            'source': (s.server ~ ':' ~ s.export) if s is not none else '',
+                            'waiting': s.waiting | default(false) if s is not none else false}) -%}
       {%- endfor -%}
       {{- l -}}
 
@@ -31,3 +33,17 @@
           | list)
          + (nfs_mounts_list | rejectattr('path', 'match', '^/[^\s,]*[^/\s,]$') | map(attribute='path')
             | map('regex_replace', '^(.*)$', '\1 is not an absolute path') | list) }}
+
+- name: The mounts that wait for the site's NAS
+  ansible.builtin.debug:
+    msg: >-
+      {{ inventory_hostname }}: {{ nfs_mounts_waiting | map(attribute='path') | join(', ') }}: not mounted and not checked yet:
+      cim has not set up its NAS (cim service apply {{ nfs_mounts_waiting | map(attribute='name') | map('split', '/') | map('first') | unique | join(' ') }},
+      then cim host apply {{ inventory_hostname }})
+  when: nfs_mounts_waiting | length > 0
+  vars:
+    nfs_mounts_waiting: "{{ nfs_mounts_list | selectattr('waiting') | list }}"
+
+- name: The mounts to make
+  ansible.builtin.set_fact:
+    nfs_mounts_list: "{{ nfs_mounts_list | rejectattr('waiting') | list }}"

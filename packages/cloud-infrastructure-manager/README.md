@@ -130,8 +130,14 @@ exit 69 naming `cim cluster apply`. `cim cluster test` checks it authenticates: 
 
 **The services stand on the network, or on the cluster when `network.yml` declares nothing** (a
 site with no router of cim's yet, the lab whose NAS is its first service): the gate passes over an
-empty network, never an empty cluster. **PXE comes before both**: a `pcm-netboot` service installs
-the nodes they are made of, so `cim service apply <it>`, named alone, needs only its host `ok`.
+empty network, never an empty cluster. **PXE and the site's DNS come before both**: a
+`pcm-netboot` service installs the nodes they are made of, and a node is `ok` only once the site's DNS, a
+`pcm-dnsmasq` service, answers it; so `cim service apply <it>`, with no other kind named, needs only its host `ok`.
+
+**A site from nothing**, then: the backplane (`cim host apply <it>`), its PXE and DNS (`cim service apply
+pxe dns`), the nodes, the cluster, the network, the services. A host's mount of a share of the site's own NAS
+waits, and says so, until that NAS, a service, has been applied; the host is `changed` then, and its next
+apply mounts it.
 
 The site a command works on: `--site`, else the site directory you are in, else `ANFS_CIM_SITE`
 (the environment, or `cim site use <site>`, which writes it to `~/.config/anfs/tools/cim/cim.local.env`),

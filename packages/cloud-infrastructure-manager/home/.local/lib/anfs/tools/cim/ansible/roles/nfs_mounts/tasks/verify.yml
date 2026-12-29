@@ -45,7 +45,7 @@
               else ['port 111 is listened on: ' ~ ((nfs_mounts_111.stdout_lines | default([]) | map('regex_replace', '\s+', ' ') | join('; ')) or nfs_mounts_111.stderr | default('ss failed'))]))
           | join('; ') }} (cim host apply {{ inventory_hostname }})
         success_msg: >-
-          {{ inventory_hostname }}: {{ nfs_mounts_list | map(attribute='path') | join(', ') }} mounted (nfs4) and writable;
+          {{ inventory_hostname }}: {{ (nfs_mounts_list | map(attribute='path') | join(', ') ~ ' mounted (nfs4) and writable') if nfs_mounts_list else 'no mount to check yet' }};
           rpcbind masked, nothing on port 111
   vars:
     nfs_mounts_v_bad: "{{ nfs_mounts_v_problems | default([]) }}"

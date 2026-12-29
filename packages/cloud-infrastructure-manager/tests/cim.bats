@@ -1949,7 +1949,7 @@ YAML
   run "$CIM" host apply kvm1 node2 -y
   [ "$status" -eq 0 ]
   run "$CIM" host ls
-  [[ "$output" == *$'kvm1\tok\t-'* ]]
+  [[ "$output" == *$'kvm1\tok\t-'* ]] || { echo "$output"; false; }
   # applied, but not at its target
   [[ "$output" == *$'node2\tfailed\tcim host apply node2\t'* ]]
   run "$CIM" host show node2
@@ -4529,6 +4529,34 @@ YML
   done
 }
 
+@test "the gate: a pcm-dnsmasq service stands on its host, alone or with PXE: a site from nothing gets its DNS before its nodes are ok" {
+  nas_site
+  yq -i '.dns = {"kind": "pcm-dnsmasq", "host": "node3"} | .pxe = {"kind": "pcm-netboot", "host": "node3"}' "$SITES/sg/services.yml"
+  rm -f "$(STATE_SG)/entries/hosts/"*.state "$(STATE_SG)/entries/cluster/"*.state
+  run "$CIM" service apply dns -y
+  [ "$status" -eq 75 ]
+  [[ "$output" == *"service dns is not applied: node3, which it runs on, is"* ]] || { echo "$output"; false; }
+  ok_record hosts node3
+  for names in dns "pxe dns"; do
+    rm -f "$HOME/ansible-run"
+    # shellcheck disable=SC2086 # words
+    run "$CIM" service apply $names -y
+    [[ "$output" != *"is not applied"* ]] || { echo "$output"; false; }
+    grep -q 'kinds/pcm-dnsmasq/playbook.yml' "$HOME/ansible-run" || { echo "$output"; false; }
+  done
+  run "$CIM" service apply dns nas -y
+  [ "$status" -eq 75 ]
+  [[ "$output" == *"services is not applied:"* ]]
+}
+
+@test "a plan compares a pcm resource with what the last apply kept: entry_state is the state's directory, entry_dir a plan's cache" {
+  nas_site
+  run "$CIM" service plan nas
+  grep -qx "ARG entry_dir=$XDG_CACHE_HOME/anfs/tools/cim/sites/sg/runs/services/nas" "$HOME/ansible-run" || { cat "$HOME/ansible-run"; false; }
+  grep -qx "ARG entry_state=$(STATE_SG)/runs/services/nas" "$HOME/ansible-run"
+  [[ "$(yq .pcm_resource_record "$CIM_LIB/ansible/roles/pcm_resource/defaults/main.yml")" == "{{ entry_state | "* ]]
+}
+
 # --- Telemetry: the site's receiver, and the signals each layer emits to it (sh/telemetry.sh) ----
 
 # SG with pcm's telemetry on node2 (pcm-telemetry) as its service, on the cluster (network.yml
@@ -4905,7 +4933,10 @@ YML
   lib 'cim_site sg; cim_nfs_shares_json'
   [ "$status" -eq 0 ] || { echo "$output"; false; }
   # no storage_address: the address, a host's name made its target_ip; no shares: the default two
-  [ "$output" = '{"nas/snapshots":{"server":"172.31.1.103","export":"/mnt/tank/snapshots"},"other/backups":{"server":"172.31.1.103","export":"/mnt/big/backups"},"other/iso":{"server":"172.31.1.103","export":"/mnt/big/iso"}}' ]
+  [ "$output" = '{"nas/snapshots":{"server":"172.31.1.103","export":"/mnt/tank/snapshots","waiting":true},"other/backups":{"server":"172.31.1.103","export":"/mnt/big/backups","waiting":true},"other/iso":{"server":"172.31.1.103","export":"/mnt/big/iso","waiting":true}}' ]
+  # a NAS cim has applied, once: its shares do not wait, though a later apply failed
+  lib 'cim_site sg; cim_record_apply services nas passed x; cim_record_apply services nas failed; cim_nfs_shares_json'
+  [ "$output" = '{"nas/snapshots":{"server":"172.31.1.103","export":"/mnt/tank/snapshots"},"other/backups":{"server":"172.31.1.103","export":"/mnt/big/backups","waiting":true},"other/iso":{"server":"172.31.1.103","export":"/mnt/big/iso","waiting":true}}' ]
   yq -i '.nas.storage_address = "10.41.0.20"' "$SITES/sg/services.yml"
   lib 'cim_site sg; cim_nfs_shares_json'
   [ "$(yq -p=json -r '."nas/snapshots".server' <<< "$output")" = 10.41.0.20 ]
@@ -4915,6 +4946,13 @@ YML
   yq -i '.all.hosts.node2.nfs_mounts = {"/mnt/nas/snapshots": "nas/snapshots", "/mnt/x": "10.0.0.9:/x"}' "$SITES/sg/inventory/hosts.yml"
   lib 'cim_site sg; cim_nfs_mounts_host_fp node2'
   [ "$output" = '{"/mnt/nas/snapshots":{"server":"10.41.0.20","export":"/mnt/tank/snapshots"},"/mnt/x":"10.0.0.9:/x"}' ]
+  # its NAS applied for the first time: the host that mounts it is changed, to mount it
+  lib 'cim_site sg; cim_record_forget services nas'
+  ok_record hosts node2
+  ok_record hosts node3
+  lib 'cim_site sg; cim_record_apply services nas passed x'
+  fp_state hosts node2 node3
+  [ "$output" = $'node2 changed\nnode3 same' ] || { echo "$output"; false; }
   # the NAS's storage address moved: node2 changed, node3 (no mounts) not
   ok_record hosts node2
   ok_record hosts node3
@@ -5039,6 +5077,29 @@ SH
   [ "$status" -ne 0 ]
   flat
   [[ "$FLAT" == *"$mp is not nfs4 10.41.0.20:/mnt/tank/snapshots (not mounted); $mp: the account cannot write there; rpcbind.service, rpcbind.socket are enabled, masked, not masked; port 111 is listened on: tcp LISTEN 0 4096 0.0.0.0:111 0.0.0.0:*"* ]]
+}
+
+@test "nfs mounts' role: a share of a NAS not applied yet is passed over and said, by apply and verify; the host's others are not" {
+  nfs_mounts_play
+  touch "$T/installed"
+  yq -i -p=json -o=json '.cim_nfs_shares."nas/snapshots".waiting = true' "$NM"
+  run "${PLAY[@]}" -e tf=main </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  flat
+  [[ "$FLAT" == *"$T/mnt/nas/snapshots: not mounted and not checked yet: cim has not set up its NAS (cim service apply nas, then cim host apply localhost)"* ]] || { echo "$FLAT"; false; }
+  [ ! -e "$T/fstab" ] && [ ! -e "$T/mount-calls" ]
+  run "${PLAY[@]}" -e tf=verify </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  flat
+  [[ "$FLAT" == *"no mount to check yet; rpcbind masked"* ]] || { echo "$FLAT"; false; }
+  # another server's beside it: mounted and checked
+  T="$T" yq -i -p=json -o=json '.nfs_mounts[strenv(T) + "/mnt/y"] = "10.0.0.9:/srv/y"' "$NM"
+  run "${PLAY[@]}" -e tf=main </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [ "$(cat "$T/mount-calls")" = "mount $T/mnt/y" ]
+  : > "$T/mounted"
+  run "${PLAY[@]}" -e tf=verify </dev/null
+  [ "$status" -ne 0 ]
 }
 
 @test "nfs mounts' role refuses: a share services.yml does not have, a relative mount point; a mount that fails is said with what to do" {
