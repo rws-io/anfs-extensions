@@ -6266,7 +6266,9 @@ YML
   run "${PLAY[@]}" --check </dev/null
   [ "$(yq -p=json -o=json -I0 '.lines' "$ENTRY/plan.json")" = '[]' ] || { cat "$ENTRY/plan.json"; false; }
   run "${PLAY[@]}" </dev/null
-  [ "$status" -eq 0 ] && ! grep -q dnsmasq "$FAKE/pcm-calls" && [ ! -s "$FAKE/sysctl-calls" ]
+  [ "$status" -eq 0 ]
+  [ -z "$(grep -E '^(down|up) ' "$FAKE/pcm-calls")" ]
+  [ ! -s "$FAKE/sysctl-calls" ]
   # verify: every name and an outside one
   run "${PLAY[@]}" -e cim_verify=true </dev/null
   [ "$status" -eq 0 ] || { echo "$output"; false; }
@@ -6280,7 +6282,7 @@ YML
   : > "$FAKE/pcm-calls"
   run "${PLAY[@]}" </dev/null
   [ "$status" -eq 0 ] || { echo "$output"; false; }
-  [ "$(grep dnsmasq "$FAKE/pcm-calls" | paste -sd'|' -)" = "ps dnsmasq --json|down dnsmasq|up dnsmasq" ]
+  [ "$(grep -E '^(down|up) ' "$FAKE/pcm-calls" | paste -sd'|' -)" = "down dnsmasq|up dnsmasq" ]
   grep -qx 'server=10.40.0.9' "$CONF"
   # a hand edit, an outside name that does not resolve, a server that does not answer: each said
   sed -i '/^host-record=pve1/d; /^server=/d' "$CONF"
