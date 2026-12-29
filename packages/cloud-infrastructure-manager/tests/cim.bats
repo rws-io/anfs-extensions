@@ -3749,13 +3749,42 @@ test_venv() {
   # never over an existing cluster: pvecm create and add only where there is no corosync configuration
   [ "$(yq '.[] | select(.name == "Create the cluster {{ cluster_declared.name }}") | .["ansible.builtin.command"].creates' "$r/create.yml")" = /etc/corosync/corosync.conf ]
   [ "$(yq '.[] | select(.["ansible.builtin.command"].argv // "" | test("pvecm.*add")) | .["ansible.builtin.command"].creates' "$r/join.yml")" = /etc/corosync/corosync.conf ]
-  # root's authorized_keys on Proxmox is a link into /etc/pve: followed, never replaced
-  [ "$(yq '.[] | select(has("ansible.posix.authorized_key")) | .["ansible.posix.authorized_key"].follow' "$r/join.yml")" = true ]
+  # root's authorized_keys on Proxmox is in /etc/pve, whose owners pmxcfs lets nobody set: appended to
+  ! grep -q 'ansible.posix.authorized_key:' "$r/join.yml"
   # a difference is refused for real, reported in a check run
   [ "$(yq '.[] | select(.name == "Refuse a cluster that differs from cluster.yml") | .when' "$r/compare.yml")" = "not ansible_check_mode" ]
   # verify.yml: the members' checks, skipped by a check run
   [ "$(yq '.[-1].hosts' "$CIM_LIB/ansible/playbooks/verify.yml")" = cim_cluster ]
   [ "$(yq '.[-1].tasks[0].when' "$CIM_LIB/ansible/playbooks/verify.yml")" = "not ansible_check_mode" ]
+}
+
+@test "a joining member's key on the member it joins through: appended once, the file's link, owner and other keys as they were, tried again until it can be written" {
+  local venv cols ans t="$BATS_TEST_TMPDIR" play
+  test_venv
+  venv="$REPLY" cols="$TEST_COLLECTIONS"
+  [[ -x "$venv/bin/ansible-playbook" ]] || skip "no cim venv at $venv (cim setup, or CIM_TEST_VENV)"
+  ans="$CIM_LIB/ansible"
+  yq '[{"hosts": "localhost", "gather_facts": false, "tasks": [.[] | select(.register == "cluster_root_key") | .delay = 1]}]' \
+    "$ans/roles/cluster/tasks/join.yml" > "$t/p.yml"
+  [ "$(yq '.[0].tasks | length' "$t/p.yml")" -eq 1 ]
+  printf 'ssh-rsa AAAAold root@pve1' > "$t/real"
+  ln -s "$t/real" "$t/keys"
+  play=("$venv/bin/ansible-playbook" -i localhost, -e ansible_connection=local -e "ansible_python_interpreter=$venv/bin/python"
+    -e cluster_via=localhost -e cluster_wait_tries=20 -e "cluster_root_keys=$t/keys"
+    -e "{\"cluster_root_pub\": {\"content\": \"$(printf 'ssh-ed25519 AAAAnew root@pve2\n' | base64 -w0)\"}}" "$t/p.yml")
+  export ANSIBLE_CONFIG="$ans/ansible.cfg" ANSIBLE_COLLECTIONS_PATH="$cols" PYTHONDONTWRITEBYTECODE=1
+  # not writable yet (a directory in its place: root may write any file), then it is
+  mv "$t/real" "$t/later" && mkdir "$t/real"
+  (sleep 4; rmdir "$t/real"; mv "$t/later" "$t/real") 3>&- &
+  run "${play[@]}" </dev/null
+  wait
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [[ "$output" == *"FAILED - RETRYING"* && "$output" == *"changed=1"* ]] || { echo "$output"; false; }
+  [ -L "$t/keys" ] && [ "$(cat "$t/real")" = $'ssh-rsa AAAAold root@pve1\nssh-ed25519 AAAAnew root@pve2' ] || { cat -A "$t/real"; false; }
+  # again: nothing changes
+  run "${play[@]}" </dev/null
+  [ "$status" -eq 0 ] && [[ "$output" == *"changed=0"* ]]
+  [ "$(wc -l < "$t/real")" -eq 2 ]
 }
 
 # The cluster role's filters, run by python3 alone (no Ansible): <python statements>, with c the

@@ -9,6 +9,8 @@ cluster_observed_file: "{{ lookup('ansible.builtin.env', '_CIM_FOUND') | default
 cluster_guests_file: "{{ lookup('ansible.builtin.env', '_CIM_FOUND') | default(lookup('ansible.builtin.env', '_CIM_STATE') ~ '/cluster', true) }}/guests.json"
 # How long a member has to be quorate after a create or a join: tries, 2 s apart
 cluster_wait_tries: 60
+# root's authorized keys on the member the others join through (on Proxmox a link into /etc/pve)
+cluster_root_keys: /root/.ssh/authorized_keys
 # Where the play leaves Proxmox's metric server and notification webhook it found to do (telemetry.yml)
 cluster_telemetry_file: "{{ lookup('ansible.builtin.env', '_CIM_FOUND') | default(lookup('ansible.builtin.env', '_CIM_STATE') ~ '/cluster', true) }}/telemetry.json"
 # The site's telemetry (sh/telemetry.sh), when cim does not pass it (a run by hand)

@@ -1,6 +1,6 @@
 # On a member that joins (cluster_plan.join), one at a time, through cluster_plan.via, as node2
 # ran the lab's joins (stack/images/proxmox): root's key on it, that key in the via member's root
-# authorized_keys (on Proxmox /etc/pve/priv/authorized_keys, through its link: follow), the via
+# authorized_keys (on Proxmox /etc/pve/priv/authorized_keys, through its link), the via
 # member's host key known, then pvecm add --use_ssh with the declared links. pvecm add can exit 0
 # having failed: the member's corosync configuration listing it is the check.
 - name: The member the others join through
@@ -18,11 +18,23 @@
     src: /root/.ssh/id_ed25519.pub
   register: cluster_root_pub
 
+# Appended, not ansible.posix.authorized_key's: that sets the file's owner, which pmxcfs refuses
+# (EPERM; its files are root:www-data). Tried again while it cannot be written: after a create or a
+# join, pmxcfs takes writes only seconds after pvecm status says Quorate.
 - name: It is root's on {{ cluster_via }}
-  ansible.posix.authorized_key:
-    user: root
-    key: "{{ cluster_root_pub.content | b64decode }}"
-    follow: true
+  ansible.builtin.shell: |
+    grep -qxF -- "$KEY" "$FILE" && exit 0
+    [ -z "$(tail -c1 "$FILE")" ] || KEY="
+    $KEY"
+    printf '%s\n' "$KEY" >> "$FILE" && echo added
+  environment:
+    KEY: "{{ cluster_root_pub.content | b64decode | trim }}"
+    FILE: "{{ cluster_root_keys }}"
+  register: cluster_root_key
+  until: cluster_root_key.rc == 0
+  retries: "{{ cluster_wait_tries }}"
+  delay: 2
+  changed_when: "'added' in cluster_root_key.stdout"
   delegate_to: "{{ cluster_via }}"
 
 - name: "{{ cluster_via }}'s host key known (pvecm add's ssh-copy-id refuses an unknown one)"
