@@ -1,0 +1,60 @@
+# media, a node's preseed: the one generator (templates/preseed.cfg.j2), for every way it is
+# delivered: Ventoy (image.yml) and PXE (kinds/pcm-netboot/arm.yml). Runs on the site's backplane.
+#   media_preseed_for   the nodes (each with a mac_address and an install_disk)
+#   media_preseed_dir   where <node>.cfg goes, a directory that exists
+- name: The site's keys, for the preseeds
+  ansible.builtin.set_fact:
+    media_keys: "{{ lookup('ansible.builtin.file', inventory_dir ~ '/../ssh/authorized_keys', errors='ignore') | default('', true) }}"
+
+- name: Require them
+  ansible.builtin.assert:
+    that: media_keys | trim | length > 0
+    fail_msg: "the preseeds need the site's ssh/authorized_keys"
+    quiet: true
+  when: media_preseed_for | length > 0
+
+- name: The root hashes' directory (the site's state)
+  ansible.builtin.file:
+    path: "{{ media_root_dir }}"
+    state: directory
+    mode: "0700"
+  check_mode: false
+
+# A random password, hashed (SHA-512 crypt, openssl), and only the hash kept: nobody has the
+# password, and the hash stays the same on every run, so the preseed does too
+- name: A root hash per node, made once
+  ansible.builtin.shell: |
+    set -eu
+    f='{{ media_root_dir }}/{{ media_host }}.hash'
+    if [ ! -s "$f" ]; then
+      umask 077
+      openssl rand -base64 33 | openssl passwd -6 -salt "$(openssl rand -hex 8)" -stdin > "$f"
+      echo made
+    fi
+    cat "$f"
+  args:
+    executable: /bin/sh
+  register: media_root_hash_runs
+  changed_when: media_root_hash_runs.stdout_lines[0] == 'made'
+  check_mode: false
+  no_log: true
+  loop: "{{ media_preseed_for }}"
+  loop_control:
+    loop_var: media_host
+
+- name: Keep them
+  ansible.builtin.set_fact:
+    media_root_hashes: >-
+      {{ dict(media_root_hash_runs.results | map(attribute='media_host')
+         | zip(media_root_hash_runs.results | map(attribute='stdout_lines') | map('last'))) }}
+  no_log: true
+
+- name: A preseed per node
+  ansible.builtin.template:
+    src: preseed.cfg.j2
+    dest: "{{ media_preseed_dir }}/{{ media_host }}.cfg"
+    mode: "0600"
+  check_mode: false
+  loop: "{{ media_preseed_for }}"
+  loop_control:
+    loop_var: media_host

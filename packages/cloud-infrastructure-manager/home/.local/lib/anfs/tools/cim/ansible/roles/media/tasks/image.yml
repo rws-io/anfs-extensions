@@ -104,9 +104,8 @@
       tags: [boot-config]
   tags: [boot-config]
 
-- name: The site's keys and the Debian ISO's file, for the preseeds
+- name: The Debian ISO's file, for the preseeds
   ansible.builtin.set_fact:
-    media_keys: "{{ lookup('ansible.builtin.file', inventory_dir ~ '/../ssh/authorized_keys', errors='ignore') | default('', true) }}"
     media_debian_file: >-
       {{ (media_iso_paths.results | selectattr('item', 'equalto', media_debian_iso) | map(attribute='stdout') | first | default('')) | basename }}
   tags: [boot-config]
@@ -117,12 +116,10 @@
   when: media_unready | length > 0
   tags: [boot-config]
 
-- name: Require the site's keys and the Debian ISO, for the preseeds
+- name: Require the Debian ISO, for the preseeds
   ansible.builtin.assert:
-    that:
-      - media_keys | trim | length > 0
-      - media_debian_file | length > 0
-    fail_msg: "the preseeds need the site's ssh/authorized_keys, and {{ media_debian_iso }} in media_isos"
+    that: media_debian_file | length > 0
+    fail_msg: "the preseeds need {{ media_debian_iso }} in media_isos"
     quiet: true
   when: media_preseed_hosts | length > 0
   tags: [boot-config]
@@ -135,54 +132,15 @@
   check_mode: false
   tags: [boot-config]
 
-- name: The root hashes' directory (the site's state)
-  ansible.builtin.file:
-    path: "{{ media_root_dir }}"
-    state: directory
-    mode: "0700"
-  check_mode: false
-  tags: [boot-config]
-
-# A random password, hashed (SHA-512 crypt, openssl), and only the hash kept: nobody has the
-# password, and the hash stays the same on every run, so the preseed does too
-- name: A root hash per node, made once
-  ansible.builtin.shell: |
-    set -eu
-    f='{{ media_root_dir }}/{{ media_host }}.hash'
-    if [ ! -s "$f" ]; then
-      umask 077
-      openssl rand -base64 33 | openssl passwd -6 -salt "$(openssl rand -hex 8)" -stdin > "$f"
-      echo made
-    fi
-    cat "$f"
-  args:
-    executable: /bin/sh
-  register: media_root_hash_runs
-  changed_when: media_root_hash_runs.stdout_lines[0] == 'made'
-  check_mode: false
-  no_log: true
-  loop: "{{ media_preseed_hosts }}"
-  loop_control:
-    loop_var: media_host
-  tags: [boot-config]
-
-- name: Keep them
-  ansible.builtin.set_fact:
-    media_root_hashes: >-
-      {{ dict(media_root_hash_runs.results | map(attribute='media_host')
-         | zip(media_root_hash_runs.results | map(attribute='stdout_lines') | map('last'))) }}
-  no_log: true
-  tags: [boot-config]
-
+# The one generator of a node's preseed, PXE's too (kinds/pcm-netboot/arm.yml)
 - name: A preseed per node
-  ansible.builtin.template:
-    src: preseed.cfg.j2
-    dest: "{{ media_staging }}/script/{{ media_host }}.cfg"
-    mode: "0600"
-  check_mode: false
-  loop: "{{ media_preseed_hosts }}"
-  loop_control:
-    loop_var: media_host
+  ansible.builtin.include_tasks:
+    file: preseed.yml
+    apply:
+      tags: [boot-config]
+  vars:
+    media_preseed_for: "{{ media_preseed_hosts }}"
+    media_preseed_dir: "{{ media_staging }}/script"
   tags: [boot-config]
 
 - name: Preseeds of hosts that are gone
