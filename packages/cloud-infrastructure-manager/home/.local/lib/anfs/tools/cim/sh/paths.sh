@@ -5,7 +5,7 @@
 #   CIM_STATE_DIR  ~/.local/state/anfs/tools/cim: per site, what cim records (sites/<site>/: discovered.yml,
 #                  entries/, ssh/, logs/runs/, logs/hosts/, media/, tofu/)
 #   CIM_DATA_DIR   ~/.local/share/anfs/tools/cim: per site, the key (sites/<site>/ssh/); beside sites/, the
-#                  toolchain (venv/, collections/, plugins/)
+#                  toolchain (venv/, plugins/)
 #   CIM_CACHE_DIR  ~/.cache/anfs/tools/cim: per site, what a plan makes (sites/<site>/: logs/runs/, the run
 #                  directories it plans in, tofu/ and runs/, with the plan apply uses, tfplan;
 #                  what its check runs found, cluster/), so a plan changes nothing in the state;
@@ -58,9 +58,8 @@ cim_paths() {
     fi
   fi
   _CIM_RUNTIME="${_CIM_RUNTIME%/}"
-  # The toolchain, whatever the site: the Ansible venv and collections, the providers' cache
+  # The toolchain, whatever the site: the Ansible venv (its collections in it), the providers' cache
   _CIM_VENV="$CIM_DATA_DIR/venv"
-  CIM_COLLECTIONS="$CIM_DATA_DIR/collections"
   CIM_PLUGINS="$CIM_DATA_DIR/plugins"
   # uv, pinned, run through mise (a core anfs component): nothing global is set on the machine
   CIM_UV=(mise x "uv@$ANFS_CIM_UV_VERSION" -- uv)

@@ -141,7 +141,7 @@ truenas, a NAS through its API). --json adds the directory." \
 cli_cmd setup "This machine's toolchain, made or checked
 
 The tools cim runs (uv and OpenTofu through mise, nmap, yq, ssh-keygen, ssh-agent); cim's own
-Ansible venv and collections in ~/.local/share/anfs/tools/cim/ (pinned: made again when the pins change);
+Ansible venv in ~/.local/share/anfs/tools/cim/ (pinned: made again when the pins change);
 the providers' cache. Nothing of any site's, and never a key." \
   --opt "-n --dry-run: Say what would be done, do nothing" \
   --table "ITEM:item STATUS:status DETAIL:detail" \
@@ -647,7 +647,7 @@ cluster.yml, network.yml, services.yml, ssh/authorized_keys. What cim records
 for a site is in ~/.local/state/anfs/tools/cim/sites/<site>/ (discovered.yml, entries/,
 ssh/, logs/runs/, logs/hosts/, media/, tofu/); its key in
 ~/.local/share/anfs/tools/cim/sites/<site>/; the toolchain in
-~/.local/share/anfs/tools/cim/{venv,collections,plugins}.
+~/.local/share/anfs/tools/cim/{venv,plugins}.
 
 The layers, in order: host, cluster, network, service; each takes plan, apply
 and test, and cim plan, apply and test take every layer.

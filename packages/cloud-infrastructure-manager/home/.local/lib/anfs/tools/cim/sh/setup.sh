@@ -1,5 +1,5 @@
 # cim: the toolchain this machine needs, whatever the site: the tools cim runs, its own Ansible
-# venv and collections (pinned, in CIM_DATA_DIR: venv/, collections/), OpenTofu through mise
+# venv (pinned, in CIM_DATA_DIR: venv/; the collections are in it), OpenTofu through mise
 # (pinned) and its providers' cache (plugins/). No site, and never a key. Sourced by cim.sh;
 # functions only.
 
@@ -57,7 +57,7 @@ cim_setup_tools() {
   done
 }
 
-# cim's venv: ansible-core and its Python packages, from ansible/requirements.txt
+# cim's venv: Ansible, its collections with it, and its Python packages, from ansible/requirements.txt
 cim_setup_venv() {
   local dry="$1" req="$ANFS_CIM_LIB_HOME/ansible/requirements.txt" pins have="" what
   pins="$(cim_pins_of "$req" "$ANFS_CIM_PYTHON")"
@@ -78,29 +78,9 @@ cim_setup_venv() {
   cim_run "${CIM_UV[@]}" venv --quiet --python "$ANFS_CIM_PYTHON" "$_CIM_VENV" >&2 || anfs_die "uv could not make the venv"
   cim_run "${CIM_UV[@]}" pip install --quiet --python "$_CIM_VENV/bin/python" -r "$req" >&2 || anfs_die "uv could not install $(anfs_display "$req")"
   printf '%s\n' "$pins" > "$_CIM_VENV/.cim-pins"
+  # what cim before 0.16.7 took from Ansible Galaxy: nothing reads it now
+  rm -rf "${CIM_DATA_DIR:?}/collections"
   cim_setup_row venv "$what" "$("$_CIM_VENV/bin/ansible-playbook" --version 2>/dev/null | head -n1), $(anfs_display "$_CIM_VENV")"
-}
-
-# The Ansible collections the plays use, from ansible/requirements.yml
-cim_setup_collections() {
-  local dry="$1" req="$ANFS_CIM_LIB_HOME/ansible/requirements.yml" pins have="" what
-  pins="$(cim_pins_of "$req")"
-  [[ ! -f "$CIM_COLLECTIONS/.cim-pins" ]] || have="$(cat "$CIM_COLLECTIONS/.cim-pins")"
-  if [[ "$have" == "$pins" ]]; then
-    cim_setup_row collections ok "$(yq -r '[.collections[] | .name + " " + .version] | join(", ")' "$req"), $(anfs_display "$CIM_COLLECTIONS")"
-    return 0
-  fi
-  what=installed
-  [[ -z "$have" ]] || what=updated
-  if $dry || [[ ! -x "$_CIM_VENV/bin/ansible-galaxy" ]]; then
-    cim_setup_row collections "would be $what" "$(anfs_display "$req") into $(anfs_display "$CIM_COLLECTIONS")"
-    return 0
-  fi
-  mkdir -p "$CIM_COLLECTIONS"
-  cim_run env ANSIBLE_COLLECTIONS_PATH="$CIM_COLLECTIONS" "$_CIM_VENV/bin/ansible-galaxy" collection install --force -r "$req" -p "$CIM_COLLECTIONS" >&2 \
-    || anfs_die "ansible-galaxy could not install $(anfs_display "$req")"
-  printf '%s\n' "$pins" > "$CIM_COLLECTIONS/.cim-pins"
-  cim_setup_row collections "$what" "$(yq -r '[.collections[] | .name + " " + .version] | join(", ")' "$req"), $(anfs_display "$CIM_COLLECTIONS")"
 }
 
 # The providers' cache every network and service run shares (tofu init fills it)

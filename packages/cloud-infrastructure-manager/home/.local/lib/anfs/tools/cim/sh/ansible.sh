@@ -1,5 +1,5 @@
 # cim: running Ansible, for the hosts, the cluster and the boot media. One way for every playbook:
-# cim's own venv and collections, the site's inventory and discovery, the site's agent holding
+# cim's own venv, the site's inventory and discovery, the site's agent holding
 # only the site's key, the command printed, the output kept in a run log and each host's part of
 # it in the host's log (logs.sh). Sourced by
 # cim.sh; functions only.
@@ -10,7 +10,9 @@
 # shellcheck disable=SC2034 # its globals are the library's and the commands' (cim.sh)
 cim_ansible_env() {
   export ANSIBLE_CONFIG="$ANFS_CIM_LIB_HOME/ansible/ansible.cfg"
-  export ANSIBLE_COLLECTIONS_PATH="$CIM_COLLECTIONS"
+  # the venv's collections alone (Ansible looks in its own Python's packages last), never those of
+  # the person's ~/.ansible: this names a directory with none
+  export ANSIBLE_COLLECTIONS_PATH="$_CIM_VENV"
   export _CIM_STATE="$SITE_STATE"
   # where the cluster's play leaves what it found (a plan's in the cache: cim_cluster_found_dir)
   _CIM_FOUND="$(cim_cluster_found_dir)"
@@ -41,7 +43,7 @@ cim_playbook_line() {
   [[ ! -f "$SITE_DISCOVERED" ]] || inv+=" -i $(anfs_display "$SITE_DISCOVERED")"
   printf '_CIM_STATE=%s ANSIBLE_CONFIG=%s ANSIBLE_COLLECTIONS_PATH=%s %s %s -e @%s -e @%s %s\n' \
     "$(anfs_display "$SITE_STATE")" \
-    "$(anfs_display "$ANFS_CIM_LIB_HOME/ansible/ansible.cfg")" "$(anfs_display "$CIM_COLLECTIONS")" \
+    "$(anfs_display "$ANFS_CIM_LIB_HOME/ansible/ansible.cfg")" "$(anfs_display "$_CIM_VENV")" \
     "$(anfs_display "$_CIM_VENV/bin/ansible-playbook")" "$inv" "$(anfs_display "$SITE_STATE/telemetry.json")" \
     "$(anfs_display "$SITE_STATE/nfs-shares.json")" \
     "$(anfs_display "$(cim_playbook_file "${1:-site}")")"

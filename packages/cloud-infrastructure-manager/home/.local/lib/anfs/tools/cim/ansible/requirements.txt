@@ -1,3 +1,6 @@
 # cim's Ansible and what its plays need, pinned. Installed into ~/.local/share/anfs/tools/cim/venv by `cim setup`.
-ansible-core==2.22.0
+# The community's whole package, not ansible-core alone: the collections the plays use (ansible.posix,
+# ansible.utils, community.general) come in it, at its versions, and nothing comes from Ansible Galaxy.
+ansible==15.1.0
+ansible-core==2.22.1
 netaddr==1.3.0          # ansible.utils ipaddr/ipmath filters (storage_ip)

@@ -1173,7 +1173,7 @@ kvm_stubs() {
 @test "the library: cim_site's variables, cim_conf, the paths; several sites is 2" {
   site sg "RJ - SG"
   lib 'cim_site sg; printf "%s\n" "$SITE_NAME" "$SITE_DIR" "$SITE_CONF" "$SITE_INV" "$SITE_CLUSTER" "$SITE_NETWORK" "$SITE_SERVICES" \
-       "$SITE_STATE" "$SITE_DATA" "$SITE_DISCOVERED" "$SITE_LOGS" "$_CIM_VENV" "$CIM_COLLECTIONS" "$CIM_PLUGINS"; cim_conf .name; echo "$_CIM_RUNTIME"'
+       "$SITE_STATE" "$SITE_DATA" "$SITE_DISCOVERED" "$SITE_LOGS" "$_CIM_VENV" "$_CIM_VENV" "$CIM_PLUGINS"; cim_conf .name; echo "$_CIM_RUNTIME"'
   [ "$status" -eq 0 ]
   [ "${lines[0]}" = sg ]
   [ "${lines[1]}" = "$SITES/sg" ]
@@ -1187,7 +1187,7 @@ kvm_stubs() {
   [ "${lines[9]}" = "$XDG_STATE_HOME/anfs/tools/cim/sites/sg/discovered.yml" ]
   [ "${lines[10]}" = "$XDG_STATE_HOME/anfs/tools/cim/sites/sg/logs" ]
   [ "${lines[11]}" = "$XDG_DATA_HOME/anfs/tools/cim/venv" ]
-  [ "${lines[12]}" = "$XDG_DATA_HOME/anfs/tools/cim/collections" ]
+  [ "${lines[12]}" = "$XDG_DATA_HOME/anfs/tools/cim/venv" ]
   [ "${lines[13]}" = "$XDG_DATA_HOME/anfs/tools/cim/plugins" ]
   [ "${lines[14]}" = "RJ - SG" ]
   [ "${lines[15]}" = "$_CIM_RUNTIME_DIR" ]
@@ -1666,7 +1666,7 @@ SH
   args="$(grep '^ARG ' "$HOME/ansible-run" | cut -c5- | paste -sd' ')"
   [[ "$args" == "-i $SITES/sg/inventory -i $XDG_STATE_HOME/anfs/tools/cim/sites/sg/discovered.yml "*"/ansible/playbooks/enroll.yml -l kvm1,nas1" ]]
   grep -q "^ENV ANSIBLE_CONFIG=.*/lib/anfs/tools/cim/ansible/ansible.cfg" "$HOME/ansible-run"
-  grep -q "^ENV ANSIBLE_COLLECTIONS_PATH=$XDG_DATA_HOME/anfs/tools/cim/collections" "$HOME/ansible-run"
+  grep -q "^ENV ANSIBLE_COLLECTIONS_PATH=$XDG_DATA_HOME/anfs/tools/cim/venv$" "$HOME/ansible-run"
   # kvm1 passed: a host; nas1 did not: still a device
   grep -q '^enrolled [0-9]* [0-9a-f]\{16\}$' "$(STATE_SG)/entries/hosts/kvm1.state"
   [ ! -e "$(STATE_SG)/entries/hosts/nas1.state" ]
@@ -2079,7 +2079,7 @@ YAML
   [[ "$output" == *"Record file: ~/.local/state/anfs/tools/cim/sites/sg/entries/hosts/node2.state"* && "$output" == *"  - enrolled "*" ago: test"* ]]
   [[ "$output" == *"Log: ~/.local/state/anfs/tools/cim/sites/sg/logs/hosts/node2.log (cim host log node2)"* ]]
   [[ "$output" == *"_CIM_STATE=~/.local/state/anfs/tools/cim/sites/sg ANSIBLE_CONFIG="*"/lib/anfs/tools/cim/ansible/ansible.cfg"* ]]
-  [[ "$output" == *"ANSIBLE_COLLECTIONS_PATH=~/.local/share/anfs/tools/cim/collections ~/.local/share/anfs/tools/cim/venv/bin/ansible-playbook"* ]]
+  [[ "$output" == *"ANSIBLE_COLLECTIONS_PATH=~/.local/share/anfs/tools/cim/venv ~/.local/share/anfs/tools/cim/venv/bin/ansible-playbook"* ]]
   [[ "$output" == *"-i ~/sites/sg/inventory -i ~/.local/state/anfs/tools/cim/sites/sg/discovered.yml "*"/playbooks/site.yml -l node2"* ]]
   run env -u _ANFS_TABLE "$CIM" host show node2 --json
   [ "$(echo "$output" | yq -p json .storage)" = 172.31.2.102 ]
@@ -3656,11 +3656,11 @@ router_wd() {
 
 # --- The toolchain, and the Ansible ----------------------------------------------------------
 
-@test "setup -n: the tools, the venv and collections to make, the providers' cache; nothing made, no key" {
+@test "setup -n: the tools, the venv to make, the providers' cache; nothing made, no key" {
   site sg
   cd "$SITES/sg"
   run "$CIM" setup -n
-  [[ "$output" == *$'venv\twould be made'* && "$output" == *$'collections\twould be installed'* ]]
+  [[ "$output" == *$'venv\twould be made'* && "$output" != *collections* ]]
   [[ "$output" == *$'tofu\tok\tOpenTofu v1.13.9 (stand-in)'* && "$output" == *$'plugins\twould be made'* ]]
   [[ "$output" != *$'\nkey\t'* ]]
   [ ! -e "$XDG_DATA_HOME/anfs/tools/cim/venv" ]
@@ -3668,13 +3668,33 @@ router_wd() {
   [ ! -e "$XDG_DATA_HOME/anfs/tools/cim/sites/sg" ]
 }
 
-# The venv the Ansible checks run with: CIM_TEST_VENV (and CIM_TEST_COLLECTIONS), else the one
-# cim setup made in the operator's HOME, read-only. Into REPLY and TEST_COLLECTIONS.
+# The venv the Ansible checks run with: CIM_TEST_VENV, else the one
+# cim setup made in the operator's HOME, read-only. Into REPLY, and
+# TEST_COLLECTIONS, the ANSIBLE_COLLECTIONS_PATH cim gives it.
 test_venv() {
   local home
   home="$(getent passwd "$(id -un)" | cut -d: -f6)"
   REPLY="${CIM_TEST_VENV:-$home/.local/share/anfs/tools/cim/venv}"
-  TEST_COLLECTIONS="${CIM_TEST_COLLECTIONS:-$(dirname "$REPLY")/collections}"
+  TEST_COLLECTIONS="$REPLY"
+}
+
+@test "cim's Ansible: every collection the plays name comes in the pinned package, none from ~/.ansible, nothing from Galaxy" {
+  local venv c names
+  test_venv
+  venv="$REPLY"
+  [[ -x "$venv/bin/ansible-galaxy" ]] || skip "no cim venv at $venv (cim setup, or CIM_TEST_VENV)"
+  [ ! -e "$CIM_LIB/ansible/requirements.yml" ]
+  ! grep -rq 'ansible-galaxy' "$CIM_LIB/sh"
+  # the bench's venv is the one the pins make
+  [[ "$("$venv/bin/python" -c 'from importlib.metadata import version as v; print("ansible==" + v("ansible"), "ansible-core==" + v("ansible-core"))')" \
+    == "$(grep -oE '^ansible(-core)?==[0-9.]+' "$CIM_LIB/ansible/requirements.txt" | paste -sd' ' -)" ]]
+  mkdir -p "$HOME/.ansible/collections/ansible_collections/ansible/posix"
+  names="$(grep -rhoE '\b(community|ansible)\.[a-z]+\.[a-z_]+' "$CIM_LIB/ansible" "$CIM_LIB/kinds" --include='*.yml' --include='*.j2' | cut -d. -f1,2 | sort -u | grep -v '^ansible\.builtin$')"
+  [[ "$names" == *ansible.posix* && "$names" == *ansible.utils* && "$names" == *community.general* ]]
+  ANSIBLE_CONFIG="$CIM_LIB/ansible/ansible.cfg" ANSIBLE_COLLECTIONS_PATH="$TEST_COLLECTIONS" run "$venv/bin/ansible-galaxy" collection list
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [[ "$output" != *"$HOME/.ansible"* ]]
+  for c in $names; do grep -q "^$c  *[0-9]" <<< "$output" || { echo "not in the package: $c"; false; }; done
 }
 
 # Every task file, imported statically so Ansible parses it (a playbook's --syntax-check does not

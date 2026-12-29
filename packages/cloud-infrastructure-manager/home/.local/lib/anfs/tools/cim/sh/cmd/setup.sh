@@ -7,7 +7,6 @@ cmd_setup() {
   cim_paths
   cim_setup_tools
   cim_setup_venv "$dry"
-  cim_setup_collections "$dry"
   cim_setup_plugins "$dry"
   printf '%s' "$SETUP_ROWS" | anfs_table
   return "$SETUP_RC"

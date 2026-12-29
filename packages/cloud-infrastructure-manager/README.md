@@ -347,7 +347,7 @@ a failed host names the failed task and its run.
 | Per site | `~/.local/state/anfs/tools/cim/sites/<site>/`: `discovered.yml`, `entries/<layer>/<name>.state`, `ssh/`, `logs/runs/`, `logs/hosts/`, `media/`, `tofu/<layer>/<entry>/`, `runs/<layer>/<entry>/` (a playbook kind's), `secrets/<layer>/<entry>/` (0700: the NAS's API key, Grafana's admin password and token; masked in every run of the kind), `secrets/cluster/proxmox-api-token` (0600: cim's API token), `cluster/{observed,guests,telemetry,storage,token}.json` (the check run of an apply's cluster plan), `telemetry.json`, `nfs-shares.json` (for the plays) |
 | What a plan makes | `~/.cache/anfs/tools/cim/sites/<site>/` (`ANFS_CIM_CACHE_HOME`): `logs/runs/`, `tofu/<layer>/<entry>/` (with the kept `tfplan`), `runs/<layer>/<entry>/`, `cluster/*.json`, `telemetry.json`, `nfs-shares.json`; safe to remove |
 | The site key | `~/.local/share/anfs/tools/cim/sites/<site>/ssh/id_ed25519`, unless `ANFS_CIM_SSH_PRIVATE_KEY` |
-| The toolchain | `~/.local/share/anfs/tools/cim/{venv,collections,plugins}` |
+| The toolchain | `~/.local/share/anfs/tools/cim/{venv,plugins}` |
 | The agent | `$XDG_RUNTIME_DIR/cim/sites/<site>/agent.sock` (a reboot clears it: `ssh <host>.<site>` then stops at once and says `cim site agent`; cim's own commands start it from the key) |
 | The sites | `$ANFS_CIM_SITES_DIR`, default `~/.config/anfs/tools/cim/sites/<site>/` (each a repo of its own) |
 | Settings | `~/.config/anfs/tools/cim/cim.env`: `ANFS_CIM_SITES_DIR`, `ANFS_CIM_SITE` (`cim site use`), `ANFS_CIM_AGENT_LIFETIME`, `ANFS_CIM_PYTHON`, `ANFS_CIM_UV_VERSION`; secrets from the environment, which anfs/fnox puts there (`meta.fnox.wrap`): `ANFS_CIM_SSH_PRIVATE_KEY`, `ANFS_CIM_PROXMOX_API_TOKEN` (else cim's own token, the cluster layer's) |
@@ -390,5 +390,5 @@ agents in the test's `_CIM_RUNTIME_DIR` (the live one is refused under bats), st
 ansible-playbook, OpenTofu (through a mise stand-in), pikvm and sudo. The Ansible syntax checks
 and the plays run for real (the pcm-telemetry kind against a fake pcm and `tests/fake-telemetry.py`,
 the pcm-dnsmasq kind against a fake pcm and `tests/fake-dnsmasq.py`,
-the cluster's telemetry against `tests/fake-pvesh.py`, cim's API token against `tests/fake-pveum.py`) use `CIM_TEST_VENV` (and
-`CIM_TEST_COLLECTIONS`), else `~/.local/share/anfs/tools/cim/venv`, when there is one; they run on a Mac too.
+the cluster's telemetry against `tests/fake-pvesh.py`, cim's API token against `tests/fake-pveum.py`) use `CIM_TEST_VENV`,
+else `~/.local/share/anfs/tools/cim/venv`, when there is one; they run on a Mac too.
