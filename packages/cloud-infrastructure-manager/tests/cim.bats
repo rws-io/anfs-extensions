@@ -398,7 +398,7 @@ kvm_stubs() {
   [[ "$output" == *"Usage: cim device <COMMAND>"* && "$output" == *"Commands:"* ]]
   [[ "$output" == *"Global flags:"* ]]
   # Commands, then Add in the order they are used (numbered), then Remove
-  [[ "$output" == *"Commands:"*"list, ls"*"show"*"Add:"*"1. discover"*"2. define"*"3. prepare"*"A node's OS, unattended"*"4. enroll"*"Installed already:"*"  adopt "*"Remove:"*"  remove "*"Out of hosts.yml"*"Global flags:"* ]]
+  [[ "$output" == *"Commands:"*"list, ls"*"show"*"Add:"*"1. discover"*"2. define"*"3. prepare"*"A node's OS, unattended"*"4. enroll"*"Installed already:"*"  adopt "*"Remove:"*"  remove, rm "*"Out of hosts.yml"*"Global flags:"* ]]
   [[ "$output" != *"5."* ]]
   [[ "$output" != *"STATUS is named"* && "$output" == *"A command's help: cim device <command> -h"* ]]
   [[ "$output" != *$'\033'* ]]
@@ -433,10 +433,14 @@ kvm_stubs() {
 @test "help lists the commands; an unknown one is a usage error; --version is the package's" {
   run "$CIM" help
   [ "$status" -eq 0 ]
-  for c in "status " "plan " "apply " "test " "validate " "kinds " "setup " "site " "device " "host " "cluster " "network " \
+  for c in "status " "plan " "apply " "test " "kinds " "setup " "site " "device " "host " "cluster " "network " \
       "service " "media " config "cim help sites"; do
     [[ "$output" == *"$c"* ]] || { echo "no $c"; false; }
   done
+  # validate is the noun's (core's validate family): cim site validate, not a command of its own
+  [[ "$output" != *"  validate "* ]]
+  run "$CIM" site -h
+  [[ "$output" == *"  validate  "* ]]
   # the manual is a topic; the settings are cim config ls's
   run "$CIM" help sites
   [[ "$output" == *"ANFS_CIM_SITES_DIR"* && "$output" == *"cim"$'\n'"config ls"* ]]
@@ -517,7 +521,7 @@ kvm_stubs() {
   discover
   enrolled node2
   run "$CIM" __complete ""
-  for c in status plan apply test validate kinds setup site device host cluster network service media config; do
+  for c in status plan apply test kinds setup site device host cluster network service media config; do
     [[ "$output" == *"$c"* ]] || { echo "no $c"; false; }
   done
   [[ "$(cut -f1 <<< "$output")" != *show* && "$(cut -f1 <<< "$output")" != *destroy* ]]
@@ -527,7 +531,7 @@ kvm_stubs() {
   for c in list show log ssh update plan apply test; do [[ "$output" == *"$c"* ]] || { echo "no host $c"; false; }; done
   [[ "$output" != *upgrade* ]]
   run "$CIM" __complete site ""
-  for c in new list show use key agent; do [[ "$output" == *"$c"* ]] || { echo "no site $c"; false; }; done
+  for c in new list show use key agent validate; do [[ "$output" == *"$c"* ]] || { echo "no site $c"; false; }; done
   run "$CIM" __complete host log ""
   [[ "$output" == *node2* && "$output" == *kvm1* ]]
   run "$CIM" __complete host apply ""
@@ -544,11 +548,12 @@ kvm_stubs() {
   [ "$output" = $'debian\nproxmox\nraspios' ]
 }
 
-@test "package.yml is valid YAML that ppm can read: a description under 80, one link, its depends, no sshpass" {
+@test "package.yml is valid YAML that ppm can read: a description under 80, its two links, its depends, no sshpass" {
   pkg="$BATS_TEST_DIRNAME/../package.yml"
   yq -e '.version and .description and .author' "$pkg" >/dev/null
   (( $(yq .description "$pkg" | wc -c) <= 80 ))
-  [ "$(yq -o json -I0 '.links' "$pkg")" = '[".local/lib/anfs/tools/cim/"]' ]
+  # the library, and the renames anfs migrate reads (lib/anfs.d/<package>/renames.tsv)
+  [ "$(yq -o json -I0 '.links' "$pkg")" = '[".local/lib/anfs/tools/cim/",".local/lib/anfs.d/cloud-infrastructure-manager/"]' ]
   [ "$(yq -o json -I0 '.depends' "$pkg")" = '["network-tools","ssh","ventoy","pikvm"]' ]
   ! grep -q sshpass <(yq '.system, .brew, .depends' "$pkg")
   grep -qx 'Include ~/.local/state/anfs/tools/cim/sites/\*/ssh/config' "$BATS_TEST_DIRNAME/../home/.ssh/config.d/05-cim.conf"
@@ -592,7 +597,7 @@ kvm_stubs() {
   [ "$output" = 3.12 ]
   run "$CIM" config list
   for s in ANFS_CIM_SITES_DIR ANFS_CIM_SITE ANFS_CIM_AGENT_LIFETIME ANFS_CIM_PYTHON ANFS_CIM_UV_VERSION; do [[ "$output" == *$s* ]]; done
-  [ "$(grep -c '^#\?CIM_[A-Z_]*=' "$XDG_CONFIG_HOME/anfs/tools/cim/cim.env")" -eq 5 ]
+  [ "$(grep -c '^#\?ANFS_CIM_[A-Z_]*=' "$XDG_CONFIG_HOME/anfs/tools/cim/cim.env")" -eq 5 ]
   ! grep -q '^#\?ANFS_CIM_SSH_PRIVATE_KEY=\|^#\?ANFS_CIM_PROXMOX_API_TOKEN=' "$XDG_CONFIG_HOME/anfs/tools/cim/cim.env"
   grep -q 'ANFS_CIM_SSH_PRIVATE_KEY' "$XDG_CONFIG_HOME/anfs/tools/cim/cim.env"
   grep -q 'ANFS_CIM_PROXMOX_API_TOKEN' "$XDG_CONFIG_HOME/anfs/tools/cim/cim.env"

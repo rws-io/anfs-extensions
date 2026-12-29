@@ -221,7 +221,7 @@ cmd_site_new() {
   [[ -n "$S_LAN" ]] || cli_usage_err "--lan is needed: the site's compute LAN (no default: this machine has no default route)"
   S_LAN="$(cim_cidr_network "$S_LAN")" || cli_usage_err "--lan $S_LAN is not a CIDR"
   for opt in storage block; do
-    key="S_${opt^^}"
+    key="_S_${opt^^}"
     [[ -z "${!key}" ]] || cim_cidr "${!key}" || cli_usage_err "--$opt ${!key} is not a CIDR"
   done
   { [[ -n "$S_GATEWAY" ]] && cim_cidr_contains "$S_GATEWAY" "$S_LAN"; } || cli_usage_err "--gateway is needed, an address in $S_LAN"

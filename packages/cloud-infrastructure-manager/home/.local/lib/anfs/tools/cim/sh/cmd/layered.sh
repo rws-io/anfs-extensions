@@ -130,7 +130,7 @@ cim_plan_cluster() {
   [[ -z "$REPLY" ]] || anfs_die_next "$(cim_validate_site_cmd)" "$(anfs_display "$SITE_CLUSTER"): $REPLY"
   cim_ansible_ready
   cim_discover_ensure
-  local -a lines=(""${PLAN_LINES[@]}"") notes=(""${PLAN_NOTES[@]}"")
+  local -a lines=("${PLAN_LINES[@]}") notes=("${PLAN_NOTES[@]}")
   local a=$PLAN_ADD c=$PLAN_CHANGE d=$PLAN_DESTROY
   observed="$(cim_cluster_observed_file)"
   rm -f "$observed" "$(cim_cluster_guests_file)" "$(cim_cluster_telemetry_file)" "$(cim_cluster_storage_file)" \
@@ -149,13 +149,13 @@ cim_plan_cluster() {
     cim_cluster_plan_observed
   else
     cim_cluster_plan
-    if (( changed > 0 )) && ! printf '%s\n' ""${PLAN_LINES[@]}"" | grep -q '^. cluster cluster '; then
+    if (( changed > 0 )) && ! printf '%s\n' "${PLAN_LINES[@]}" | grep -q '^. cluster cluster '; then
       PLAN_LINES+=("~ cluster cluster $changed task(s) would change")
       PLAN_CHANGE=$((PLAN_CHANGE + 1))
     fi
   fi
-  PLAN_LINES=(""${lines[@]}"" ""${PLAN_LINES[@]}"")
-  PLAN_NOTES=(""${notes[@]}"" ""${PLAN_NOTES[@]}"")
+  PLAN_LINES=("${lines[@]}" "${PLAN_LINES[@]}")
+  PLAN_NOTES=("${notes[@]}" "${PLAN_NOTES[@]}")
   PLAN_ADD=$((PLAN_ADD + a)) PLAN_CHANGE=$((PLAN_CHANGE + c)) PLAN_DESTROY=$((PLAN_DESTROY + d))
   APPROXIMATE=true
 }
