@@ -6536,3 +6536,8 @@ print([l for l in r["lines"] if l[0] == "~"][0][1])'
   [ "$(cat "$f")" != "cim@pve!cim=$secret" ]
   [ "$(yq -p=json -r '[.acls[] | select(.type == "token")] | length' "$FAKE_PVEUM_STATE")" -eq 1 ]
 }
+
+@test "apply and destroy are the host's (real infrastructure): every one declared --host (anfs-dvzsb)" {
+  run bash -c '"$1" __hosts | tr "\\0" "\\n" | cut -f1 | sort | tr "\\n" ,' _ "$CIM"
+  [ "$output" = "apply,cluster apply,host apply,media apply,network apply,network destroy,service apply,service destroy," ] || { echo "$output"; false; }
+}

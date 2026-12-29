@@ -120,7 +120,7 @@ The hosts, then the cluster, the network, the services, stopping at the first th
 or fails. A layer is applied only while every entry of the layer below is ok by its record,
 else 75 with what blocks it and their NEXT: fix the layer below, there is no override. Without
 a fresh plan, each layer's plan is shown and apply asks; -y does not ask. With no terminal, a
-plan with no - line goes ahead, and one with any is refused (64) without -y." \
+plan with no - line goes ahead, and one with any is refused (64) without -y." --host \
   --opt "-y --yes: Do not ask" "${_site[@]}" \
   --example "cim apply" \
   --example "cim apply -y  # unasked; a plan that takes away goes ahead too"
@@ -413,7 +413,7 @@ cli_cmd "host apply" "Converge hosts: site.yml for them, recorded host by host
 The hosts named, else every host, in one run of site.yml (it ends with their checks), each
 recorded from the PLAY RECAP: passed, ok; else failed, its log has why (cim host log <host>
 --failed). The hosts stand on nothing but the devices: no gate. On a terminal without -y, the
-plan first, and it asks." \
+plan first, and it asks." --host \
   --opt "-y --yes: Do not ask" --arg "[host...]: Enrolled hosts (default: every host)" "${_site[@]}" \
   --example "cim host apply node2" \
   --example "cim host apply -y  # every host"
@@ -457,7 +457,7 @@ NEXT. The plan first unless -y; with no terminal, a plan with a - line is refuse
 -y. A cluster that runs already and matches cluster.yml is recorded as it is (adopted); one
 that differs is refused. None yet: pvecm create on the first member, then each other joins,
 one at a time. Then, through the first member, each replicated guest's jobs to every other
-member (pvesr) and its HA resource (ha-manager). Recorded with its members." \
+member (pvesr) and its HA resource (ha-manager). Recorded with its members." --host \
   --opt "-y --yes: Do not ask" "${_site[@]}" \
   --example "cim cluster apply"
 cli_cmd "cluster test" "The site's checks, here and read-only: verify.yml
@@ -507,7 +507,7 @@ cli_cmd "network apply" "Make entries so, behind the gate
 Each entry named, else every one, only while the cluster is ok by its record (else 75). Its
 fresh plan, else a new one, shown, and asked about unless -y; with no terminal, a plan with a
 - line is refused (64) without -y. An entry of several members is applied one member at a time,
-the backups first." \
+the backups first." --host \
   --opt "-y --yes: Do not ask" --arg "[entry...]: Entries of network.yml (default: every one)" "${_site[@]}" \
   --example "cim network apply router" \
   --example "cim network apply -y"
@@ -520,7 +520,7 @@ Recorded: a failure is its STATUS until an apply or a test passes." \
 cli_cmd "network destroy" "Everything an entry made, confirmed by typing its name
 
 Its VMs and their disks, its settings in the cluster. You confirm by typing the entry's name,
--y or not. Its entry stays in network.yml: apply makes it again." \
+-y or not. Its entry stays in network.yml: apply makes it again." --host \
   --arg "entry: An entry of network.yml" "${_site[@]}" \
   --example "cim network destroy router"
 
@@ -561,7 +561,7 @@ cli_cmd "service apply" "Make services so, behind the gate
 
 Each service named, else every one, only while the network is ok by its record (the cluster,
 when network.yml declares nothing; else 75). Its fresh plan, else a new one, shown, and asked
-about unless -y; with no terminal, a plan with a - line is refused (64) without -y." \
+about unless -y; with no terminal, a plan with a - line is refused (64) without -y." --host \
   --opt "-y --yes: Do not ask" --arg "[entry...]: Entries of services.yml (default: every one)" "${_site[@]}" \
   --example "cim service apply telemetry" \
   --example "cim service apply -y"
@@ -576,7 +576,7 @@ cli_cmd "service destroy" "Everything a service made, confirmed by typing its na
 
 Its VMs and their disks, its settings in the cluster. You confirm by typing the entry's name,
 -y or not. Its entry stays in services.yml: apply makes it again. A playbook's kind (truenas)
-is refused: what it made holds data." \
+is refused: what it made holds data." --host \
   --arg "entry: An entry of services.yml" "${_site[@]}" \
   --example "cim service destroy telemetry"
 
@@ -595,7 +595,7 @@ PiKVM mounts it as kvmd's storage, and the image gets the site's ISOs (media_iso
 ventoy cp) and plugin files (a Debian preseed per node with an install_disk, ventoy.json:
 ventoy plugin apply); then each PiKVM is told (pikvm msd reset). --boot-config writes the boot
 configuration alone, which is quick. The image is made once by hand: the play says how.
-Ansible asks for your sudo password when sudo needs one." \
+Ansible asks for your sudo password when sudo needs one." --host \
   --opt "--boot-config: Only the boot configuration: the preseeds, the boot menu, ventoy.json" \
   --opt "-y --yes: Do not ask" "${_site[@]}"
 cli_cmd "media test" "Check the boot media end to end, changing nothing
