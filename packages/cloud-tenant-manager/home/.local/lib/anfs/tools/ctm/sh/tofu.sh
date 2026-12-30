@@ -65,8 +65,8 @@ ctm_tofu() {
     mise x "opentofu@$CTM_PIN_TOFU" -- tofu -chdir="$WD" "$@"
 }
 
-# The plan made and read: ROWS, a line per change (<thing> TAB <change> TAB <detail>), and
-# CREATES, the things it makes. Usage: ctm_plan [-destroy]
+# The plan made and read: ROWS, a line per change (<thing> TAB <change> TAB <detail>), CREATES,
+# the things it makes, and CHANGES, the hash of all it changes. Usage: ctm_plan [-destroy]
 ctm_plan() {
   local json
   ctm_tofu "tofu init" init -input=false -no-color -backend-config=backend.hcl \
@@ -76,6 +76,7 @@ ctm_plan() {
   json="$(TF_IN_AUTOMATION=1 mise x "opentofu@$CTM_PIN_TOFU" -- tofu -chdir="$WD" show -json tfplan 2>/dev/null)" \
     || anfs_die "the plan does not read (tofu show -json)"
   ctm_own "$json"
+  CHANGES="$(yq -p=json -o=json -I=0 '[.resource_changes // [] | .[] | select((.change.actions | join(",")) != "no-op")]' <<< "$json" | sha256sum | cut -c1-16)"
   ROWS="$(python3 -IB "$ANFS_CTM_LIB_HOME/sh/rows.py" <<< "$json")" || anfs_die "the plan does not read (rows.py)"
   CREATES="$(awk -F'\t' '$2 == "create" { printf "%s%s", s, $1; s = "," }' <<< "$ROWS")"
 }

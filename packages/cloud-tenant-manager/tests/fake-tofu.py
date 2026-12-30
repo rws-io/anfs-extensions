@@ -6,11 +6,14 @@ module's tofu test and tests/provider.bats, not this.
 
   FAKE_TOFU_LOG    each call's arguments, and whether the token was in its environment
   FAKE_TOFU_FAIL   plan or apply: fail there, quoting the token as a provider's error may
+  FAKE_TOFU_DRIFT  something in the cluster is not as the plan before found it
+  FAKE_TOFU_WAIT   a file: an apply makes <file>.on and goes on when <file> is there
 """
 import json
 import os
 import re
 import sys
+import time
 
 args = sys.argv[1:]
 wd = next(a.split("=", 1)[1] for a in args if a.startswith("-chdir="))
@@ -40,7 +43,7 @@ def wanted():
         out[f"vm/{n}"] = (P + "virtual_environment_vm", n, {
             "vm_id": i["vm_id"], "name": i["vm_name"], "node_name": i["node"], "pool_id": t["pool"], "image_name": i["image_name"],
             "cpu": [{"cores": i["cores"]}], "memory": [{"dedicated": i["memory"]}], "disk": [{"size": i["disk"]}],
-            "address": i["address"], "bridge": t["vnet"]})
+            "address": i["address"], "bridge": t["vnet"], **({"drift": 1} if os.environ.get("FAKE_TOFU_DRIFT") else {})})
     return out
 
 
@@ -96,6 +99,10 @@ elif what == "show":
 elif what == "apply":
     if not token:
         sys.exit("no token")
+    if wait := os.environ.get("FAKE_TOFU_WAIT"):
+        open(f"{wait}.on", "w").close()
+        while not os.path.exists(wait):
+            time.sleep(0.05)
     apply(json.load(open(f"{wd}/tfplan")))
 elif what != "init":
     sys.exit(f"fake tofu: {what}?")

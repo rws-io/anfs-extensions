@@ -7,13 +7,13 @@
 #     terraform.tfstate   the only record of what exists (tofu.sh has the rest of the directory)
 #     numbers.json        {<instance>: nn}: an instance keeps its number, so its VM ID and address
 #     model.json          what the last apply was made from: what destroy takes down, files or not
-#     record              <ok|failed> <epoch> <fingerprint of the files>
+#     record              <ok|failed|applying> <epoch> <fingerprint of the files> [<the apply's pid>]
 
 # A tenant from what was typed ([<env>/]<tenant>, or its directory), into REF ENV TENANT DIR
 ctm_ref() {
   local want="${1%/}" d
   local -a found=()
-  [[ "$want" =~ ^[A-Za-z0-9._/-]+$ && "$want" != *..* ]] || anfs_die_next "ctm list" "not a tenant's name: $want"
+  [[ "$want" =~ ^[A-Za-z0-9._/-]+$ && "$want" != *..* ]] || cli_field_err --exit 1 --next "ctm list" tenant invalid "not a tenant's name: $want"
   for d in "$ANFS_CTM_TENANTS_DIR"/*/*/; do
     [[ -f "$d/tenant.yml" ]] || continue
     d="${d%/}"
@@ -25,7 +25,7 @@ ctm_ref() {
 }
 
 ctm_ref_die() {
-  ctm_ref "$1" || anfs_die_next "ctm list" "no tenant $1 in $(anfs_display "$ANFS_CTM_TENANTS_DIR")"
+  ctm_ref "$1" || cli_field_err --exit 1 --next "ctm list" tenant unknown "no tenant $1 in $(anfs_display "$ANFS_CTM_TENANTS_DIR")"
 }
 
 # A YAML file as one line of JSON, into REPLY; 1 when it does not read (REPLY: why)
@@ -53,7 +53,7 @@ ctm_site() {
     [[ " ${sites[*]} " == *" $SITE "* ]] || anfs_die "$REF has nothing at $SITE: no $(anfs_display "$DIR/$SITE.yml")"
   else
     (( ${#sites[@]} > 0 )) || anfs_die "$REF has no site's file: write $(anfs_display "$DIR")/<site>.yml"
-    (( ${#sites[@]} == 1 )) || cli_usage_err "$REF is at ${sites[*]}: say which, --site SITE"
+    (( ${#sites[@]} == 1 )) || cli_field_err site required "$REF is at ${sites[*]}: say which, --site SITE"
     SITE="${sites[0]}"
   fi
 }
@@ -102,16 +102,21 @@ ctm_model() {
   BAD="${BAD%$'\n'}"
 }
 
-# Every problem said, then the end. Usage: ctm_refuse <what is refused>
+# Every problem said, then the end; the last line has the first one, for a caller that is given no
+# other. With --plan there was a plan, so what is wrong now is new: 75. Usage: ctm_refuse <what is refused>
 ctm_refuse() {
-  local file rule what n=0
+  local file rule what n=0 first=""
   [[ -n "$BAD" ]] || return 0
   while IFS=$'\t' read -r file rule what; do
     [[ -n "$file" ]] || continue
-    n=$((n + 1))
+    n=$((n + 1)) first="${first:-$what}"
     if [[ "$file" == offer ]]; then anfs_warn "$what"; else anfs_warn "$(anfs_display "$DIR/$file"): $what"; fi
   done <<< "$BAD"
-  anfs_die "$1: refused, $n problem$([[ $n == 1 ]] || echo s) (above); nothing is planned"
+  what="$n problem$([[ $n == 1 ]] || echo s) (above)"
+  ! anfs_json_lines || what="$first$([[ $n == 1 ]] || echo " (and $((n - 1)) more)")"
+  what="$1: refused, $what; nothing is done"
+  [[ -z "${CLI_OPT[plan]:-}" ]] || cli_field_err --exit 75 plan stale "$what"
+  anfs_die "$what"
 }
 
 # The files' fingerprint: the tenant's and this site's
@@ -119,12 +124,13 @@ ctm_fp() {
   { cat "$DIR/tenant.yml" "$DIR/$SITE.yml"; } | sha256sum | cut -c1-16
 }
 
-# What the site offers, one JSON object from cim, into OFFER. All that ctm reads of cim's
+# What the site offers, one JSON object from cim, into OFFER. All that ctm reads of cim's.
+# Usage: ctm_offer [<seconds to wait for it>]
 ctm_offer() {
   local err rc=0
   anfs_require cim "rws/cloud-infrastructure-manager, on the site's host"
   err="$(mktemp)"
-  OFFER="$(cim cluster offer --site "$SITE" 2>"$err" </dev/null)" || rc=$?
+  OFFER="$(${1:+timeout "$1"} cim cluster offer --site "$SITE" 2>"$err" </dev/null)" || rc=$?
   if (( rc != 0 )) || ! yq -p=json -e '.site' <<< "$OFFER" >/dev/null 2>&1; then
     rc="$(tail -n 3 "$err" | tr '\n' ' ')"; rm -f "$err"
     anfs_die "cim cluster offer --site $SITE gave no offer: ${rc:-no reason said}"
@@ -141,6 +147,19 @@ ctm_token() {
   IFS= read -r line < "$TOKEN_FILE" || true
   [[ "$id" == 'ctm@pve!ctm' && "$line" == "$id"=* ]] \
     || anfs_die "$(anfs_display "$TOKEN_FILE") does not hold ctm@pve!ctm's token: ctm uses no other"
+}
+
+# The way in to the cluster of the last apply's MODEL, as the site offers it now: its address and
+# the token. A site that offers less than it did still gives these. Usage: ctm_way_in [<seconds>]
+ctm_way_in() {
+  local item
+  ctm_offer "$@"
+  for item in api account; do
+    [[ "$(I="$item" yq -p=json -oy '.[strenv(I)].ok' <<< "$OFFER")" == true ]] \
+      || anfs_die "$SITE does not offer $item: $(I="$item" yq -p=json -oy -r '.[strenv(I)].why // "no reason said"' <<< "$OFFER")"
+  done
+  MODEL="$(O="$OFFER" yq -p=json -o=json -I=0 '(strenv(O) | from_json) as $o | .endpoint = $o.api.endpoint | .insecure = ($o.api.insecure // false)' <<< "$MODEL")"
+  ctm_token
 }
 
 # Everything a plan or a test is made from, for the tenant typed: REF DIR SITE OFFER MODEL. The
@@ -180,17 +199,48 @@ ctm_pve() {
   return "$rc"
 }
 
-# The tenant's lock at its site, held to the end of the run
-ctm_lock() {
-  local d
-  d="$(ctm_state_dir)"
-  mkdir -p "$d"
-  anfs_lock "$d/lock" 20 || anfs_fail 75 "another ctm works on $REF at $SITE ($_ANFS_LOCK_WHY)"
-  _CTM_LOCK="$d/lock"
-  anfs_on_exit ctm_unlock
+# The tenant's lock at its site, held to the end of the run. Usage: ctm_lock [<tenths of a second to wait>]
+ctm_lock() { ctm_lock_dir "$(ctm_state_dir)" "$REF at $SITE" "${1:-20}"; }
+
+# Usage: ctm_lock_dir <directory> <what is worked on> <tenths of a second>
+ctm_lock_dir() {
+  mkdir -p "$1"
+  anfs_lock "$1/lock" "$3" || cli_field_err --exit 75 tenant locked "another ctm works on $2 ($_ANFS_LOCK_WHY)"
+  _CTM_LOCKS+=("$1/lock")
+  anfs_on_exit ctm_end
 }
 
-ctm_unlock() { [[ -z "${_CTM_LOCK:-}" ]] || anfs_unlock "$_CTM_LOCK"; _CTM_LOCK=""; }
+ctm_unlock() {
+  local l
+  for l in "${_CTM_LOCKS[@]}"; do anfs_unlock "$l"; done
+  _CTM_LOCKS=()
+}
+
+# From here on what ctm says goes through a reader that takes it all, whether or not the caller
+# still listens: writing to one that has gone would end ctm in the middle of an apply
+ctm_outlive() {
+  [[ ! -t 1 ]] || return 0
+  trap '' HUP
+  local one=false
+  [[ ! /dev/fd/1 -ef /dev/fd/2 ]] || one=true
+  exec > >(cat || true; cat > /dev/null)
+  _CTM_READERS+=($!)
+  if $one; then exec 2>&1
+  elif [[ ! -t 2 ]]; then
+    exec 2> >(cat >&2 || true; cat > /dev/null)
+    _CTM_READERS+=($!)
+  fi
+  anfs_on_exit ctm_end
+}
+
+# At the end of the run: the locks let go of, the readers done
+ctm_end() {
+  ctm_unlock
+  (( ${#_CTM_READERS[@]} > 0 )) || return 0
+  exec >&- 2>&-
+  wait "${_CTM_READERS[@]}" || true
+}
+_CTM_LOCKS=() _CTM_READERS=()
 
 # The tenant's number, written down for good: it is not given to another
 ctm_number_keep() {
@@ -199,25 +249,39 @@ ctm_number_keep() {
   grep -qxF "$n $REF" "$f" 2>/dev/null || printf '%s %s\n' "$n" "$REF" >> "$f"
 }
 
-ctm_record() { anfs_write_atomic "$(ctm_state_dir)/record" "$1 $EPOCHSECONDS $2"$'\n' 0600; }
+# Usage: ctm_record <ok|failed|applying> <fingerprint>
+ctm_record() { anfs_write_atomic "$(ctm_state_dir)/record" "$1 $EPOCHSECONDS $2 $$"$'\n' 0600; }
 
 # STATUS of the tenant at SITE, into REPLY, by the records alone
 ctm_status() {
-  local d s="" at fp
+  local d s="" at fp pid
   d="$(ctm_state_dir)"
-  [[ ! -f "$d/record" ]] || read -r s at fp < "$d/record"
+  [[ ! -f "$d/record" ]] || read -r s at fp pid < "$d/record"
   case "$s" in
     "") REPLY=pending ;;
     ok) if [[ "$fp" == "$(ctm_fp)" ]]; then REPLY=ok; else REPLY=changed; fi ;;
+    # one that was killed says no more than that it was applying
+    applying) if grep -qs ctm "/proc/$pid/cmdline"; then REPLY=applying; else REPLY=failed; fi ;;
     *) REPLY=failed ;;
   esac
 }
 
-# What the operator adds to the site's network.yml: the leg, from the model
+# What a plan is made from, as 16 characters: the files, the model (so the offer), the state
+ctm_inputs() {
+  { ctm_fp; printf '%s\n' "$MODEL"; cat "$(ctm_state_dir)/terraform.tfstate" 2>/dev/null || true; } | sha256sum | cut -c1-16
+}
+
+# --plan's id is not the plan there is now. Usage: ctm_stale <what changed>
+ctm_stale() {
+  cli_field_err --exit 75 plan stale "$REF at $SITE: refused: $1 changed since plan ${CLI_OPT[plan]}; nothing is done (ctm plan $REF makes another)"
+}
+
+# What the operator adds to the site's network.yml: the leg, from the model.
+# Usage: ctm_leg_say [<key> <value>]...   (more for the JSON's result)
 ctm_leg_say() {
   local leg
   leg="$(ctm_m .leg)"
-  if anfs_json_lines; then anfs_result tenant "$REF" site "$SITE" leg "$leg"; return 0; fi
+  if anfs_json_lines; then anfs_result tenant "$REF" site "$SITE" "$@" leg "$leg"; return 0; fi
   ! anfs_quiet || return 0
   cat <<LEG
 

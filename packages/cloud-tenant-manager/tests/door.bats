@@ -1,0 +1,278 @@
+#!/usr/bin/env bats
+# ctm over the toolkit API: anfs rpc itself, and ctm's own door in front of it. The real anfs (the
+# mounted core's), its ppm a stand-in; the cluster is helper.bash's.
+
+bats_require_minimum_version 1.5.0
+load helper
+setup() { ctm_setup; rpc_setup; }
+teardown() {
+  [[ -z "${DOOR_PID:-}" ]] || kill "$DOOR_PID" 2>/dev/null || true
+  ctm_teardown
+}
+
+SOCK() { printf '%s/run/anfs/sockets/ctm.sock' "$T"; }
+
+# The door, open. What reaches anfs is in asked: a line per request
+door() {
+  mkdir -p "$T/front"
+  printf '#!/usr/bin/env bash\nIFS= read -r l; printf "%%s %%s\\n" "$*" "$l" >> "%s/asked"\nexec "%s" "$@" <<< "$l"\n' "$T" "$HOME/.local/bin/anfs" > "$T/front/anfs"
+  chmod +x "$T/front/anfs"
+  : > "$T/asked"
+  PATH="$T/front:$PATH" "$CTM" __door > "$T/door.log" 2>&1 3>&- &
+  DOOR_PID=$!
+  until_ok python3 -IB "$PKG/home/.local/lib/anfs/tools/ctm/sh/door.py" ask "$(SOCK)"
+}
+
+# Lines sent on one connection, the answers in output. Usage: say <line>...
+say() {
+  run python3 - "$(SOCK)" "$@" <<'P'
+import socket, sys
+s = socket.socket(socket.AF_UNIX); s.settimeout(90); s.connect(sys.argv[1])
+s.sendall("".join(a + "\n" for a in sys.argv[2:]).encode("utf-8", "surrogateescape")); s.shutdown(socket.SHUT_WR)
+while b := s.recv(65536):
+    sys.stdout.write(b.decode())
+P
+  echo "$output"
+}
+# Usage: call <method> [<params, JSON>] [<id>]
+call() { say "{\"jsonrpc\":\"2.0\",\"id\":${3:-7},\"method\":\"$1\",\"params\":${2:-{\}}}"; }
+code() { yq -p=json -oy '.error.code' <<< "${lines[${1:-0}]}"; }
+
+@test "rpc: ctm's commands are methods, their results typed" {
+  tenant acme 1
+  rpc ctm.tenant.list '{}' read
+  [ "$(jl '.result[0].tenant')" = lab/acme ]
+  rpc ctm.instance.list '{"tenant": "acme"}' read
+  [ "$(jl '.result[0] | .name + " " + .status + " " + (.cores | tag)')" = "web1 pending !!int" ]
+  rpc ctm.instance.show '{"tenant": "acme", "name": "web1"}' read
+  [ "$(jl .result.image)" = debian-13 ]
+  rpc ctm.image.list '{"site": "lab"}' read
+  [ "$(jl '.result[1].latest')" = debian-13 ]
+  rpc ctm.instance.create '{"tenant": "acme", "name": "web2", "image": "debian-13", "cores": 9, "memory": "512M", "disk": "10G"}'
+  [ "$(jl '.error.message | from_json | .field')" = cores ]
+  rpc ctm.instance.create '{"tenant": "acme", "name": "web2", "image": "debian-13", "cores": 1, "memory": "512M", "disk": "10G"}' read
+  [ "$(jl .error.code)" = -32002 ]
+  rpc ctm.instance.create '{"tenant": "acme", "name": "web2", "image": "debian-13", "cores": 1, "memory": "512M", "disk": "10G"}'
+  [ "$(jl '.result[] | select(has("result")) | .result.name')" = web2 ]
+  rpc ctm.tenant.plan '{"tenant": "acme"}'
+  id="$(jl '.result[] | select(has("result")) | .result.plan')"
+  [[ "$id" =~ ^[0-9a-f]{32}$ ]]
+  rpc ctm.tenant.apply "{\"tenant\": \"acme\", \"plan\": \"$id\"}"
+  [ "$(jl .error.code)" = 77 ]
+  rpc ctm.tenant.apply "{\"tenant\": \"acme\", \"plan\": \"$id\", \"yes\": true}"
+  [ "$(jl '.result[] | select(has("summary")) | .summary')" = "lab/acme at lab: applied" ]
+  rpc ctm.tenant.apply "{\"tenant\": \"acme\", \"plan\": \"$id\", \"yes\": true}"
+  [ "$(jl .error.code) $(jl '.error.message | from_json | .code')" = "75 stale" ]
+  rpc ctm.tenant.destroy '{"tenant": "acme", "yes": true}'
+  [ "$(jl .error.code)" = 77 ]
+}
+
+@test "door: the socket is its user's alone, a stale one is replaced, a second door refused" {
+  mkdir -p "$T/run/anfs/sockets"; chmod 755 "$T/run/anfs/sockets"
+  python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$(SOCK)"
+  door
+  [ "$(stat -c '%a %F' "$(SOCK)")" = "600 socket" ]
+  [ "$(stat -c %a "$T/run/anfs/sockets")" = 700 ]
+  run "$CTM" __door
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"a door is open already"* ]]
+}
+
+@test "door: the trial's methods and no other; what is refused runs nothing" {
+  tenant acme 1
+  door
+  local m n=0
+  for m in ctm.tenant.destroy ctm.tenant.validate ctm.config.set ctm.config.list ctm.instance.remove ctm.door.down \
+    ctm.door.status ppm.package.list ppm.package.install pcm.container.exec anfs.call.create anfs.call.show anfs.rpc \
+    ctm.tenant ctm.list ctm.__door "ctm.tenant.list " CTM.tenant.list ctm.tenant.list.x "ctm.tenant.list\\nctm.tenant.destroy" ""; do
+    call "$m" '{"tenant": "acme", "yes": true}'
+    [ "$(code)" = -32002 ]
+  done
+  [ ! -s "$T/asked" ]
+  call ctm.tenant.list
+  [ "$(jl '.result[0].tenant')" = lab/acme ]
+  [ "$(jl .id)" = 7 ]
+  call ctm.tenant.list '{}' '"a-b"'
+  [ "$(jl .id)" = a-b ]
+  # a read runs under the read grant
+  run ! grep -v '^rpc --grant read ' "$T/asked"
+  grep -q 'ctm.tenant.list' "$T/asked"
+}
+
+@test "door: a request cannot carry a second one, or more than its method takes" {
+  tenant acme 1
+  door
+  say '{"jsonrpc":"2.0","id":1,"method":"ctm.tenant.list","method":"ctm.tenant.destroy"}'; [ "$(code)" = -32700 ]
+  say '{"jsonrpc":"2.0","id":1,"method":"ctm.tenant.list","params":{},"params":{"yes":true}}'; [ "$(code)" = -32700 ]
+  say '[{"jsonrpc":"2.0","id":1,"method":"ctm.tenant.list"}]'; [ "$(code)" = -32600 ]
+  say '{"jsonrpc":"2.0","id":1,"method":"ctm.tenant.list","token":"x"}'; [ "$(code)" = -32600 ]
+  say '{"jsonrpc":"2.0","id":{"a":1},"method":"ctm.tenant.list"}'; [ "$(code)" = -32600 ]
+  say '{"jsonrpc":"2.0","id":1,"method":["ctm.tenant.list"]}'; [ "$(code)" = -32002 ]
+  say '{"jsonrpc":"2.0","id":1,"method":"ctm.tenant.list","params":[]}'; [ "$(code)" = -32602 ]
+  call ctm.tenant.show '{"tenant":"acme\u0000--site=x"}'; [ "$(code)" = -32602 ]
+  call ctm.tenant.show '{"tenant":"acme\n{\"method\":\"ctm.tenant.destroy\"}"}'; [ "$(code)" = -32602 ]
+  call ctm.tenant.show '{"tenant":"\ud800"}'; [ "$(code)" = -32602 ]
+  call ctm.tenant.show '{"tenant":1e999}'; [ "$(code)" = -32603 ]
+  call ctm.tenant.show '{"tenant":{"a":1}}'; [ "$(code)" = -32602 ]
+  call ctm.tenant.show '{"--tenant":"acme"}'; [ "$(code)" = -32602 ]
+  call rpc.discover '{"x":1}'; [ "$(code)" = -32602 ]
+  say "$(printf '%070000d' 1)"; [ "$(code)" = -32600 ]
+  # no id: it asks no answer, so it is not run
+  say '{"jsonrpc":"2.0","method":"ctm.tenant.list"}'; [ -z "$output" ]
+  [ ! -s "$T/asked" ]
+  # these get to anfs, which knows what the method takes
+  local p
+  for p in '"config":"x"' '"ANFS_CTM_TENANTS_DIR":"/tmp"' '"anfs_ctm_tenants_dir":"/tmp"' '"debug":true' '"trace":true' '"passthrough":["-n"]' '"json":true'; do
+    call ctm.tenant.show "{\"tenant\":\"acme\",$p}"; [ "$(code)" = -32602 ]
+  done
+  # an argument that looks like an option is an argument
+  call ctm.tenant.show '{"tenant":"--trace"}'
+  [ "$(code)" = 1 ]
+  [ "$(jl '.error.data.command | join(" ")')" = "ctm show -- --trace" ]
+  call ctm.tenant.show '{"tenant":"nope"}'
+  [ "$(jl '.error.message | from_json | .field + " " + .code')" = "tenant unknown" ]
+}
+
+@test "door: a new tenant's key is text; a file of the host's is not read" {
+  door
+  echo "ssh-ed25519 AAAAFILE host" > "$T/id.pub"
+  call ctm.tenant.create "{\"tenant\":\"lab/acme\",\"site\":\"lab\",\"ssh_key\":\"$T/id.pub\"}"
+  [ "$(code)" = -32602 ]
+  [ ! -s "$T/asked" ]
+  # nor by the text's own name
+  call ctm.tenant.create "{\"tenant\":\"lab/acme\",\"site\":\"lab\",\"ssh_public_key\":\"$T/id.pub\"}"
+  [ "$(jl '.error.message | from_json | .code')" = invalid ]
+  [ ! -e "$ANFS_CTM_TENANTS_DIR/lab/acme" ]
+  call ctm.tenant.create '{"tenant":"lab/acme","site":"lab","ssh_public_key":"ssh-ed25519 AAAATEXT app"}'
+  [ "$(yq '.ssh_keys[0]' "$ANFS_CTM_TENANTS_DIR/lab/acme/tenant.yml")" = "ssh-ed25519 AAAATEXT app" ]
+  call rpc.discover
+  [ "$(jl '.result.methods[] | select(.name == "ctm.tenant.create") | .params | map(.name) | (contains(["ssh_public_key"]) | tostring) + " " + (any_c(. == "ssh_key") | tostring)')" = "true false" ]
+}
+
+@test "door: discover has the door's methods alone, with their schemas; version, and no other tool's" {
+  door
+  call rpc.discover
+  [ "$(jl '.result.methods | map(.name) | sort | join(" ")')" = "anfs.version.show ctm.image.list ctm.instance.create ctm.instance.list ctm.instance.show ctm.tenant.apply ctm.tenant.create ctm.tenant.list ctm.tenant.plan ctm.tenant.show ctm.tenant.test rpc.discover" ]
+  [ "$(jl '.result.methods[] | select(.name == "ctm.instance.create") | .params | map(.name) | join(" ")')" = "site image cores memory disk yes tenant name streaming" ]
+  [ "$(jl '.result.methods[] | select(.name == "ctm.tenant.apply") | .params[] | select(.name == "plan") | .["x-anfs-option"]')" = --plan ]
+  [ "$(jl '.result["x-anfs-tools"] | keys | join(" ")')" = ctm ]
+  [ "$(jl '.result.components.schemas | has("Messages")')" = true ]
+  call anfs.version.show
+  [[ "$(jl .result.version)" =~ ^[0-9]+\.[0-9]+ ]]
+  [ "$(jl '.result | has("tools") | tostring')" = false ]
+}
+
+@test "door: calls run side by side on one connection, each answer with its id" {
+  tenant acme 1
+  export FAKE_TOFU_WAIT="$T/go"
+  door
+  # an apply that waits, and reads that are answered meanwhile
+  python3 - "$(SOCK)" "$T/go" > "$T/got" <<'P' 3>&-
+import json, os, socket, sys
+s = socket.socket(socket.AF_UNIX); s.settimeout(90); s.connect(sys.argv[1])
+def ask(i, m, p): s.sendall(json.dumps({"jsonrpc": "2.0", "id": i, "method": m, "params": p}).encode() + b"\n")
+f = s.makefile("r")
+ask("up", "ctm.tenant.apply", {"tenant": "acme", "yes": True, "streaming": True})
+for l in f:
+    if "applying" in l: break
+print(l, end="")
+for i in range(3): ask(i, "ctm.tenant.show", {"tenant": "acme"})
+seen = 0
+for l in f:
+    print(l, end="")
+    r = json.loads(l)
+    if r.get("id") in (0, 1, 2):
+        seen += 1
+        assert r["result"]["status"] == "applying", l
+    if seen == 3: open(sys.argv[2], "w").close(); seen += 1
+    if r.get("id") == "up": break
+P
+  cat "$T/got"
+  output="$(cat "$T/got")"
+  [ "$(yq -p=json -oy '.params.id' <<< "$(head -n 1 "$T/got")")" = up ]
+  [ "$(tail -n 1 "$T/got" | yq -p=json -oy '.id + " " + (.result.exit | tostring)')" = "up 0" ]
+  grep -q '"item": "instance web1"' "$T/got"
+}
+
+@test "door: the caller gone in the middle of an apply: it ends, and is told truly" {
+  tenant acme 1
+  export FAKE_TOFU_WAIT="$T/go"
+  door
+  call ctm.tenant.plan '{"tenant":"acme"}'
+  id="$(jl '.result[] | select(has("result")) | .result.plan')"
+  local streaming
+  for streaming in true false; do
+    rm -f "$T/go" "$T/go.on"
+    python3 - "$(SOCK)" "$id" "$streaming" "$T/go.on" <<'P'
+import json, os, socket, sys, time
+s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1])
+s.sendall(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ctm.tenant.apply",
+                      "params": {"tenant": "acme", "plan": sys.argv[2], "yes": True, "streaming": sys.argv[3] == "true"}}).encode() + b"\n")
+while not os.path.exists(sys.argv[4]): time.sleep(0.05)
+P
+    call ctm.tenant.show '{"tenant":"acme"}'
+    [ "$(jl .result.status)" = applying ]
+    touch "$T/go"
+    applied() { [ "$(cut -d' ' -f1 "$STATE/sites/lab/lab/acme/record")" = ok ]; }
+    until_ok applied
+    call ctm.tenant.show '{"tenant":"acme"}'
+    [ "$(jl .result.status)" = ok ]
+    call ctm.instance.list '{"tenant":"acme"}'
+    [ "$(jl '.result[0] | .status + " " + .address')" = "running 10.43.1.11" ]
+    # again, from nothing
+    pve_set '.vms = {"1041": .vms["1041"]} | .vnets = {} | .pools = {"ctm": "cim"}'
+    rm -r "$STATE/sites/lab"
+  done
+}
+
+@test "door: closed in the middle of an apply, the apply ends" {
+  tenant acme 1
+  export FAKE_TOFU_WAIT="$T/go"
+  door
+  say_and_wait() { call ctm.tenant.apply '{"tenant":"acme","yes":true,"streaming":true}'; }
+  say_and_wait > /dev/null 2>&1 3>&- &
+  until_ok test -e "$T/go.on"
+  kill "$DOOR_PID"; wait "$DOOR_PID" || true
+  touch "$T/go"
+  applied() { [ "$(cut -d' ' -f1 "$STATE/sites/lab/lab/acme/record")" = ok ]; }
+  until_ok applied
+  run "$CTM" show acme --json
+  [ "$(yq -p=json .status <<< "$output")" = ok ]
+}
+
+@test "door: up writes and starts its service, down takes it away; nothing else opens it" {
+  cat > "$T/bin/systemctl" <<S
+#!/usr/bin/env bash
+echo "\$*" >> "$T/systemctl"
+case "\$*" in
+  *" restart ctm-door.service") XDG_RUNTIME_DIR="$T/run" setsid "$CTM" __door > "$T/door.log" 2>&1 3>&- & echo \$! > "$T/door.pid" ;;
+  *"disable --now ctm-door.service") kill "\$(cat "$T/door.pid")" ;;
+  *show*) printf 'ActiveState=active\nMainPID=%s\n' "\$(cat "$T/door.pid" 2>/dev/null || echo 0)" ;;
+esac
+S
+  printf '#!/bin/sh\necho yes\n' > "$T/bin/loginctl"
+  chmod +x "$T/bin/systemctl" "$T/bin/loginctl"
+  local unit="$XDG_CONFIG_HOME/systemd/user/ctm-door.service"
+  run "$CTM" door status --json
+  echo "$output"
+  [ "$status" -eq 1 ]
+  [ "$(yq -p=json -oy '.status + " " + (.answering | tostring)' <<< "$output")" = "not installed false" ]
+  run "$CTM" door up -n
+  [ "$status" -eq 0 ]
+  [ ! -e "$unit" ]; [ ! -e "$T/systemctl" ]
+  run "$CTM" door up
+  echo "$output"
+  [ "$status" -eq 0 ]
+  DOOR_PID="$(cat "$T/door.pid")"
+  cat "$unit"
+  grep -q '^ExecStart=.*/ctm __door$' "$unit"
+  grep -q '^KillMode=process$' "$unit"
+  run "$CTM" door status --json
+  [ "$status" -eq 0 ]
+  [ "$(yq -p=json -oy '.status + " " + .socket + " " + (.methods | length | tostring)' <<< "$output")" = "running $(SOCK) 10" ]
+  # the package's removal closes it; a reinstall does not
+  _ANFS_LIB_DIR="$ANFS_LIB" bash -c 'keep_tracker=true; . "$1"; post_remove' _ "$PKG/install.sh"
+  [ -e "$unit" ]
+  _ANFS_LIB_DIR="$ANFS_LIB" bash -c '. "$1"; post_remove' _ "$PKG/install.sh"
+  [ ! -e "$unit" ]; [ ! -e "$(SOCK)" ]
+}

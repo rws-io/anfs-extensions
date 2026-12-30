@@ -101,3 +101,52 @@ no_secret() {
   found="$(grep -rl -- "$SECRET" "$HOME" "$T/infra" "$FAKE_TOFU_LOG" 2>/dev/null || true)"
   [[ -z "$found" ]] || { echo "the secret is in: $found"; return 1; }
 }
+
+# A value of a line of JSON Lines: the first line that has it. Usage: jl <yq path>
+jl() {
+  local l v
+  while IFS= read -r l; do
+    [[ "$l" == '{'* ]] || continue
+    v="$(yq -p=json -oy -r "$1 // \"\"" <<< "$l" 2>/dev/null)" || continue
+    [[ -z "$v" ]] || { printf '%s\n' "$v"; return 0; }
+  done <<< "$output"
+  return 1
+}
+
+# Until <command> succeeds, 60 seconds at most
+until_ok() {
+  local i
+  for i in {1..600}; do ! "$@" 2>/dev/null || return 0; sleep 0.1; done
+  echo "never: $*"
+  return 1
+}
+
+# The real anfs, ctm installed and opened to it as ppm would (ppm itself a stand-in)
+rpc_setup() {
+  local kernel d="$T/distro" bin="$HOME/.local/bin" track="$XDG_STATE_HOME/anfs/tools/ppm/installed/rws"
+  kernel="$(cd -P "$ANFS_LIB/../../.." && pwd)"
+  [[ -x "$kernel/distro/bin/anfs" ]] || skip "anfs itself: set ANFS_TEST_LIB to a core checkout's distro/lib/anfs"
+  mkdir -p "$bin" "$track" "$d/bin" "$d/lib" "$HOME/.local/lib"
+  ln -s "$kernel/distro/lib/anfs" "$d/lib/anfs"
+  ln -s "$kernel/distro/lib/ppm" "$d/lib/ppm"
+  ln -s "$kernel/distro/bin/anfs" "$d/bin/anfs"
+  ln -s "$kernel/distro/bin/anfs" "$bin/anfs"
+  ln -s "$CTM" "$bin/ctm"
+  cat > "$d/bin/ppm" <<S
+#!/usr/bin/env bash
+case "\$*" in
+  "list --meta rpc --json") yq -o=json '[{"package": "rws/cloud-tenant-manager", "status": "installed", "value": (.meta.rpc | tostring)}]' "$PKG/package.yml" ;;
+  *) echo "[]" ;;
+esac
+S
+  chmod +x "$d/bin/ppm"
+  printf 'files:\n  - ".local/bin/ctm"\n' > "$track/cloud-tenant-manager.yml"
+  printf 'organizations: {}\n' > "$XDG_CONFIG_HOME/anfs/machine.yml"
+  export ANFS_LIB="$d/lib/anfs" PATH="$bin:$PATH"
+}
+
+# One call over anfs rpc. Usage: rpc <method> [<params, JSON>] [read]
+rpc() {
+  run --separate-stderr anfs rpc --grant "${3:-write}" <<< "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"$1\", \"params\": ${2:-{\}}}"
+  echo "$1: $output"
+}

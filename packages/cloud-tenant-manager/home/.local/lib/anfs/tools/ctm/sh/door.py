@@ -1,0 +1,229 @@
+"""ctm's door: a socket of the user's own on which a program asks ctm, and nothing else, over
+anfs rpc. The standard library only.
+
+  door.py open <socket>   serve it, until stopped
+  door.py ask <socket>    whether a door answers there: exit 0 when it does
+  door.py methods         the methods it takes, a line each
+
+The protocol is anfs rpc's: JSON-RPC 2.0, a request a line. Only a method in ALLOWED is passed on,
+each to an `anfs rpc` of its own under the grant the method needs, so calls run side by side and
+one that goes on is not in another's way. What is passed on is written here again from what was
+read (one method, params that are plain values), never the caller's bytes. Which params a method
+takes is ctm's declaration, and anfs rpc refuses any other.
+
+A call runs to its end whether or not its caller is still there: what it says is read all the same.
+Who may call is the socket's permissions: its user alone (0600, in a directory 0700).
+"""
+import json
+import os
+import re
+import shutil
+import socket
+import struct
+import subprocess
+import sys
+import threading
+
+# method: the grant it runs under, and how long a call that does not stream may take, in seconds
+ALLOWED = {
+    "ctm.tenant.list": ("read", 60),
+    "ctm.tenant.show": ("read", 60),
+    "ctm.tenant.create": ("write", 60),
+    "ctm.tenant.plan": ("write", 900),
+    "ctm.tenant.apply": ("write", 7200),
+    "ctm.tenant.test": ("write", 300),
+    "ctm.instance.list": ("read", 60),
+    "ctm.instance.show": ("read", 60),
+    "ctm.instance.create": ("write", 60),
+    "ctm.image.list": ("read", 60),
+}
+# what a method takes on the command line and not here: a file of this host's to read
+KEPT = {"ctm.tenant.create": {"ssh_key"}}
+# what an SDK asks of any anfs before its first call; both say only what concerns ctm
+ABOUT = ("rpc.discover", "anfs.version.show")
+LINE = 64 * 1024
+CALLS = threading.BoundedSemaphore(16)
+SEND = 30  # seconds a caller may leave its answer unread
+
+
+class No(Exception):
+    def __init__(self, code, why, at=None):
+        super().__init__(why)
+        self.code, self.at = code, at
+
+
+def once(pairs):
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise ValueError("a key given twice")
+    return out
+
+
+def bad(v):
+    raise ValueError(f"{v} is not JSON")
+
+
+def plain(v):
+    return v is None or isinstance(v, (int, float)) or isinstance(v, str) and not re.search(r"[\x00-\x1f\x7f\ud800-\udfff]", v)
+
+
+def request(line):
+    """A line as (id, method, params), or None for one that asks no answer (no id: never run)."""
+    try:
+        r = json.loads(line, object_pairs_hook=once, parse_constant=bad)
+    except (ValueError, RecursionError) as e:
+        raise No(-32700, f"not JSON: {e}") from None
+    if not isinstance(r, dict):
+        raise No(-32600, "a request is one object a line")
+    if "id" not in r and "method" in r:
+        return None
+    at = r.get("id")
+    if not isinstance(at, (int, str)) or isinstance(at, bool):
+        raise No(-32600, "id is a string or a whole number")
+    if r.get("jsonrpc") != "2.0" or set(r) - {"jsonrpc", "id", "method", "params"}:
+        raise No(-32600, "a request is jsonrpc 2.0, id, method and params", at)
+    method, params = r.get("method"), {} if r.get("params") is None else r["params"]
+    if not isinstance(method, str) or method not in ALLOWED and method not in ABOUT:
+        raise No(-32002, f"refused: {json.dumps(method)} is not on ctm's door", at)
+    if not isinstance(params, dict) or params and method in ABOUT:
+        raise No(-32602, "params is an object, by name" if method in ALLOWED else f"{method} takes no params", at)
+    for k in KEPT.get(method, set()) & set(params):
+        raise No(-32602, f"param {json.dumps(k)} is a file of this host's: not on ctm's door", at)
+    for k, v in params.items():
+        if not re.fullmatch(r"[a-z][a-z0-9_]*", k):
+            raise No(-32602, f"no param is named {json.dumps(k)}", at)
+        if not all(map(plain, v if isinstance(v, list) else [v])):
+            raise No(-32602, f"param {json.dumps(k)}: a plain value, or a list of them, without control characters", at)
+    return at, method, params
+
+
+def own(method, result):
+    """What the API says of itself, ctm's part alone."""
+    if method == "anfs.version.show":
+        return {k: v for k, v in result.items() if k != "tools"}
+    result["methods"] = [m for m in result["methods"] if m["name"] in ALLOWED or m["name"] in ABOUT]
+    for m in result["methods"]:
+        m["params"] = [p for p in m.get("params", []) if p["name"] not in KEPT.get(m["name"], ())]
+    result["x-anfs-tools"] = {k: v for k, v in result.get("x-anfs-tools", {}).items() if k == "ctm"}
+    return result
+
+
+class Caller:
+    def __init__(self, conn):
+        self.conn, self.lock, self.gone = conn, threading.Lock(), False
+        conn.setsockopt(socket.SOL_SOCKET, socket.SO_SNDTIMEO, struct.pack("ll", SEND, 0))
+
+    def send(self, message):
+        with self.lock:
+            if self.gone:
+                return
+            try:
+                self.conn.sendall(json.dumps(message).encode() + b"\n")
+            except OSError:
+                self.gone = True
+
+    def error(self, at, code, why):
+        self.send({"jsonrpc": "2.0", "id": at, "error": {"code": code, "message": why}})
+
+    def serve(self):
+        """Each line a call of its own; the connection ends when its caller has, and every call."""
+        calls = []
+        with self.conn, self.conn.makefile("rb") as lines:
+            while True:
+                try:
+                    line = lines.readline(LINE + 1)
+                except OSError:
+                    break
+                if not line:
+                    break
+                if len(line) > LINE:
+                    self.error(None, -32600, f"a request is at most {LINE} bytes")
+                    break
+                if not line.strip():
+                    continue
+                try:
+                    asked = request(line)
+                except No as e:
+                    self.error(e.at, e.code, str(e))
+                    continue
+                if asked is None:
+                    continue
+                if not CALLS.acquire(blocking=False):
+                    self.error(asked[0], -32003, "busy: too many calls at once")
+                    continue
+                calls = [c for c in calls if c.is_alive()] + [threading.Thread(target=self.call, args=asked)]
+                calls[-1].start()
+            for c in calls:
+                c.join()
+
+    def call(self, at, method, params):
+        try:
+            self.run(at, method, params)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+            self.error(at, -32603, f"anfs rpc: {e}")
+        finally:
+            CALLS.release()
+
+    def run(self, at, method, params):
+        grant, limit = ALLOWED.get(method, ("read", 60))
+        asked = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}, allow_nan=False)
+        # a session of its own: what stops the door does not stop an apply
+        with subprocess.Popen([shutil.which("anfs") or "anfs", "rpc", "--grant", grant], stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, start_new_session=True, cwd="/",
+                              env={**os.environ, "ANFS_RPC_TIMEOUT": str(limit)}) as p:
+            p.stdin.write(asked.encode() + b"\n")
+            p.stdin.close()
+            answered = False
+            # to its last line, whoever listens
+            for line in p.stdout:
+                try:
+                    said = json.loads(line)
+                except ValueError:
+                    continue
+                if "id" in said:
+                    answered, said["id"] = True, at
+                    if method in ABOUT and "result" in said:
+                        said["result"] = own(method, said["result"])
+                else:
+                    said["params"]["id"] = at
+                self.send(said)
+        if not answered:
+            self.error(at, -32603, "anfs rpc ended without an answer")
+
+
+def answers(path):
+    with socket.socket(socket.AF_UNIX) as s:
+        s.settimeout(3)
+        try:
+            s.connect(path)
+            s.sendall(b"?\n")
+            return b"-32700" in s.recv(1024)
+        except OSError:
+            return False
+
+
+def door(path):
+    if answers(path):
+        sys.exit(f"ctm: a door is open already: {path}")
+    was = os.umask(0o077)
+    where = os.path.dirname(path)
+    os.makedirs(where, exist_ok=True)
+    os.chmod(where, 0o700)
+    if os.path.lexists(path):
+        os.remove(path)
+    with socket.socket(socket.AF_UNIX) as s:
+        s.bind(path)
+        os.chmod(path, 0o600)
+        os.umask(was)
+        s.listen()
+        while True:
+            threading.Thread(target=Caller(s.accept()[0]).serve, daemon=True).start()
+
+
+if __name__ == "__main__":
+    if sys.argv[1] == "open":
+        door(sys.argv[2])
+    elif sys.argv[1] == "ask":
+        sys.exit(not answers(sys.argv[2]))
+    else:
+        print("\n".join(ALLOWED))

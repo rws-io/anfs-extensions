@@ -146,7 +146,7 @@ teardown() { ctm_teardown; }
   [ "$status" -eq 0 ]
   [[ "$output" == *"instance web1"*"VM 4300101 on pve3: 1 cores, 512M, 10G"* ]]
   [[ "$output" == *"    - {name: acme, bridge: t430011, cidr: 10.43.1.0/24, vip: 1, first: 2}"* ]]
-  [ "${lines[-1]}" = "next: ctm apply lab/acme" ]
+  [[ "${lines[-1]}" =~ ^"next: ctm apply lab/acme --plan "[0-9a-f]{32}$ ]]
   cmp "$FAKE_PVE_STATE" "$T/was"
   [ ! -e "$STATE/numbers" ]
   [ ! -e "$STATE/sites/lab/lab/acme/record" ]

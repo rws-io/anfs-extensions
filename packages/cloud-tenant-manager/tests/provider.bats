@@ -15,7 +15,12 @@ teardown() { ctm_teardown; }
 
 @test "provider: made, unchanged on a second plan, grown, removed; no call refused; no secret kept" {
   tenant acme 1
-  run "$CTM" apply acme -y
+  # the real plan's id is the same each time, and is what apply takes
+  run "$CTM" plan acme --json
+  echo "$output"
+  id="$(jl .result.plan)"
+  run "$CTM" plan acme --json; [ "$(jl .result.plan)" = "$id" ]
+  run "$CTM" apply acme --plan "$id" -y
   echo "$output"
   [ "$status" -eq 0 ]
   sort "$T/calls" | uniq -c
@@ -36,7 +41,15 @@ teardown() { ctm_teardown; }
   [[ "$output" == *"no change"* ]]
   # more memory is an update in place
   tenant acme 1 '{web1: {image: debian-13, cores: 1, memory: 1G, disk: 10G}}'
-  run "$CTM" apply acme -y
+  run "$CTM" plan acme --json; id="$(jl .result.plan)"
+  # changed there by hand since: another plan
+  pve_set '.vms["4300101"].config.cores = 2'
+  run "$CTM" apply acme --plan "$id" -y
+  echo "$output"
+  [ "$status" -eq 75 ]
+  [ "$(pve '.vms["4300101"].config.memory')" = 512 ]
+  pve_set '.vms["4300101"].config.cores = 1'
+  run "$CTM" apply acme --plan "$id" -y
   echo "$output"
   [ "$status" -eq 0 ]
   [[ "$output" == *"instance web1"*update*"memory.dedicated: it restarts"* ]]

@@ -1,4 +1,4 @@
-version: 0.1.2
+version: 0.2.0
 author: rjayroach
 description: "A cluster's tenants: their pool, network and instances (ctm)"
 categories: [pdt]
@@ -15,4 +15,10 @@ meta:
   anfs:
     min: 0.45.0
   kinds:
-    - {name: tenants, noun: tenant, nested: true, summary: "Tenants: what each has on a cluster"}
+    - {name: tenants, tool: ctm, noun: tenant, nested: true, summary: "Tenants: what each has on a cluster"}
+    # parts of a tenant's files, what a site offers, ctm's own socket: no files of their own
+    - {name: tenant-instances, tool: ctm, class: state, noun: instance}
+    - {name: site-images, tool: ctm, class: state, noun: image}
+    - {name: ctm-door, tool: ctm, class: state, noun: door}
+  # its commands are methods of the toolkit API (anfs rpc), ctm.tenant.list and the rest
+  rpc: true

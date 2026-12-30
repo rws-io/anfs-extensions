@@ -5,8 +5,11 @@ from two small files. ctm runs on the site's host (Linux), beside cim, and learn
 command of cim's, `cim cluster offer`: nothing else of cim's is read.
 
     ctm create lab/acme --site lab --ssh-key ~/.ssh/id_ed25519.pub
-    ctm plan acme        # the quota, the site's offer, OpenTofu's plan; changes nothing
+    ctm image list --site lab
+    ctm instance create acme web1 --image debian-13 --cores 1 --memory 512M --disk 10G
+    ctm plan acme        # the quota, the site's offer, OpenTofu's plan, its id; changes nothing
     ctm apply acme       # the same plan, a question, then that plan
+    ctm instance list acme; ctm instance show acme web1
     ctm test acme        # what runs, against the files and the quota
     ctm destroy acme     # all of it, for good; its name is typed to confirm
     ctm list; ctm show acme; ctm validate
@@ -35,6 +38,26 @@ An instance is numbers, not a size's name. `image` is one the site offers, or it
 date: the newest then. A newer image later rebuilds nothing; another name in the file rebuilds the
 instance, and the plan says its disk is lost. `networks: {default: {dns: [..]}}` names other
 resolvers than `ANFS_CTM_DNS`'s (public ones: a tenant does not reach the site's).
+
+`ctm instance create` writes an instance into the site's file and nothing in the cluster. Its
+comments and other entries stay; blank lines may go. What `ctm validate` refuses, the quota
+included, is refused, and nothing is written.
+
+`ctm instance list` has a status for each: `running` or `stopped`, asked of Proxmox then with
+ctm's token; `pending`, in the file and not made (or not there any more); `unknown`, when the
+cluster could not be asked, and a warning says why.
+
+## A plan's id
+
+`ctm plan` ends with its plan's id, and `ctm apply --plan <id>` does what that plan said or
+nothing: it makes the plan again, under the tenant's lock, and ends with 75 when the files, the
+site's offer, ctm's state or what OpenTofu would change is not what it was. The id is a hash of
+those: nothing is kept for it, and it does not expire. 75 is also another ctm at
+work on the tenant. With `--json`, and so over the API, the error's `code` says which: `stale` (plan
+again) or `locked` (ask again).
+
+An apply whose output is piped goes on when the reader has gone. `ctm show` says `applying` while
+it runs, then `ok` or `failed`.
 
 ## The numbers
 
@@ -83,13 +106,40 @@ State is local and the operator's alone (0600, directories 0700), in
 exists**: back it up. An apply that stops part way is taken up by the next one; a guest Proxmox
 made and OpenTofu did not record is refused by name, and is removed by hand.
 
+## The door
+
+Every command of ctm's is a method of the toolkit API on this host (`anfs rpc`:
+`ctm.instance.list`). For a program, such as a web app, there is a door in front of it: a socket
+that takes these and refuses everything else, with nothing run.
+
+    ctm.tenant.list, show, create, plan, apply, test
+    ctm.instance.list, show, create
+    ctm.image.list
+    rpc.discover, anfs.version.show      what an SDK asks first; ctm's part alone
+
+Installing ctm does not open it. `ctm door up` does, as a service of yours that is there after a
+boot too (`ctm-door.service`); `ctm door down` closes it, and so does removing the package; an
+apply that is running goes on. `ctm door status` says where it is and whether it answers.
+
+**Whoever can open the socket acts as you, on every tenant**: it does not know its callers. It is
+`$XDG_RUNTIME_DIR/anfs/sockets/ctm.sock`, 0600 in a directory 0700, and listens to no network;
+reach it from another host by ssh (`ctm help door`). The program in front of it says which user may
+see which tenant. A new tenant's key is its text there, `ssh_public_key`: `ssh_key`, a
+file of this host's, is refused.
+
+Each request is one method and plain values, written again by the door before `anfs rpc` has it;
+which values a method takes is ctm's declaration. 16 calls run at once; the next is told busy
+(`-32003`). `sh/door.py` is all of it.
+
 ## Tests
 
 `tests/linux/run` in the bench (its head has the podman line), never on macOS: `bats`, `tofu`,
 `validate`. `tests/ctm.bats` uses stand-ins for cim, OpenTofu and Proxmox's API.
 `tests/provider.bats` runs the real OpenTofu and provider against the stand-in API, which refuses
-what ctm's rights, as documented, do not allow; it needs the network. The bench needs a newer yq than its 4.52.4 (4.55.1 works): core's
+what ctm's rights, as documented, do not allow; it needs the network. `tests/app.bats` is what a
+program needs of ctm, `tests/door.bats` the door, with core's own `anfs rpc` behind it. The bench needs a newer yq than its 4.52.4 (4.55.1 works): core's
 kinds register does not read with it, and then `-h` and `validate` end without a word.
 
-Only a cluster proves the rest: the provider with the real token, and tenants kept apart (`ctm help
+Only a cluster proves the rest: the provider with the real token, an instance's live status, the
+door under the host's systemd, and tenants kept apart (`ctm help
 isolation`: ctm's token cannot run anything inside a guest, so those drills are by hand).

@@ -5,6 +5,7 @@ nothing.
   pve.py test  < request.json   what runs, against the tenant's files and its quota
   pve.py extra < request.json   what is in the tenant's pool and not ctm's (removal waits for it)
   pve.py left  < request.json   what of the tenant is still there
+  pve.py live  < request.json   the guests in its pool, as they are now: <VM ID>, ok, <status> <node>
 
 The request (sh/pve.sh): {endpoint, insecure, token_file, model, create: [<address>...]}. The token
 is read from its file here, and is never in an argument, the output or an error.
@@ -27,7 +28,8 @@ class No(Exception):
 
 
 class Api:
-    def __init__(self, r):
+    def __init__(self, r, wait=20):
+        self.wait = wait
         self.base = r["endpoint"].rstrip("/") + "/api2/json"
         self.ctx = ssl.create_default_context()
         if r["insecure"]:
@@ -42,7 +44,7 @@ class Api:
     def get(self, path):
         req = urllib.request.Request(self.base + path, headers={"Authorization": f"PVEAPIToken={self.token}"})
         try:
-            with urllib.request.urlopen(req, timeout=20, context=self.ctx) as a:
+            with urllib.request.urlopen(req, timeout=self.wait, context=self.ctx) as a:
                 return json.load(a).get("data")
         except urllib.error.HTTPError as e:
             raise No(f"GET {path}: {e.code}", e.code) from None
@@ -166,11 +168,18 @@ def left(api, r):
             yield f"VM {v['vmid']}", False, "still there"
 
 
+def live(api, r):
+    for v in pool(api, r["model"]["pool"]) or []:
+        yield v["vmid"], True, f"{v.get('status')} {v.get('node')}"
+
+
 if __name__ == "__main__":
     bad = 0
     try:
-        req = json.load(sys.stdin)
-        for thing, ok, detail in {"taken": taken, "test": test, "extra": extra, "left": left}[sys.argv[1]](Api(req), req):
+        req, what = json.load(sys.stdin), sys.argv[1]
+        # how things are now is asked by a page that waits
+        api = Api(req, 4 if what == "live" else 20)
+        for thing, ok, detail in {"taken": taken, "test": test, "extra": extra, "left": left, "live": live}[what](api, req):
             print(f"{thing}\t{'ok' if ok else 'failed'}\t{detail}")
             bad |= not ok
     except No as e:

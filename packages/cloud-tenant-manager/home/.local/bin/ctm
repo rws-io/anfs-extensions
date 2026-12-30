@@ -54,17 +54,18 @@ source "$ANFS_CTM_LIB_HOME/sh/tofu.sh"
 # shellcheck disable=SC2034 # read by cli.sh
 CLI_TOOL=ctm
 CLI_DESCRIPTION="a cluster's tenants: their pool, network and instances"
-CLI_COMMON="list create plan apply test"
+CLI_COMMON="list create instance plan apply test"
 CLI_NOUN=tenant
 _CTM_VERSION="$(cli_package_version 2>/dev/null || true)"
 _site=(--opt "--site SITE: The site, when the tenant is at more than one")
 _tenant=(--arg "tenant: A tenant, or <env>/<tenant>")
+_plan="--plan ID: Only what that plan said: 75 when anything changed since"
 
 cli_cmd "tenant list" "The tenants, and whether each is as its files say
 
-A row for each site a tenant is at. STATUS: pending (never applied), ok (its last apply
-passed, its files unchanged since), changed, failed (its last apply), invalid (ctm validate
-says why), no files (applied, and its files are gone: ctm destroy <env>/<tenant>). By ctm's
+A row for each site a tenant is at. STATUS: pending (never applied), applying (now), ok (its
+last apply passed, its files unchanged since), changed, failed (its last apply), invalid (ctm
+validate says why), no files (applied, and its files are gone: ctm destroy <env>/<tenant>). By ctm's
 records alone: ctm test asks the cluster." \
   --table "TENANT:tenant STATUS:status NUMBER:number SITE:site :instances :applied :dir" \
   --example "ctm list" --example "ctm list --status=changed,failed"
@@ -81,6 +82,7 @@ and <site>.yml (no instance yet) in ANFS_CTM_TENANTS_DIR. Nothing in the cluster
   --arg "tenant: <env>/<tenant>: a new one (lab/acme)" \
   --opt "--site SITE: The site it is at" \
   --opt "--ssh-key FILE: A public key file: who logs in to its instances" \
+  --opt "--ssh-public-key TEXT: Or the public key itself, its one line" \
   --opt "--instances N: The quota: how many (default 2)" \
   --opt "--cores N: The quota: cores in all (default 2)" \
   --opt "--memory SIZE: The quota: memory in all (default 1G)" \
@@ -91,14 +93,17 @@ cli_cmd "tenant plan" "What apply would change; nothing is changed
 The files are checked first and summed against the quota: over it is refused with the
 numbers, before the site is asked anything. Then the site's offer (cim cluster offer), each
 item ctm needs being ok; then OpenTofu's plan, and whether what it would make is there
-already. Ends with the leg the site's router needs." "${_tenant[@]}" "${_site[@]}" \
+already. Ends with the leg the site's router needs, and the plan's id: ctm apply --plan ID makes
+that and nothing else." "${_tenant[@]}" "${_site[@]}" \
   --example "ctm plan acme"
 cli_cmd "tenant apply" "Make the tenant what its files say
 
 Its plan (ctm plan), then a question unless -y, then that plan and no other: its pool, its
 network, its instances. An instance taken out of the files is removed, its disk with it. Then
-the leg to add to the site's router, by hand, in cim's network.yml." --changes --host \
-  --opt "-n --dry-run: The plan alone; change nothing" \
+the leg to add to the site's router, by hand, in cim's network.yml. With --plan, the plan ctm
+plan gave that id, or nothing (75): the files, the offer, ctm's state and what is in the cluster
+have to be as they were. Its output piped, it goes on when the reader has gone." --changes --host \
+  --opt "-n --dry-run: The plan alone; change nothing" --opt "$_plan" \
   "${_tenant[@]}" "${_site[@]}" \
   --example "ctm apply acme" --example "ctm apply acme -n  # ctm plan acme"
 cli_cmd "tenant test" "What runs, against the files and the quota
@@ -118,6 +123,51 @@ no network does not start, and it is every tenant's. You confirm by typing the t
   "${_tenant[@]}" "${_site[@]}" \
   --example "ctm destroy acme -n  # what would go" --example "ctm destroy acme"
 
+cli_group instance "A tenant's instances"
+cli_cmd "instance list" "A tenant's instances, and whether each runs
+
+Those in its files, at every site it is at. STATUS, asked of the cluster now: running, stopped,
+pending (in the file, not made: ctm apply), unknown (the cluster could not be asked). The image,
+cores, memory and disk are the file's; the address and the VM ID, those given on its first apply;
+the node, where it is now." "${_tenant[@]}" \
+  --table "MACHINE:name STATUS:status SITE:site ADDRESS:address IMAGE:image :vmid# :node :cores# :memory :disk" \
+  --example "ctm instance list acme"
+cli_cmd "instance show" "One instance: its status, address, node and size" \
+  "${_tenant[@]}" --arg "name: The instance" "${_site[@]}" \
+  --detail "name:Name status site address image vmid#:VM node cores# memory disk" \
+  --example "ctm instance show acme web1"
+cli_cmd "instance create" "Write a new instance into the tenant's file
+
+Into <env>/<tenant>/<site>.yml, everything else in it as it was. What ctm validate refuses is
+refused, over the quota too, and nothing is written. Nothing in the cluster: ctm apply." \
+  "${_tenant[@]}" --arg "name: The instance: 1 to 20 lower-case letters, digits and dashes" "${_site[@]}" \
+  --opt "--image IMAGE: One the site offers (ctm image list), its date left out or not" \
+  --opt "--cores N: How many" \
+  --opt "--memory SIZE: 512M, 2G" \
+  --opt "--disk SIZE: 10G" \
+  --example "ctm instance new acme web1 --image debian-13 --cores 1 --memory 1G --disk 9G"
+cli_group image "The images a site offers"
+cli_cmd "image list" "The images a site offers
+
+By cim's offer. LATEST: the name without its date, on the image it stands for today." \
+  --opt "--site SITE: The site" --table "IMAGE:name LATEST:latest" \
+  --example "ctm image list --site lab"
+
+cli_group door "The socket a program asks ctm on"
+cli_cmd "door status" "Whether the door is open, where, and what it takes
+
+Exit 1 when it does not answer." \
+  --detail "door:Name status answering? socket methods[]"
+cli_cmd "door up" "Open the door: a service of yours, now and at every boot
+
+A socket of your own alone, on which a program asks for the methods ctm door status names, over
+anfs rpc, and for no other (ctm help door). It is closed until this." --changes --host \
+  --opt "-n --dry-run: Say what would be started; change nothing"
+cli_cmd "door down" "Close the door, and take its service away
+
+An apply that is running goes on to its end." --changes --host \
+  --opt "-n --dry-run: Say what would be stopped; change nothing"
+
 # shellcheck disable=SC2034 # read by cli.sh
 CLI_VALIDATE_KINDS=tenant
 # shellcheck disable=SC2034
@@ -132,6 +182,7 @@ cli_standard
 
 cli_help_epilogue() { echo "The files: ctm help files. Settings: ctm config ls."; }
 cli_topic files "A tenant's two files, and the numbers ctm gives"
+cli_topic door "How a program asks ctm, and what it may ask"
 cli_topic isolation "The drills that prove tenants apart, from inside an instance"
 
 topic_files() {
@@ -150,6 +201,9 @@ topic_files() {
   instances:
     web1: {image: debian-13, cores: 1, memory: 512M, disk: 10G}
 
+ctm instance create writes the last; the rest of the file, its comments with it,
+stays as it is (blank lines may go).
+
 image: one the site offers, or its name without the date: the newest then. A
 newer one later does not rebuild what runs; another name does.
 
@@ -158,6 +212,40 @@ The numbers, for number 1 at a site whose range is 10.43.0.0/16:
   network    t430011, VNI 430011, 10.43.1.0/24; the router is 10.43.1.1
   instance   web1 is 01, the next 02: VM 4300101 at 10.43.1.11. It keeps its
              number while it is in the file.
+TOPIC
+}
+
+topic_door() {
+  cat <<'TOPIC'
+ctm door up opens a socket, $XDG_RUNTIME_DIR/anfs/sockets/ctm.sock, that takes
+the toolkit API's requests (anfs rpc: JSON-RPC 2.0, one a line) for these and
+refuses every other, with nothing run:
+
+  ctm.tenant.list, show, create, plan, apply, test
+  ctm.instance.list, show, create
+  ctm.image.list
+  rpc.discover, anfs.version.show    what a client asks first; ctm's part alone
+
+It asks nobody who they are: whoever can open the socket acts as you, on every
+tenant. It is yours alone (0600), and answers no other host. From one of yours:
+
+  ssh -N -L /tmp/ctm.sock:/run/user/<uid>/anfs/sockets/ctm.sock <this host>
+
+A plan and what follows it, as a program does them:
+
+  ctm.tenant.plan {tenant}                 its result has plan, the id
+  ctm.tenant.apply {tenant, plan, yes: true, streaming: true}
+                                           75: nothing is done. field plan, code
+                                           stale: changed since, plan again;
+                                           code locked: another ctm works on it,
+                                           ask again
+
+A failure's message is {error, field, code} where a field is at fault. A new
+tenant's key is ssh_public_key, its text: ssh_key, a file of this host's, is
+not taken here. Nothing lists the sites a tenant can be made at.
+
+An apply goes on when its caller goes away: ctm.tenant.show then says
+applying, and at its end ok or failed.
 TOPIC
 }
 
@@ -258,25 +346,32 @@ cmd_show() {
 }
 
 cmd_create() {
-  local name dir site="${CLI_OPT[site]:-}" n number=0 f key="" keyfile="${CLI_OPT[ssh-key]:-}"
+  local name dir site="${CLI_OPT[site]:-}" n number=0 f key="${CLI_OPT[ssh-public-key]:-}" keyfile="${CLI_OPT[ssh-key]:-}" of=ssh-public-key
   [[ "$1" =~ ^([a-z][a-z0-9-]*)/([a-z]([a-z0-9-]{0,18}[a-z0-9])?)$ ]] \
-    || cli_usage_err "$1 is not <env>/<tenant>: lower-case letters, digits and dashes, e.g. lab/acme"
+    || cli_field_err tenant invalid "$1 is not <env>/<tenant>: lower-case letters, digits and dashes, e.g. lab/acme"
   name="${BASH_REMATCH[2]}" dir="$ANFS_CTM_TENANTS_DIR/$1"
-  [[ -n "$site" ]] || cli_usage_err "say the site it is at: --site SITE"
-  [[ "$site" =~ ^[a-z][a-z0-9-]*$ && "$site" != tenant ]] || cli_usage_err "$site is not a site's name"
+  [[ -n "$site" ]] || cli_field_err site required "say the site it is at: --site SITE"
+  [[ "$site" =~ ^[a-z][a-z0-9-]*$ && "$site" != tenant ]] || cli_field_err site invalid "$site is not a site's name"
   for f in instances cores; do
-    [[ "${CLI_OPT[$f]:-2}" =~ ^[1-9][0-9]{0,4}$ ]] || cli_usage_err "--$f: ${CLI_OPT[$f]} is not a number"
+    [[ "${CLI_OPT[$f]:-2}" =~ ^[1-9][0-9]{0,4}$ ]] || cli_field_err "$f" invalid "--$f: ${CLI_OPT[$f]} is not a number"
   done
-  [[ "${CLI_OPT[memory]:-1G}" =~ ^[1-9][0-9]{0,6}[MG]$ ]] || cli_usage_err "--memory: write 512M or 2G"
-  [[ "${CLI_OPT[disk]:-20G}" =~ ^[1-9][0-9]{0,6}[GT]$ ]] || cli_usage_err "--disk: write 10G"
+  [[ "${CLI_OPT[memory]:-1G}" =~ ^[1-9][0-9]{0,6}[MG]$ ]] || cli_field_err memory invalid "--memory: write 512M or 2G"
+  [[ "${CLI_OPT[disk]:-20G}" =~ ^[1-9][0-9]{0,6}[GT]$ ]] || cli_field_err disk invalid "--disk: write 10G"
   if [[ -n "$keyfile" ]]; then
+    [[ -z "$key" ]] || cli_field_err ssh-public-key invalid "--ssh-key or --ssh-public-key, not both"
+    of=ssh-key
     IFS= read -r key < "$keyfile" || [[ -n "$key" ]] || anfs_die "$(anfs_display "$keyfile") does not read"
-    # never quoted: it may be the private one
-    [[ "$key" =~ ^(ssh-(ed25519|rsa)|ecdsa-sha2-[^ ]+|sk-[^ ]+)\ [A-Za-z0-9+/=]+(\ [^\"\\]*)?$ ]] || anfs_die "$(anfs_display "$keyfile") is not a public key (the .pub file)"
   fi
-  [[ ! -e "$dir" ]] || anfs_fail 73 "$(anfs_display "$dir") is there already"
+  if [[ -n "$key" ]]; then
+    # never quoted: it may be the private one
+    [[ "$key" =~ ^(ssh-(ed25519|rsa)|ecdsa-sha2-[^ ]+|sk-[^ ]+)\ [A-Za-z0-9+/=]+(\ [^\"\\[:cntrl:]]*)?$ ]] \
+      || cli_field_err --exit 1 "$of" invalid "$(if [[ -n "$keyfile" ]]; then anfs_display "$keyfile"; else echo "the text of --$of"; fi) is not a public key (the .pub file's one line)"
+  fi
+  # two at once would be given one number
+  ctm_lock_dir "$ANFS_CTM_STATE_HOME/create" "a new tenant" 100
+  [[ ! -e "$dir" ]] || cli_field_err --exit 73 tenant taken "$(anfs_display "$dir") is there already"
   for f in "$ANFS_CTM_TENANTS_DIR"/*/"$name"/tenant.yml; do
-    [[ ! -f "$f" ]] || anfs_fail 73 "a tenant is called $name already: $(anfs_display "$f")"
+    [[ ! -f "$f" ]] || cli_field_err --exit 73 tenant taken "a tenant is called $name already: $(anfs_display "$f")"
   done
   # after the highest there is or was: a removed tenant's number is not used again
   while read -r n; do
@@ -327,6 +422,216 @@ cli_validate_tenant() {
   done
 }
 
+# --- Instances and images ----------------------------------------------------------------------
+
+# The guests in the tenant's pool now, <VM ID> TAB ok TAB <status> <node> a line, from the last
+# apply's MODEL. Ends the shell it is in when the cluster cannot be asked
+_live() {
+  ctm_way_in 10
+  ctm_pve live
+  printf '%s\n' "$FOUND"
+}
+
+# The instances of the file at SITE, as rows
+_instance_rows() {
+  local f doc err live="" asked=true vmid at name status node cores image memory disk
+  local -A vm=() address=() now=()
+  ctm_yaml "$DIR/$SITE.yml" || anfs_die_next "ctm validate $REF" "$(anfs_display "$DIR/$SITE.yml") does not read: $REPLY"
+  doc="$(US=$'\x1f' yq -p=json -oy -r '.instances // {} | to_entries | .[]
+    | [.key, .value.image // "", .value.cores // "", .value.memory // "", .value.disk // ""] | map(tostring) | join(strenv(US))' <<< "$REPLY" 2>/dev/null)" \
+    || anfs_die_next "ctm validate $REF" "the instances in $(anfs_display "$DIR/$SITE.yml") do not read"
+  f="$(ctm_state_dir)/model.json"
+  if [[ -f "$f" ]]; then
+    MODEL="$(cat "$f")"
+    while IFS=$'\t' read -r name vmid at; do vm[$name]="$vmid" address[$name]="$at"; done < <(ctm_m '.instances | to_entries | .[] | .key + "\t" + (.value.vm_id | tostring) + "\t" + (.value.address | sub("/.*", ""))')
+    err="$(mktemp)"
+    if live="$(_live 2>"$err")"; then
+      while IFS=$'\t' read -r vmid _ status; do [[ -z "$vmid" ]] || now[$vmid]="$status"; done <<< "$live"
+    else
+      asked=false
+      f="$(tail -n 1 "$err")"
+      anfs_warn "$REF at $SITE: whether its instances run is not known: ${f#ctm: }"
+    fi
+    rm -f "$err"
+  fi
+  while IFS=$'\x1f' read -r name image cores memory disk; do
+    [[ -n "$name" ]] || continue
+    vmid="${vm[$name]:-}" node=""
+    if [[ -z "$vmid" ]]; then status=pending
+    elif ! $asked; then status=unknown
+    elif [[ -z "${now[$vmid]:-}" ]]; then status=pending
+    else
+      read -r status node <<< "${now[$vmid]}"
+      [[ "$status" == running || "$status" == stopped ]] || status=unknown
+    fi
+    [[ "$cores" =~ ^[0-9]+$ ]] || cores=""
+    anfs_row "$name" "$status" "$SITE" "${address[$name]:-}" "$image" "$vmid" "$node" "$cores" "$memory" "$disk"
+  done <<< "$doc"
+}
+
+cmd_instance_list() {
+  local rows=""
+  ctm_ref_die "$1"
+  while IFS= read -r SITE; do rows+="$(_instance_rows)"$'\n' || exit; done < <(ctm_sites)
+  { grep . <<< "$rows" || true; } | anfs_table
+}
+
+cmd_instance_show() {
+  local rows row k
+  local -a v
+  ctm_ref_die "$1"; ctm_site
+  rows="$(_instance_rows)"
+  row="$(awk -F"$ANFS_US" -v n="$2" '$1 == n' <<< "$rows")"
+  [[ -n "$row" ]] || cli_field_err --exit 1 --next "ctm instance list $REF" name unknown "$REF has no instance $2 at $SITE"
+  IFS=$'\x1f' read -ra v <<< "$row"
+  for k in name status site address image vmid node cores memory disk; do
+    anfs_field "$k" "${v[0]:-}"
+    v=("${v[@]:1}")
+  done
+  anfs_detail
+}
+
+cmd_instance_create() {
+  local name="$2" k v site f new text file rule what where="" quota=""
+  ctm_ref_die "$1"; ctm_site
+  [[ "$name" =~ ^[a-z]([a-z0-9-]{0,18}[a-z0-9])?$ ]] \
+    || cli_field_err name invalid "an instance's name is 1 to 20 lower-case letters, digits and dashes, a letter first"
+  for k in image cores memory disk; do
+    v="${CLI_OPT[$k]:-}"
+    [[ -n "$v" ]] || cli_field_err "$k" required "its $k is not said: --$k"
+    case "$k" in
+      image) [[ "$v" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || cli_field_err image invalid "that is not an image's name" ;;
+      cores) [[ "$v" =~ ^[1-9][0-9]{0,4}$ ]] || cli_field_err cores invalid "$v is not a number of cores" ;;
+    esac
+  done
+  # all its sites': the quota is over all of them
+  site="$SITE"
+  while IFS= read -r SITE; do ctm_lock; done < <(ctm_sites)
+  SITE="$site" f="$(realpath "$DIR/$site.yml")"
+  ctm_request; ctm_model check
+  ctm_refuse "$REF, as its files are"
+  new="$(I="${CLI_OPT[image]}" M="${CLI_OPT[memory]}" D="${CLI_OPT[disk]}" C="${CLI_OPT[cores]}" \
+    yq -n -o=json -I=0 '{"image": strenv(I), "cores": (strenv(C) | to_number), "memory": strenv(M), "disk": strenv(D)}')"
+  export S="$SITE" N="$name" E="$new"
+  [[ "$(yq -p=json -oy '(.sites[strenv(S)].instances // {}) | has(strenv(N))' <<< "$REQUEST")" == false ]] \
+    || cli_field_err --exit 73 name taken "$REF has an instance $name at $SITE already"
+  REQUEST="$(yq -p=json -o=json -I=0 '.sites[strenv(S)].instances[strenv(N)] = (strenv(E) | from_json)' <<< "$REQUEST")"
+  ctm_model check
+  while IFS=$'\t' read -r file rule what; do
+    [[ -n "$file" ]] || continue
+    if [[ "$what" == "instances.$name."* ]]; then
+      k="${what#"instances.$name."}"
+      cli_field_err "${k%%[!a-z]*}" invalid "${what#"instances.$name."}"
+    fi
+    [[ "$rule" == quota ]] || continue
+    quota+="${quota:+; }$what" k="${what#over the quota: }"
+    # that there is one more instance is no field's fault
+    [[ -n "$where" || "$k" == instances:* ]] || where="${k%%:*}"
+  done <<< "$BAD"
+  [[ -z "$where" ]] || cli_field_err "$where" invalid "$quota"
+  [[ -z "$quota" ]] || anfs_die "$quota"
+  ctm_refuse "$name"
+  text="$(yq '.instances[strenv(N)] = (strenv(E) | from_json | ... style="" | . style="flow") | .instances style=""' "$f")"
+  # the file as edited says what was checked, and nothing else
+  [[ "$(yq -o=json -I=0 '.' <<< "$text")" == "$(yq -p=json -o=json -I=0 '.sites[strenv(S)]' <<< "$REQUEST")" ]] \
+    || anfs_die "$(anfs_display "$f") could not be edited without changing more of it: add $name by hand"
+  anfs_write_atomic "$f" "$text"$'\n' "$(stat -c %a "$f")" || anfs_die "$(anfs_display "$f") could not be written"
+  anfs_item "$name" created "in $REF's file at $SITE; not made yet"
+  anfs_result tenant "$REF" site "$SITE" name "$name" status pending
+  anfs_next "ctm plan $REF"
+}
+
+cmd_image_list() {
+  SITE="${CLI_OPT[site]:-}"
+  [[ -n "$SITE" ]] || cli_field_err site required "say the site: --site SITE"
+  [[ "$SITE" =~ ^[a-z][a-z0-9-]*$ ]] || cli_field_err site invalid "$SITE is not a site's name"
+  ctm_offer
+  [[ "$(yq -p=json -oy '.images.ok' <<< "$OFFER")" == true ]] \
+    || anfs_die "$SITE does not offer images: $(yq -p=json -oy -r '.images.why // "no reason said"' <<< "$OFFER")"
+  local n short
+  local -a names
+  local -A newest=()
+  mapfile -t names < <(yq -p=json -oy -r '.images.images[].name' <<< "$OFFER")
+  for n in "${names[@]}"; do
+    [[ "$n" =~ ^(.+)-[0-9]{8}$ ]] || continue
+    short="${BASH_REMATCH[1]}"
+    [[ "$n" < "${newest[$short]:-}" ]] || newest[$short]="$n"
+  done
+  # an image of that very name is what the name means
+  for n in "${names[@]}"; do unset "newest[$n]"; done
+  for n in "${names[@]}"; do
+    short="${n%-*}"
+    [[ "${newest[$short]:-}" == "$n" ]] || short=""
+    anfs_row "$n" "$short"
+  done | anfs_table
+}
+
+# --- The door ----------------------------------------------------------------------------------
+
+_door() {
+  # shellcheck source=/dev/null
+  source "$_ANFS_LIB_DIR/service.sh"
+  # shellcheck disable=SC2034 # service.sh's, by name. A stop leaves the calls that run
+  declare -gA CTM_DOOR=([label]=io.rws.ctm-door [unit]=ctm-door.service [by]=rws/cloud-tenant-manager
+    [desc]="ctm's door: a socket for its own methods" [log]="$ANFS_CTM_STATE_HOME/door.log" [killmode]=process)
+  anfs_path_reply socket "" name=ctm.sock || anfs_die "no place for a socket (XDG_RUNTIME_DIR)"
+  SOCKET="$REPLY"
+}
+
+_door_py() { python3 -IB "$ANFS_CTM_LIB_HOME/sh/door.py" "$@"; }
+
+# what the service runs
+cmd___door() {
+  _door
+  exec python3 -IB "$ANFS_CTM_LIB_HOME/sh/door.py" open "$SOCKET"
+}
+
+cmd_door_status() {
+  local answers=false state
+  local -a methods
+  _door
+  ! _door_py ask "$SOCKET" || answers=true
+  mapfile -t methods < <(_door_py methods)
+  anfs_service_state CTM_DOOR
+  state="${REPLY%% [0-9]*}"
+  anfs_field door ctm-door.service
+  anfs_field status "$state"
+  anfs_field answering "$answers"
+  anfs_field socket "$SOCKET"
+  anfs_items methods "${methods[@]}"
+  anfs_detail
+  $answers
+}
+
+cmd_door_up() {
+  local self i
+  _door
+  if anfs_dry_run; then
+    anfs_change ctm-door.service create plan "$(anfs_display "$SOCKET")"
+    anfs_changes_end "the door would be open"
+    return
+  fi
+  self="$(type -P ctm)" || self="$(readlink -f "${BASH_SOURCE[0]}")"
+  anfs_service_write CTM_DOOR "$self" __door && anfs_service_load CTM_DOOR || anfs_die "the door's service did not start"
+  for i in {1..50}; do
+    ! _door_py ask "$SOCKET" || break
+    (( i < 50 )) || anfs_die "the door does not answer: journalctl --user -u ctm-door"
+    sleep 0.1
+  done
+  anfs_change ctm-door.service create done "$(anfs_display "$SOCKET")"
+  anfs_changes_end "the door is open" "ctm door status"
+}
+
+cmd_door_down() {
+  _door
+  if ! anfs_dry_run; then
+    anfs_service_remove CTM_DOOR || return
+    rm -f -- "$SOCKET"
+  fi
+  anfs_change ctm-door.service remove - "$(anfs_display "$SOCKET")"
+  anfs_changes_end "the door is closed"
+}
+
 # --- The cluster -------------------------------------------------------------------------------
 
 # The plan in <root>, its rows said, what stands in its way refused. The caller has the MODEL
@@ -334,6 +639,11 @@ _plan_shown() {
   local thing ok detail
   ctm_render "$1"
   ctm_plan
+  PLAN="$(ctm_inputs)${CHANGES}"
+  if [[ -n "${CLI_OPT[plan]:-}" && "${CLI_OPT[plan]}" != "$PLAN" ]]; then
+    rm -f "$WD/tfplan"
+    ctm_stale "what it would change"
+  fi
   [[ -n "$ROWS" ]] || return 0
   if [[ -n "$CREATES" ]] && ! ctm_pve taken "$CREATES"; then
     while IFS=$'\t' read -r thing ok detail; do anfs_warn "$thing: $detail"; done <<< "$FOUND"
@@ -343,26 +653,44 @@ _plan_shown() {
   ctm_rows plan
 }
 
+# --plan's id, as far as it can be told before a plan is made: what it was made from
+_plan_held() {
+  local id="${CLI_OPT[plan]:-}"
+  [[ -z "$id" || "${id:0:16}" == "$(ctm_inputs)" ]] || ctm_stale "its files, the site's offer or ctm's state"
+}
+
+_plan_id_read() {
+  [[ -z "${CLI_OPT[plan]:-}" || "${CLI_OPT[plan]}" =~ ^[0-9a-f]{32}$ ]] || cli_field_err plan invalid "that is not a plan's id (ctm plan gives it)"
+}
+
 _count() { grep -c . <<< "$ROWS" || true; }
 
 cmd_plan() {
   _ANFS_DRY_RUN=true
+  _plan_id_read
+  # one at a time: they share a directory
+  ctm_ref_die "$1"; ctm_site; ctm_lock 300
   ctm_prepare "$1"
+  _plan_held
   _plan_shown "$ANFS_CTM_CACHE_HOME"
   printf '%s\n' "$MODEL" > "$WD/model.json"
   if [[ -z "$ROWS" ]]; then
+    ! anfs_json_lines || ctm_leg_say plan "$PLAN" changes# 0
     anfs_changes_end "$REF at $SITE is as its files say: no change" "ctm test $REF"
     return
   fi
-  ctm_leg_say
-  anfs_changes_end "$REF at $SITE: $(_count) to change" "ctm apply $REF"
+  ctm_leg_say plan "$PLAN" changes# "$(_count)"
+  anfs_changes_end "$REF at $SITE: $(_count) to change" "ctm apply $REF --plan $PLAN"
 }
 
 cmd_apply() {
   local d fp
   if anfs_dry_run; then cmd_plan "$1"; return; fi
+  _plan_id_read
+  ctm_outlive
   ctm_ref_die "$1"; ctm_site; ctm_lock
   ctm_prepare "$1"
+  _plan_held
   d="$(ctm_state_dir)" fp="$(ctm_fp)"
   _plan_shown "$ANFS_CTM_STATE_HOME"
   if [[ -n "$ROWS" ]]; then
@@ -371,8 +699,10 @@ cmd_apply() {
     ctm_m '.numbers' | yq -o=json -I=0 '.' > "$d/numbers.json"
     printf '%s\n' "$MODEL" > "$d/model.json"
     ctm_number_keep
-    ctm_record failed "$fp"
+    ctm_record applying "$fp"
+    ! anfs_json_lines || anfs_info "$REF at $SITE: applying, $(_count) to change"
     if ! ctm_tofu "tofu apply" apply -input=false -no-color tfplan; then
+      ctm_record failed "$fp"
       rm -f "$WD/tfplan"
       anfs_change "$REF" run failed "stopped part way: what it made is in ctm's state"
       anfs_changes_end "$REF at $SITE: failed" "ctm plan $REF" || true
@@ -386,7 +716,7 @@ cmd_apply() {
   yq -p=json -o=json -I=0 '.numbers as $n | .instances | with_entries(.value = $n[.key])' <<< "$MODEL" > "$d/numbers.json"
   ctm_record ok "$fp"
   if [[ -z "$ROWS" ]]; then anfs_changes_end "$REF at $SITE is as its files say: no change" "ctm test $REF"; return; fi
-  ctm_leg_say
+  ctm_leg_say plan "$PLAN" changes# "$(_count)"
   anfs_changes_end "$REF at $SITE: applied" "ctm test $REF"
 }
 
@@ -430,18 +760,12 @@ _applied() {
 }
 
 cmd_destroy() {
-  local d answer="" item thing ok detail made
+  local d answer="" thing ok detail made
   _applied "$1"
   ctm_lock
   d="$(ctm_state_dir)"
-  ctm_offer
   # only the way in is asked of the offer: a site that offers less than it did still lets go
-  for item in api account; do
-    [[ "$(I="$item" yq -p=json -oy '.[strenv(I)].ok' <<< "$OFFER")" == true ]] \
-      || anfs_die "$SITE does not offer $item: $(I="$item" yq -p=json -oy -r '.[strenv(I)].why // "no reason said"' <<< "$OFFER")"
-  done
-  MODEL="$(O="$OFFER" yq -p=json -o=json -I=0 '(strenv(O) | from_json) as $o | .endpoint = $o.api.endpoint | .insecure = ($o.api.insecure // false)' <<< "$MODEL")"
-  ctm_token
+  ctm_way_in
   ctm_render "$ANFS_CTM_STATE_HOME"
   ctm_plan -destroy
   made="$(sed -nE 's/.*\tVM ([0-9]+) on .*/\1/p' <<< "$ROWS" | paste -sd, -)"
