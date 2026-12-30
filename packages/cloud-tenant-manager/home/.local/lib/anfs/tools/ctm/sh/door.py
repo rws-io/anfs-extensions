@@ -39,6 +39,9 @@ ALLOWED = {
 }
 # what a method takes on the command line and not here: a file of this host's to read
 KEPT = {"ctm.tenant.create": {"ssh_key"}}
+# how a public key starts. ctm checks the whole of it; anything else is stopped here, before anfs
+# logs the command it is an argument of: it may be the private one
+KEY = re.compile(r"(ssh-(ed25519|rsa)|ecdsa-sha2-[^ ]+|sk-[^ ]+) ")
 # what an SDK asks of any anfs before its first call; both say only what concerns ctm
 ABOUT = ("rpc.discover", "anfs.version.show")
 LINE = 64 * 1024
@@ -94,7 +97,17 @@ def request(line):
             raise No(-32602, f"no param is named {json.dumps(k)}", at)
         if not all(map(plain, v if isinstance(v, list) else [v])):
             raise No(-32602, f"param {json.dumps(k)}: a plain value, or a list of them, without control characters", at)
+    if method == "ctm.tenant.apply" and not params.get("plan"):
+        raise No(-32602, field("plan", "required", "an apply here is of a plan someone was shown: give its id (ctm.tenant.plan)"), at)
+    key = params.get("ssh_public_key")
+    if method == "ctm.tenant.create" and key is not None and not (isinstance(key, str) and KEY.match(key)):
+        raise No(-32602, field("ssh_public_key", "invalid", "that is not a public key (the .pub file's one line)"), at)
     return at, method, params
+
+
+def field(name, code, why):
+    """A message as ctm's own are where a field is at fault."""
+    return json.dumps({"error": why, "field": name, "code": code})
 
 
 def own(method, result):

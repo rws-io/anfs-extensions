@@ -242,7 +242,7 @@ A plan and what follows it, as a program does them:
 
 A failure's message is {error, field, code} where a field is at fault. A new
 tenant's key is ssh_public_key, its text: ssh_key, a file of this host's, is
-not taken here. Nothing lists the sites a tenant can be made at.
+not taken here. An apply without a plan's id is refused. Nothing lists the sites a tenant can be made at.
 
 An apply goes on when its caller goes away: ctm.tenant.show then says
 applying, and at its end ok or failed.

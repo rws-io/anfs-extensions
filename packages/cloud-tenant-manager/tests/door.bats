@@ -143,10 +143,28 @@ code() { yq -p=json -oy '.error.code' <<< "${lines[${1:-0}]}"; }
   call ctm.tenant.create "{\"tenant\":\"lab/acme\",\"site\":\"lab\",\"ssh_public_key\":\"$T/id.pub\"}"
   [ "$(jl '.error.message | from_json | .code')" = invalid ]
   [ ! -e "$ANFS_CTM_TENANTS_DIR/lab/acme" ]
+  # a private one on one line gets no further than the door: anfs logs what it runs
+  call ctm.tenant.create "{\"tenant\":\"lab/acme\",\"site\":\"lab\",\"ssh_public_key\":\"-----BEGIN OPENSSH PRIVATE KEY----- $SECRET\"}"
+  [ "$(jl '.error.message | from_json | .field + " " + .code')" = "ssh_public_key invalid" ]
+  [[ "$output" != *"$SECRET"* ]]
+  [ ! -s "$T/asked" ]
   call ctm.tenant.create '{"tenant":"lab/acme","site":"lab","ssh_public_key":"ssh-ed25519 AAAATEXT app"}'
   [ "$(yq '.ssh_keys[0]' "$ANFS_CTM_TENANTS_DIR/lab/acme/tenant.yml")" = "ssh-ed25519 AAAATEXT app" ]
   call rpc.discover
   [ "$(jl '.result.methods[] | select(.name == "ctm.tenant.create") | .params | map(.name) | (contains(["ssh_public_key"]) | tostring) + " " + (any_c(. == "ssh_key") | tostring)')" = "true false" ]
+}
+
+@test "door: an apply is of a plan, by its id; without one nothing runs" {
+  tenant acme 1
+  door
+  local p
+  for p in '' ',"plan":""' ',"plan":null'; do
+    call ctm.tenant.apply "{\"tenant\":\"acme\",\"yes\":true$p}"
+    [ "$(code)" = -32602 ]
+    [ "$(jl '.error.message | from_json | .field + " " + .code')" = "plan required" ]
+  done
+  [ ! -s "$T/asked" ]
+  [ ! -s "$FAKE_TOFU_LOG" ]
 }
 
 @test "door: discover has the door's methods alone, with their schemas; version, and no other tool's" {
@@ -166,13 +184,15 @@ code() { yq -p=json -oy '.error.code' <<< "${lines[${1:-0}]}"; }
   tenant acme 1
   export FAKE_TOFU_WAIT="$T/go"
   door
+  call ctm.tenant.plan '{"tenant":"acme"}'
+  id="$(jl '.result[] | select(has("result")) | .result.plan')"
   # an apply that waits, and reads that are answered meanwhile
-  python3 - "$(SOCK)" "$T/go" > "$T/got" <<'P' 3>&-
+  python3 - "$(SOCK)" "$T/go" "$id" > "$T/got" <<'P' 3>&-
 import json, os, socket, sys
 s = socket.socket(socket.AF_UNIX); s.settimeout(90); s.connect(sys.argv[1])
 def ask(i, m, p): s.sendall(json.dumps({"jsonrpc": "2.0", "id": i, "method": m, "params": p}).encode() + b"\n")
 f = s.makefile("r")
-ask("up", "ctm.tenant.apply", {"tenant": "acme", "yes": True, "streaming": True})
+ask("up", "ctm.tenant.apply", {"tenant": "acme", "plan": sys.argv[3], "yes": True, "streaming": True})
 for l in f:
     if "applying" in l: break
 print(l, end="")
@@ -229,7 +249,9 @@ P
   tenant acme 1
   export FAKE_TOFU_WAIT="$T/go"
   door
-  say_and_wait() { call ctm.tenant.apply '{"tenant":"acme","yes":true,"streaming":true}'; }
+  call ctm.tenant.plan '{"tenant":"acme"}'
+  id="$(jl '.result[] | select(has("result")) | .result.plan')"
+  say_and_wait() { call ctm.tenant.apply "{\"tenant\":\"acme\",\"plan\":\"$id\",\"yes\":true,\"streaming\":true}"; }
   say_and_wait > /dev/null 2>&1 3>&- &
   until_ok test -e "$T/go.on"
   kill "$DOOR_PID"; wait "$DOOR_PID" || true
