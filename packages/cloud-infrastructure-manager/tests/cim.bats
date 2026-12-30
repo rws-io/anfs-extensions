@@ -7501,7 +7501,7 @@ import json, sys
 flags = "fpu aes popcnt pni sse4_1 sse4_2 ssse3 avx avx2 bmi1 bmi2 f16c fma abm movbe xsave"
 cim = {"/version": {}, "/cluster/sdn/zones?running=1": [{"zone": "tenants", "type": "vxlan", "mtu": 1450}],
        "/cluster/resources?type=vm": [{"vmid": 100, "name": "router1", "node": "node2", "type": "qemu"},
-                                      {"vmid": 900, "name": "t1-web", "node": "node3", "type": "qemu", "pool": "ctm/t1"}],
+                                      {"vmid": 900, "name": "t1-web", "node": "node3", "type": "qemu"}],
        "/nodes/node2/storage/nas-images/content?content=import": [{"volid": "nas-images:import/debian-13.qcow2"}]}
 for n in ("node2", "node3"):
     cim[f"/nodes/{n}/sdn/zones"] = [{"zone": "tenants", "status": "available"}]
@@ -7509,7 +7509,8 @@ for n in ("node2", "node3"):
     cim[f"/nodes/{n}/storage/local-zfs/status"] = {"active": 1, "content": "images,rootdir"}
     cim[f"/nodes/{n}/storage/nas-images/status"] = {"active": 1, "content": "import"}
 ctm = {"/version": {}, "/access/permissions": {"/pool/ctm": {"VM.Allocate": 1}},
-       "/cluster/resources?type=vm": [{"vmid": 900}], "/nodes/node3/qemu/900/config": {}}
+       # as Proxmox: a guest's pool is said to ctm, who may audit it, and not to cim
+       "/cluster/resources?type=vm": [{"vmid": 900, "pool": "ctm/t1"}], "/nodes/node3/qemu/900/config": {}}
 json.dump({"cim@pve!cim=s3cret": cim, "ctm@pve!ctm=t0ken": ctm}, open(sys.argv[1], "w"))
 PY
   python3 -B "$BATS_TEST_DIRNAME/fake-pve-api.py" "$API" "$BATS_TEST_TMPDIR/port" 3>&- &
@@ -7576,7 +7577,7 @@ PY
   [ "$status" -ne 0 ]
   [[ "$output" == *"ctm's token is shown qemu 100 (router1)"* ]]
   # no image yet: the services come after the cluster, so the cluster is ok
-  yq -i -p=json -o=json '.["ctm@pve!ctm=t0ken"]["/cluster/resources?type=vm"] = [] | .["cim@pve!cim=s3cret"]["/nodes/node2/storage/nas-images/content?content=import"] = []' "$API"
+  yq -i -p=json -o=json '.["ctm@pve!ctm=t0ken"]["/cluster/resources?type=vm"] = [{"vmid": 900, "pool": "ctm/t1"}] | .["cim@pve!cim=s3cret"]["/nodes/node2/storage/nas-images/content?content=import"] = []' "$API"
   run "$CIM" cluster test
   [ "$status" -eq 0 ] || { echo "$output"; false; }
   [[ "$output" == *"not yet: the offer's images: storage nas-images holds no image"* ]]

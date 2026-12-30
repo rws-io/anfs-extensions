@@ -105,10 +105,11 @@ def offer(r):
         perms = ctm.get("/access/permissions") or {}
         if not (perms.get(f"/pool/{POOL}") or {}).get("VM.Allocate"):
             raise No(f"ctm's token cannot make a VM in the pool {POOL} (cim cluster apply)")
-        seen = {v.get("vmid") for v in ctm.get("/cluster/resources?type=vm") or []}
+        # a guest's pool is said only to who may audit it: ctm, not cim
+        seen = {v.get("vmid"): str(v.get("pool") or "") for v in ctm.get("/cluster/resources?type=vm") or []}
         others = [v for v in cim.get("/cluster/resources?type=vm") or []
                   if v.get("type", "qemu") in ("qemu", "lxc")
-                  and str(v.get("pool") or "").split("/")[0] != POOL]
+                  and seen.get(v.get("vmid"), "").split("/")[0] != POOL]
         for v in others:
             what = f"{v.get('type', 'qemu')} {v['vmid']} ({v.get('name', '')}), which is not in its pool"
             if v["vmid"] in seen:
