@@ -71,6 +71,10 @@ Proxmox account: a tenant's people log in to instances, by ssh, and never to Pro
 read from the file the offer names and is in OpenTofu's environment alone; it is masked in what
 OpenTofu prints.
 
+That token may change every tenant's things, so ctm checks each plan before it is shown: a pool, a
+network, a subnet or a VM ID in it that is not of this tenant's name and number is refused, named,
+and nothing is applied (`sh/own.py`). `ctm destroy` too.
+
 The apply of the network is the cluster's (`PUT /cluster/sdn`): it applies whatever else is
 pending in SDN with it.
 

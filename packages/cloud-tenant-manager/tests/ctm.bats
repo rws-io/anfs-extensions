@@ -223,6 +223,74 @@ teardown() { ctm_teardown; }
   run ! grep -q ' apply ' "$FAKE_TOFU_LOG"
 }
 
+@test "own: another tenant's VM, network or pool in the plan is refused by name, nothing applied" {
+  tenant acme 1; tenant beta 2
+  "$CTM" apply acme -y; "$CTM" apply beta -y
+  local A="$STATE/sites/lab/lab/acme/terraform.tfstate" B="$STATE/sites/lab/lab/beta/terraform.tfstate" n c
+  cp "$A" "$T/a"; cp "$FAKE_PVE_STATE" "$T/was"; : > "$FAKE_TOFU_LOG"
+  # one of beta's things in acme's state: the plan would remove it
+  for n in "vm/web1 VM 4300201" "vnet network t430021" "pool pool ctm/beta" "subnet subnet 10.43.2.0/24"; do
+    K="${n%% *}" B="$B" yq -p=json -o=json '.[strenv(K) + "x"] = (load(strenv(B)) | .[strenv(K)])' "$T/a" > "$A"
+    for c in "plan acme" "apply acme -y" "destroy acme"; do
+      # shellcheck disable=SC2086
+      if [[ $c == destroy* ]]; then typed acme $c; else run "$CTM" $c; fi
+      echo "$c: $output"
+      [ "$status" -eq 1 ]
+      [[ "$output" == *"${n#* }: not lab/acme's"* ]]
+      [[ "$output" == *"touches what is not the tenant's"* ]]
+      cmp "$FAKE_PVE_STATE" "$T/was"
+      [ ! -e "$STATE/sites/lab/lab/acme/tfplan" ]
+    done
+  done
+  run ! grep -q ' apply ' "$FAKE_TOFU_LOG"
+  # its own state again: as before
+  cp "$T/a" "$A"
+  run "$CTM" plan acme
+  [ "$status" -eq 0 ]
+  typed acme destroy acme
+  [ "$status" -eq 0 ]
+}
+
+@test "own: a tenant given a new number may let go of what it had under the old one" {
+  tenant acme 1
+  "$CTM" apply acme -y
+  tenant acme 3
+  run "$CTM" plan acme
+  echo "$output"
+  [ "$status" -eq 0 ]
+  # the old number another's in ctm's list: not its own any more
+  echo "1 lab/beta" > "$STATE/numbers"
+  run "$CTM" plan acme
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"VM 4300101: not lab/acme's"* ]]
+}
+
+# own.py on a plan of one change. Usage: own <type> <before, JSON> <after, JSON>
+own() {
+  run python3 -IB "$PKG/home/.local/lib/anfs/tools/ctm/sh/own.py" acme 10.43.1.0/24 1 7 \
+    <<< "{\"resource_changes\": [{\"type\": \"$1\", \"change\": {\"actions\": [\"update\"], \"before\": $2, \"after\": $3}}]}"
+}
+
+@test "own: what is made is of the number it has now, in its pool, on its network" {
+  local vm=proxmox_virtual_environment_vm ok='"vm_id": 4300101, "pool_id": "ctm/acme", "network_device": [{"bridge": "t430011"}]'
+  own $vm null "{$ok}"; [ "$status" -eq 0 ]
+  own $vm null "{${ok/4300101/4300701}}"; [ "$status" -eq 1 ]     # had, not has
+  own $vm "{${ok/4300101/4300701}}" null; [ "$status" -eq 0 ]
+  local id
+  for id in 1041 4300100 4301001 14300101 4400101 null; do
+    own $vm "{${ok/4300101/$id}}" null; echo "$id: $output"; [ "$status" -eq 1 ]
+  done
+  own $vm null "{${ok/ctm\/acme/ctm/acme2}}"; [ "$status" -eq 1 ]
+  own $vm null "{${ok/t430011/vmbr0}}"; [ "$status" -eq 1 ]
+  [[ "$output" == *"a network card is on vmbr0"* ]]
+  own $vm null '{"vm_id": 4300101}'; [ "$status" -eq 1 ]
+  own $vm '{"vm_id": 4300101, "pool_id": null, "network_device": [{"bridge": "vmbr0"}]}' "{$ok}"; [ "$status" -eq 0 ]
+  own proxmox_sdn_vnet null '{"id": "t430011", "tag": 430021}'; [ "$status" -eq 1 ]
+  [[ "$output" == *"VNI 430021"* ]]
+  own proxmox_sdn_subnet null '{"vnet": "t430011", "cidr": "10.43.2.0/24"}'; [ "$status" -eq 1 ]
+  own proxmox_virtual_environment_user null '{}'; [ "$status" -eq 1 ]
+}
+
 @test "test: a guest made by hand, one stopped, one on another network fail it, by name" {
   tenant acme 1
   "$CTM" apply acme -y

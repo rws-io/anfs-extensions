@@ -59,3 +59,21 @@ teardown() { ctm_teardown; }
   [ "$(grep -E ' 40[13]$' "$T/calls")" = "GET /nodes/pve1/qemu/4300101/status/current 403" ]
   no_secret
 }
+
+@test "provider: a plan made on another tenant's state is refused, and the other's things stay" {
+  tenant acme 1; tenant beta 2
+  "$CTM" apply acme -y
+  "$CTM" apply beta -y
+  cp "$FAKE_PVE_STATE" "$T/was"
+  cp "$STATE/sites/lab/lab/beta/terraform.tfstate" "$STATE/sites/lab/lab/acme/terraform.tfstate"
+  run "$CTM" apply acme -y
+  echo "$output"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"pool ctm/beta: not lab/acme's"* && "$output" == *"network t430021: not lab/acme's"* && "$output" == *"VM 4300201: not lab/acme's"* ]]
+  typed acme destroy acme
+  echo "$output"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"VM 4300201: not lab/acme's"* ]]
+  [ "$(pve '.vms | keys | join(" ")')" = "$(yq -p=json -oy -r '.vms | keys | join(" ")' "$T/was")" ]
+  [ "$(pve '.vnets | keys | join(" ")')" = "t430011 t430021" ]
+}
