@@ -528,14 +528,16 @@ cli_cmd "network apply" "Make entries so, behind the gate
 Each entry named, else every one, only while the cluster is ok by its record (else 75). Its
 fresh plan, else a new one, shown, and asked about unless -y; with no terminal, a plan with a
 - line is refused (64) without -y. An entry of several members is applied one member at a time,
-the backups first." --host \
+the backups first. Where cluster.yml declares replication, it ends by making its VMs' replication
+and HA, which a VM made anew has lost, and checks them." --host \
   --opt "-y --yes: Do not ask" --arg "[entry...]: Entries of network.yml (default: every one)" "${_site[@]}" \
   --example "cim network apply router" \
   --example "cim network apply -y"
 cli_cmd "network test" "The entries' checks: each kind's verify.sh
 
 Each entry named, else every one. A kind with no checks of its own answers by its last apply.
-Recorded: a failure is its STATUS until an apply or a test passes." \
+Recorded: a failure is its STATUS until an apply or a test passes. Where cluster.yml declares
+replication, the guests' replication and HA too." \
   --arg "[entry...]: Entries of network.yml (default: every one)" "${_site[@]}" \
   --example "cim network test"
 cli_cmd "network destroy" "Everything an entry made, confirmed by typing its name

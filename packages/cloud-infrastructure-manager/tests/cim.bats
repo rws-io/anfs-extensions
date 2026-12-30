@@ -4147,13 +4147,151 @@ def f(res, rules, **d):
   [ "$output" = "([], ['cim-apart-router']) ([], ['cim-apart-router']) ([], [])" ] || { echo "$output"; false; }
 }
 
-@test "the guests filter: a job over the disks of a guest since rebuilt is made again; only cim's, only for that" {
+@test "the guests filter: a job stopped by the disks of a guest since rebuilt is tried again; only cim's, only for that" {
   local st='J2 = J + [{"id": "100-1", "guest": 100, "target": "pve3", "schedule": "*/5", "comment": "cim"}]; bad = "No common base snapshot on volume(s) local-zfs:vm-100-disk-0"
+S = [{"id": "100-1", "error": bad}, {"id": "100-0", "error": "no route to host"}, {"id": "101-0", "error": bad}]
 '
-  guests_py "${st}print([(j['id'], j['target'], j['schedule']) for j in g.cluster_guests_stale(J2, [{'id': '100-1', 'error': bad}, {'id': '100-0', 'error': 'no route to host'}, {'id': '101-0', 'error': bad}])], g.cluster_guests_stale(J2, []))"
-  [ "$output" = "[('100-1', 'pve3', '*/5')] []" ] || { echo "$output"; false; }
-  guests_py "${st}p = g.cluster_guests(D, R, J2, H, [], [{'id': '100-1', 'error': bad}]); print([' '.join(l) for l in p['lines'] if 'made again' in l[1]], p['remove'])"
-  [ "$output" = "['~ replication 100-1 (guest 100 to pve3): made again, pve3 has the disks of a guest since rebuilt'] ['102-0']" ] || { echo "$output"; false; }
+  guests_py "${st}p = g.cluster_guests(D, R, J2, H, [], S); print(p['retry'], [' '.join(l) for l in p['lines'] if 'tried again' in l[1]], p['remove'], g.cluster_guests(D, R, J2, H)['retry'])"
+  [ "$output" = "[{'id': '100-1', 'guest': 100, 'target': 'pve3', 'node': 'pve1'}] ['~ replication 100-1 (guest 100 to pve3): tried again, once the disks of the guest before it are gone from pve3'] ['102-0'] []" ] || { echo "$output"; false; }
+  # waited for: a new job not tried and not at work, one tried again that still says so
+  guests_py "${st}p = {'create': [{'id': 'a'}, {'id': 'b'}, {'id': 'c'}, {'id': 'd'}], 'retry': [{'id': '100-1'}]}
+print(g.cluster_guests_pending(p, S + [{'id': 'a', 'last_try': 0}, {'id': 'b', 'last_try': 9}, {'id': 'c', 'last_try': 0, 'pid': 7}]), g.cluster_guests_pending(p, [{'id': i, 'last_try': 9} for i in 'abcd'] + [{'id': '100-1'}]))"
+  [ "$output" = "['a', 'd', '100-1'] []" ] || { echo "$output"; false; }
+}
+
+@test "the guests filter: the copies destroyed are a rebuilt guest's old ones alone, never one the guest that runs can be copied to" {
+  local st='z = lambda *rows: "\n".join("\t".join(map(str, r)) for r in rows)
+d, own = "rpool/data/vm-100-disk-0", ("rpool/data/vm-100-disk-0", 1, 500)
+plan = {"create": [{"id": "100-0", "guest": 100, "target": "pve2"}], "retry": [{"id": "100-1", "guest": 100, "target": "pve3", "node": "pve1"}]}
+f = lambda two, src=(own,), three=(), res=R: [(o["member"], o["dataset"]) for o in g.cluster_guests_old(plan, res, {"pve1": z(*src), "pve2": z(*two), "pve3": z(*three)})]
+'
+  # older, nothing in common: gone, from a new job'"'"'s target and from one tried again
+  guests_py "${st}print(f([(d, 2, 100), (d + '@__replicate_100-0_90__', 3, 90)], (own, (d + '@x', 9, 600)), [(d, 4, 100)]))"
+  [ "$output" = "[('pve2', 'rpool/data/vm-100-disk-0'), ('pve3', 'rpool/data/vm-100-disk-0')]" ] || { echo "$output"; false; }
+  # kept: a snapshot in common (the node HA moved it from), made after the guest, another guest's,
+  # a disk the guest does not have, its cloud-init drive, a member that said nothing, no guest left
+  guests_py "${st}print(f([(d, 2, 100), (d + '@x', 9, 300)], (own, (d + '@x', 9, 300))), f([(d, 2, 501)]), f([('rpool/data/vm-101-disk-0', 2, 100), ('rpool/data/vm-1000-disk-0', 2, 100)]), f([('rpool/data/vm-100-disk-1', 2, 100), ('rpool/data/vm-100-cloudinit', 2, 100), ('rpool/data/base-100-disk-0', 2, 1)]), f([]), g.cluster_guests_old(plan, R, {}), f([(d, 2, 100)], src=()), f([(d, 2, 100)], res=[]))"
+  [ "$output" = "[] [] [] [] [] [] [] []" ] || { echo "$output"; false; }
+  # and where the guest itself runs, never
+  guests_py "${st}print(f([(d, 2, 100)], res=[dict(R[0], node='pve2')]))"
+  [ "$output" = "[]" ] || { echo "$output"; false; }
+}
+
+# The play a network's apply ends with, run for real on three members, all this machine: each has
+# its own interpreter, which says who it is to the stand-ins for pvesh and zfs ($T/<member>.zfs)
+guests_play() {
+  local venv cols ans m
+  test_venv
+  venv="$REPLY" cols="$TEST_COLLECTIONS"
+  [[ -x "$venv/bin/ansible-playbook" ]] || skip "no cim venv at $venv (cim setup, or CIM_TEST_VENV)"
+  ans="$CIM_LIB/ansible" T="$BATS_TEST_TMPDIR"
+  mkdir -p "$T/bin"
+  ln -sf "$BATS_TEST_DIRNAME/fake-guests.py" "$T/bin/pvesh"
+  ln -sf "$BATS_TEST_DIRNAME/fake-guests.py" "$T/bin/zfs"
+  : > "$T/inv"
+  for m in pve1 pve2 pve3; do
+    printf '#!/bin/sh\nFAKE_MEMBER=%s exec %s "$@"\n' "$m" "$venv/bin/python" > "$T/python-$m"
+    printf '%s ansible_connection=local ansible_become=false ansible_python_interpreter=%s target_ip=10.0.0.%s lan_cidr=10.0.0.0/24\n' "$m" "$T/python-$m" "${m#pve}" >> "$T/inv"
+  done
+  chmod +x "$T"/python-*
+  printf 'name: lab\nmembers: [pve1, pve2, pve3]\nreplication: {schedule: "*/5"}\nha: true\n' > "$T/cluster.yml"
+  export FAKE_GUESTS="$T/guests" PATH="$T/bin:$PATH" ANSIBLE_CONFIG="$ans/ansible.cfg" ANSIBLE_COLLECTIONS_PATH="$cols" PYTHONDONTWRITEBYTECODE=1 PYTHONWARNINGS=ignore
+  mkdir -p "$FAKE_GUESTS"
+  PLAY=("$venv/bin/ansible-playbook" -i "$T/inv" -e ansible_become=false -e "cluster_file=$T/cluster.yml" "$ans/playbooks/guests.yml")
+}
+
+@test "guests.yml run for real: a rebuilt pair gets its jobs, HA and rule again, the old copies in the way destroyed first; the check fails until then" {
+  guests_play
+  local d=rpool/data/vm-1041-disk-0 e=rpool/data/vm-1042-disk-0
+  printf '%s\n' '{"guests": [{"vmid": 1041, "name": "router1", "node": "pve1", "type": "qemu", "tags": "cim;cim-apart-router"},
+    {"vmid": 1042, "name": "router2", "node": "pve3", "type": "qemu", "tags": "cim;cim-apart-router"}],
+    "jobs": [{"id": "77-0", "guest": 77, "target": "pve2", "comment": "cim"}], "ha": [], "rules": [], "status": {}}' > "$FAKE_GUESTS/state.json"
+  # both rebuilt at 500; pve3 has the old 1041, pve2 one that shares a snapshot with 1042
+  printf '%s\t%s\t%s\n' "$d" 11 500 > "$FAKE_GUESTS/pve1.zfs"
+  printf '%s\t%s\t%s\n' "$e" 12 500 "$e@a" 90 510 > "$FAKE_GUESTS/pve3.zfs"
+  printf '%s\t%s\t%s\n' "$d" 13 100 "$d@__replicate_1041-1_99__" 14 99 >> "$FAKE_GUESTS/pve3.zfs"
+  printf '%s\t%s\t%s\n' "$e" 15 100 "$e@a" 90 510 > "$FAKE_GUESTS/pve2.zfs"
+  # the check alone: it fails, and nothing is done
+  run "${PLAY[@]}" -e guests_verify=true </dev/null
+  [ "$status" -ne 0 ]
+  flat
+  [[ "$FLAT" == *"not as declared: replicate vm 1041 (router1) from pve1 to pve3"* && "$FLAT" == *"not as declared: ha vm:1042"* ]] || { echo "$output"; false; }
+  [ ! -e "$FAKE_GUESTS/changes" ]
+  # what an apply ends with
+  sed -i 's/"jobs": \[[^]]*\]/"jobs": []/' "$FAKE_GUESTS/state.json"
+  run "${PLAY[@]}" </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; cat "$FAKE_GUESTS/changes"; false; }
+  [ "$(head -n1 "$FAKE_GUESTS/changes")" = "pve3 zfs destroy -r $d" ]
+  [ "$(grep -c ' zfs destroy' "$FAKE_GUESTS/changes")" -eq 1 ]
+  [ "$(grep -c ' pvesh create /cluster/replication ' "$FAKE_GUESTS/changes")" -eq 4 ]
+  grep -q 'pvesh create /cluster/ha/rules --rule cim-apart-router .*--resources vm:1041,vm:1042' "$FAKE_GUESTS/changes"
+  # again: nothing to do; the check passes
+  : > "$FAKE_GUESTS/changes"
+  run "${PLAY[@]}" </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [ ! -s "$FAKE_GUESTS/changes" ]
+  run "${PLAY[@]}" -e guests_verify=true </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  # a job already stopped by an old copy, as the lab's was: the copy goes, the job is tried again
+  printf '%s\t%s\t%s\n' "$d" 13 100 >> "$FAKE_GUESTS/pve3.zfs"
+  python3 - "$FAKE_GUESTS/state.json" <<'P'
+import json, sys
+s = json.load(open(sys.argv[1]))
+s["status"]["1041-1"].update(error="No common base snapshot on volume(s) local-zfs:vm-1041-disk-0", fail_count=1)
+json.dump(s, open(sys.argv[1], "w"))
+P
+  run "${PLAY[@]}" </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [ "$(cat "$FAKE_GUESTS/changes")" = "pve3 zfs destroy -r $d"$'\n'"pve1 pvesh create /nodes/pve1/replication/1041-1/schedule_now" ] || { cat "$FAKE_GUESTS/changes"; false; }
+  # what cim made and no longer declares is not this play's to take away
+  python3 - "$FAKE_GUESTS/state.json" <<'P'
+import json, sys
+s = json.load(open(sys.argv[1]))
+s["jobs"].append({"id": "77-0", "guest": 77, "target": "pve2", "comment": "cim"}); s["ha"].append({"sid": "vm:77", "comment": "cim"})
+json.dump(s, open(sys.argv[1], "w"))
+P
+  : > "$FAKE_GUESTS/changes"
+  run "${PLAY[@]}" </dev/null
+  flat
+  [ "$status" -ne 0 ] && [[ "$FLAT" == *"replication 77-0 (guest 77 to pve2): no longer declared"* ]]
+  [ ! -s "$FAKE_GUESTS/changes" ]
+}
+
+@test "network and service apply and test end with the guests' replication and HA, only where cluster.yml declares it" {
+  layered_site
+  discover
+  stub_venv
+  enrolled node2
+  ok_record hosts node2
+  ok_record cluster cluster
+  export ANFS_CIM_PROXMOX_API_TOKEN='cim@pve!t=x' STUB_SSH_OK="172.31.1.21 172.31.1.41"
+  guests_runs() { grep -c 'ARG .*playbooks/guests.yml' "$HOME/ansible-runs" 2>/dev/null || true; }
+  again() { rm -f "$HOME/ansible-runs" "$(STATE_SG)/tofu/network/router/applied"; } # each apply makes the pair anew
+  again
+  run "$CIM" network apply router -y
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [ "$(guests_runs)" = "" ] || [ "$(guests_runs)" = 0 ]
+  yq -i '.replication = {"schedule": "*/5"}' "$SITES/sg/cluster.yml"
+  ok_record cluster cluster
+  again
+  run "$CIM" network apply router -y
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [ "$(guests_runs)" -eq 1 ]
+  [[ "$output" == *"replication and HA  verified"* ]] || { echo "$output"; false; }
+  ! grep -q guests_verify "$HOME/ansible-run"
+  run "$CIM" network test router
+  [ "$(guests_runs)" -eq 2 ]
+  grep -qx 'ARG guests_verify=true' "$HOME/ansible-run"
+  # one that fails: said, with the way on; the entry applied and the cluster's record as they were
+  again
+  STUB_RC=2 run "$CIM" network apply router -y
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"network is applied, but its guests' replication or HA is not as cluster.yml declares it"* && "$output" == *"next: cim cluster apply"* ]] || { echo "$output"; false; }
+  grep -q '^applied ' "$(STATE_SG)/entries/network/router.state"
+  ! grep -q '^failed ' "$(STATE_SG)/entries/cluster/cluster.state"
+  STUB_RC=2 run "$CIM" network test router
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"replication and HA  failed"* ]] || { echo "$output"; false; }
 }
 
 @test "the guests filter's verify: nothing left to do, no failed job, HA quorate with an active manager" {

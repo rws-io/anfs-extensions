@@ -2,7 +2,8 @@
 # resources, as cluster.yml declares them (replication, ha; the guests filter's header has which
 # guests). Read, compared (cluster_guests), left for cim cluster plan (guests.json beside
 # observed.json); then, not in a check run, made: the jobs, then the HA resources; what cim made
-# and no longer declares taken away (only what carries the comment cim). Needs cluster_declared.
+# and no longer declares taken away (only what carries the comment cim; not at all with
+# cluster_guests_add_only, a layer's apply: guests.yml, the playbook). Needs cluster_declared.
 - name: The guests
   ansible.builtin.command: pvesh get /cluster/resources --type vm --output-format json
   register: cluster_g_resources
@@ -52,7 +53,7 @@
   become: false
   check_mode: false
   changed_when: false
-  when: lookup('ansible.builtin.env', '_CIM_STATE') | length > 0
+  when: lookup('ansible.builtin.env', '_CIM_STATE') | length > 0 and not cluster_guests_add_only
 
 - name: Say it
   ansible.builtin.debug:
@@ -61,19 +62,47 @@
 - name: Take away the HA rules cim made that are no longer declared, or not as declared
   ansible.builtin.command:
     argv: [pvesh, delete, "/cluster/ha/rules/{{ item }}"]
-  loop: "{{ cluster_guests_plan.rule_remove }}"
+  loop: >-
+    {{ cluster_guests_plan.rule_remove | intersect(cluster_guests_plan.rule_add | map(attribute='rule') | list)
+       if cluster_guests_add_only else cluster_guests_plan.rule_remove }}
   when: not ansible_check_mode
 
 - name: Take away HA what cim made and no longer declares
   ansible.builtin.command:
     argv: [pvesh, delete, "/cluster/ha/resources/{{ item }}"]
-  loop: "{{ cluster_guests_plan.ha_remove }}"
+  loop: "{{ [] if cluster_guests_add_only else cluster_guests_plan.ha_remove }}"
   when: not ansible_check_mode
 
 - name: Take away the replication jobs cim made and no longer declares
   ansible.builtin.command:
     argv: [pvesh, delete, "/cluster/replication/{{ item }}"]
-  loop: "{{ cluster_guests_plan.remove }}"
+  loop: "{{ [] if cluster_guests_add_only else cluster_guests_plan.remove }}"
+  when: not ansible_check_mode
+
+# A guest rebuilt under the same VM ID leaves its old disks on the others, and no job can copy over
+# them ("No common base snapshot"): the cluster_guests_old filter says which those are
+- name: The disks on each member (one that is down says nothing)
+  ansible.builtin.command: zfs list -Hp -t filesystem,volume,snapshot -o name,guid,creation
+  delegate_to: "{{ item }}"
+  loop: "{{ cluster_declared.members }}"
+  loop_control: {label: "{{ item }}"}
+  register: cluster_g_zfs
+  changed_when: false
+  failed_when: false
+  ignore_unreachable: true
+  check_mode: false
+  when: (cluster_guests_plan.create + cluster_guests_plan.retry) | length > 0
+
+- name: Take away the copies of a guest since rebuilt, in the way of its jobs
+  ansible.builtin.command:
+    argv: [zfs, destroy, -r, "{{ item.dataset }}"]
+  delegate_to: "{{ item.member }}"
+  loop: >-
+    {{ cluster_guests_plan | cluster_guests_old(cluster_g_resources.stdout | from_json,
+         dict(cluster_g_zfs_up | map(attribute='item') | zip(cluster_g_zfs_up | map(attribute='stdout')))) }}
+  loop_control: {label: "{{ item.dataset }} on {{ item.member }}, of the guest {{ item.guest }} before this one"}
+  vars:
+    cluster_g_zfs_up: "{{ cluster_g_zfs.results | default([]) | selectattr('rc', 'defined') | selectattr('rc', 'equalto', 0) | list }}"
   when: not ansible_check_mode
 
 - name: Replicate each guest to every other member
@@ -92,60 +121,26 @@
   loop_control: {label: "{{ item.id }}"}
   when: not ansible_check_mode
 
-# A guest rebuilt under the same VM ID leaves its old disks on the others, and its new jobs cannot
-# copy over them: seen at a job's first try (Proxmox's scheduler, every minute)
+- name: Try again the jobs those copies stopped
+  ansible.builtin.command:
+    argv: [pvesh, create, "/nodes/{{ item.node }}/replication/{{ item.id }}/schedule_now"]
+  loop: "{{ cluster_guests_plan.retry }}"
+  loop_control: {label: "{{ item.id }} to {{ item.target }}"}
+  when: not ansible_check_mode
+
+# Proxmox's scheduler tries them within the minute; one that fails is said by the checks after this
 - name: The new jobs' first try
-  ansible.builtin.command: pvesh get /nodes/{{ item }}/replication --output-format json
-  loop: "{{ cluster_declared.members }}"
+  ansible.builtin.shell: >-
+    for m in {{ cluster_declared.members | map('quote') | join(' ') }}; do
+    pvesh get "/nodes/$m/replication" --output-format json 2>/dev/null && echo || true; done
   register: cluster_g_tried
   changed_when: false
-  failed_when: false
   until: >-
-    cluster_g_tried.rc != 0 or
-    (cluster_g_tried.stdout | from_json | selectattr('id', 'in', cluster_guests_plan.create | map(attribute='id') | list)
-     | rejectattr('last_try', 'defined') | list
-     + cluster_g_tried.stdout | from_json | selectattr('id', 'in', cluster_guests_plan.create | map(attribute='id') | list)
-     | selectattr('last_try', 'defined') | selectattr('last_try', 'equalto', 0) | rejectattr('pid', 'defined') | list) | length == 0
+    cluster_guests_plan | cluster_guests_pending(cluster_g_tried.stdout_lines | select('match', '^\[') | map('from_json') | flatten) | length == 0
   retries: 24
   delay: 5
-  when: not ansible_check_mode and cluster_guests_plan.create | length > 0
-
-- name: The jobs as they are now
-  ansible.builtin.command: pvesh get /cluster/replication --output-format json
-  register: cluster_g_jobs_now
-  changed_when: false
-  check_mode: false
-
-- name: Those that cannot copy, over the disks of a guest since rebuilt
-  ansible.builtin.set_fact:
-    cluster_g_stale: >-
-      {{ cluster_g_jobs_now.stdout | from_json | cluster_guests_stale(
-           (cluster_g_tried if cluster_g_tried.results | default([]) | selectattr('rc', 'defined') | list | length > 0 else cluster_g_status).results
-           | selectattr('rc', 'equalto', 0) | map(attribute='stdout') | map('from_json') | flatten) }}
-
-- name: Take those jobs away, the old copies with them
-  ansible.builtin.command:
-    argv: [pvesh, delete, "/cluster/replication/{{ item.id }}"]
-  loop: "{{ cluster_g_stale }}"
-  loop_control: {label: "{{ item.id }} to {{ item.target }}"}
-  when: not ansible_check_mode
-
-- name: Gone (Proxmox's scheduler does it, every minute)
-  ansible.builtin.command: pvesh get /cluster/replication --output-format json
-  register: cluster_g_gone
-  changed_when: false
-  until: cluster_g_gone.stdout | from_json | map(attribute='id') | intersect(cluster_g_stale | map(attribute='id') | list) | length == 0
-  retries: 36
-  delay: 5
-  when: not ansible_check_mode and cluster_g_stale | length > 0
-
-- name: Make them again
-  ansible.builtin.command:
-    argv: "{{ ['pvesh', 'create', '/cluster/replication', '--id', item.id, '--type', 'local', '--target', item.target,
-               '--schedule', item.schedule, '--comment', 'cim'] + (['--rate', item.rate | string] if item.rate is not none else []) }}"
-  loop: "{{ cluster_g_stale }}"
-  loop_control: {label: "{{ item.id }} to {{ item.target }}"}
-  when: not ansible_check_mode
+  ignore_errors: true
+  when: not ansible_check_mode and (cluster_guests_plan.create + cluster_guests_plan.retry) | length > 0
 
 - name: HA for each replicated guest
   ansible.builtin.command:

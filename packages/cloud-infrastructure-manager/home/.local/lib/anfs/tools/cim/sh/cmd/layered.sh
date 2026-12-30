@@ -10,6 +10,7 @@
 #             apply: cluster.yml; test: verify.yml (here, read-only, no key)
 #   network,  per entry, its run directory (tofu.sh): plan: plan -out (kept); apply: that plan
 #   services  while it is fresh, else a new one; test: the kind's verify.sh, when it has one.
+#             Where the cluster replicates its guests, apply and test end with theirs (guests.yml).
 #             A kind that is a playbook (play.sh): plan: its check run; apply: its run; test:
 #             its run with cim_verify
 
@@ -373,6 +374,45 @@ cim_apply_entry() {
   anfs_next "$(cim_layer_cmd "$layer" show "$name") --json  # what it publishes"
 }
 
+# Whether <layer>'s <names> make guests the cluster replicates: cluster.yml declares it, and one of
+# them is VMs (an OpenTofu kind). Usage: cim_layer_guests <layer> <name>...
+cim_layer_guests() {
+  local layer="$1" name
+  shift
+  [[ "$layer" == network || "$layer" == services ]] && [[ "$(cim_failover_nodes_json)" != '[]' ]] || return 1
+  for name in "$@"; do
+    [[ "$(cim_kind_engine "$(cim_entry_kind "$layer" "$name")")" != tofu ]] || return 0
+  done
+  return 1
+}
+
+# The guests' replication and HA after <layer>'s apply (playbooks/guests.yml: a VM made or made anew
+# has none yet), every time: an apply that stopped before it is finished by the next. The entries
+# are applied whatever it says, and the cluster's record is not touched
+cim_apply_guests() {
+  local rc=0 log
+  cim_ansible_ready
+  cim_discover_ensure
+  log="$(cim_log_new "apply-guests-$1")"
+  _CIM_LOG="$log" cim_playbook guests "apply-guests-$1" -e "cluster_file=$SITE_CLUSTER" || rc=$?
+  (( rc == 0 )) || anfs_die_next "cim cluster apply" \
+    "$1 is applied, but its guests' replication or HA is not as cluster.yml declares it, so a lost node's may not come back: $(anfs_display "$log")"
+  anfs_item "replication and HA" verified "every guest's, as cluster.yml declares them"
+}
+
+# And checked, after <layer>'s own checks
+cim_test_guests() {
+  local rc=0 log
+  cim_ansible_ready
+  cim_discover_ensure
+  log="$(cim_log_new "verify-guests-$1")"
+  _CIM_LOG="$log" cim_playbook guests "verify-guests-$1" -e "cluster_file=$SITE_CLUSTER" -e guests_verify=true || rc=$?
+  if (( rc == 0 )); then anfs_item "replication and HA" verified; return 0; fi
+  anfs_item "replication and HA" failed "$(anfs_display "$log")"
+  anfs_next "cim cluster apply  # makes what is missing; cim cluster plan says what"
+  return 1
+}
+
 # Apply <layer>'s <names>, behind the gate. Usage: cim_apply_layer <layer> <name>...
 cim_apply_layer() {
   local layer="$1" name
@@ -381,7 +421,9 @@ cim_apply_layer() {
   case "$layer" in
     hosts) cim_apply_hosts "$@" ;;
     cluster) cim_apply_cluster ;;
-    *) for name in "$@"; do cim_apply_entry "$layer" "$name"; done ;;
+    *)
+      for name in "$@"; do cim_apply_entry "$layer" "$name"; done
+      ! cim_layer_guests "$layer" "$@" || cim_apply_guests "$layer" ;;
   esac
 }
 
@@ -493,7 +535,11 @@ cim_noun_test() {
   cim_site
   cim_site_lock
   cim_layer_names "$layer" "$@"
-  cim_test_layer "$layer" "${NAMES[@]}"
+  local rc=0
+  cim_test_layer "$layer" "${NAMES[@]}" || rc=1
+  # the whole site's test has them in the cluster's checks
+  ! cim_layer_guests "$layer" "${NAMES[@]}" || cim_test_guests "$layer" || rc=1
+  return "$rc"
 }
 
 # The whole site's checks: every layer, in order, each whatever the one before said

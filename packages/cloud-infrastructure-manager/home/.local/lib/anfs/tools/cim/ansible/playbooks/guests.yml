@@ -1,0 +1,46 @@
+# After cim network apply and cim service apply, on a site whose cluster.yml declares replication: the
+# guests those made, or made anew, replicated and in HA as cluster.yml says, without a cim cluster
+# apply. A VM rebuilt has lost its jobs, its HA resource and its rule (Proxmox takes them away with
+# the VM). Only what is missing is made: what is no longer declared is cim cluster apply's, which
+# asks. Then the check, alone with -e guests_verify=true (cim network test, cim service test).
+# Given cluster_file, as cluster.yml. The members are in the cluster already: these layers' gate.
+- name: The cluster cluster.yml declares
+  hosts: localhost
+  gather_facts: false
+  vars:
+    cluster: "{{ lookup('ansible.builtin.file', cluster_file) | from_yaml | default({}, true) }}"
+    cluster_members: "{{ cluster.members | default([], true) }}"
+    cluster_links: "{{ cluster.links | default(['compute'], true) }}"
+  tasks:
+    - name: Its members' addresses; its members a group (cim_cluster)
+      ansible.builtin.include_role:
+        name: cluster
+        tasks_from: declare
+
+- name: Replication and HA for the guests
+  hosts: cim_cluster
+  become: true
+  gather_facts: false
+  vars:
+    cluster_declared: "{{ hostvars['localhost'].cluster_declared }}"
+    cluster_guests_add_only: true
+  tasks:
+    - name: What is missing, made through one member
+      ansible.builtin.include_role:
+        name: cluster
+        tasks_from: guests
+      when:
+        - not guests_verify | default(false) | bool
+        - inventory_hostname == cluster_declared.members[0]
+
+- name: Replication healthy, HA running
+  hosts: cim_cluster
+  become: true
+  gather_facts: false
+  vars:
+    cluster_declared: "{{ hostvars['localhost'].cluster_declared }}"
+  tasks:
+    - name: As cluster.yml declares them
+      ansible.builtin.include_role:
+        name: cluster
+        tasks_from: guests_verify

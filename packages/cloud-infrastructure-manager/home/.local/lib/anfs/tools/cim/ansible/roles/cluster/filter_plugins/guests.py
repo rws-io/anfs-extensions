@@ -9,13 +9,21 @@
 #       ha: `pvesh get /cluster/ha/resources`; rules: `pvesh get /cluster/ha/rules`;
 #       status: the rows of `pvesh get /nodes/<member>/replication`. What to do:
 #       {guests: [vmid...] (the replicated), create: [{id, guest, target, schedule, rate}],
-#        reschedule: [{id, schedule, rate}], remove: [id...], ha_add: [sid...], ha_remove: [sid...],
+#        reschedule: [{id, schedule, rate}], retry: [{id, guest, target, node}] (cim's jobs that
+#        cannot copy: a guest made anew has its old one's disks on the target, with no snapshot in
+#        common), remove: [id...], ha_add: [sid...], ha_remove: [sid...],
 #        rule_add: [{rule, resources}], rule_remove: [rule...],
 #        lines: [[sign, what]...], notes: [...]}
-#   cluster_guests_stale(jobs, status)
-#       cim's jobs that cannot copy: a guest made anew (a router rebuilt) has its old one's disks on
-#       the target, with no snapshot in common. [{id, guest, target, schedule, rate}...], to be
-#       deleted (Proxmox takes the old copy away with the job) and made again
+#   cluster_guests_old(plan, resources, zfs)
+#       the copies in the way of the jobs to make or to try again: the disks of a guest since rebuilt
+#       under the same VM ID, on the job's target. zfs: {member: `zfs list -Hp -t
+#       filesystem,volume,snapshot -o name,guid,creation`}. [{member, dataset, guest}...], each to be
+#       destroyed. Only a dataset the running guest has too, under the same name, made before the
+#       guest's own and with no snapshot in common with it: nothing can be copied over it, and it is
+#       no copy of the guest that runs (one HA moved has older disks behind it, which share one).
+#       Deleting the job and making it again does not always take it away (rws-rki6)
+#   cluster_guests_pending(plan, status)
+#       the new jobs not tried yet, and those tried again that still say what they said: [id...]
 #   cluster_guests_verify(plan, replication, ha_status)
 #       what is wrong, a line each: anything the plan would still do, a job that failed (replication:
 #       {member: `pvesh get /nodes/<member>/replication`}), HA not running (ha_status: `pvesh get
@@ -34,7 +42,11 @@
 # Guests with the same tag cim-apart-<name> (a pair of routers) are never on one node: an HA rule of
 # that name (resource affinity, negative), so HA restarts a lost one where its peer is not.
 
+import re
+
 MARK = "cim"
+STALE = "No common base snapshot"
+DISK = re.compile(r"/(?:vm|subvol)-(\d+)-disk-\d+$")
 APART = "cim-apart-"
 LOCAL_TAG = "cim-local"
 DEFAULT_GUESTS = ["tag:cim", "tag:ctm"]
@@ -83,17 +95,60 @@ def _rule_resources(rule):
     return sorted(str(x).strip() for x in res if str(x).strip())
 
 
-def cluster_guests_stale(jobs, status):
-    bad = {s.get("id") for s in status or [] if "No common base snapshot" in str(s.get("error") or "")}
-    return [{"id": j["id"], "guest": int(j.get("guest", 0)), "target": j.get("target"),
-             "schedule": str(j.get("schedule") or DEFAULT_SCHEDULE), "rate": j.get("rate")}
-            for j in jobs or [] if j.get("comment") == MARK and j.get("id") in bad]
+def _stale(status):
+    return {s.get("id") for s in status or [] if STALE in str(s.get("error") or "")}
+
+
+def _disks(listing):
+    """The guests' disks of a zfs list: {dataset: {guest, made, snapshots: {guid...}}}."""
+    out, snaps = {}, {}
+    for line in (listing or "").splitlines():
+        name, guid, made = (line.split("\t") + ["", ""])[:3]
+        dataset, _, snap = name.partition("@")
+        m = DISK.search(dataset)
+        if not m or not made.strip().isdigit():
+            continue
+        if snap:
+            snaps.setdefault(dataset, set()).add(guid)
+        else:
+            out[dataset] = {"guest": int(m.group(1)), "made": int(made)}
+    for dataset, d in out.items():
+        d["snapshots"] = snaps.get(dataset, set())
+    return out
+
+
+def cluster_guests_old(plan, resources, zfs):
+    node = {int(r["vmid"]): r.get("node") for r in resources or [] if r.get("vmid") is not None}
+    disks = {member: _disks(listing) for member, listing in (zfs or {}).items()}
+    out = []
+    for j in list(plan.get("create") or []) + list(plan.get("retry") or []):
+        guest, target = int(j["guest"]), j["target"]
+        source = node.get(guest)
+        if not source or source == target:
+            continue
+        for dataset, old in sorted(disks.get(target, {}).items()):
+            own = disks.get(source, {}).get(dataset)
+            if old["guest"] != guest or not own or old["made"] >= own["made"] or old["snapshots"] & own["snapshots"]:
+                continue
+            row = {"member": target, "dataset": dataset, "guest": guest}
+            if row not in out:
+                out.append(row)
+    return out
+
+
+def cluster_guests_pending(plan, status):
+    rows = {s.get("id"): s for s in status or []}
+    new = [j["id"] for j in plan.get("create") or []]
+    again = [j["id"] for j in plan.get("retry") or []]
+    # a job at work (pid) has been tried: a first copy can take long, and is not waited for
+    return ([i for i in new if not rows.get(i, {}).get("pid") and not int(rows.get(i, {}).get("last_try") or 0)]
+            + [i for i in again if i in _stale(status)])
 
 
 def cluster_guests(declared, resources, jobs, ha, rules=None, status=None):
     members = list(declared.get("members") or [])
     repl = declared.get("replication")
-    out = {"guests": [], "create": [], "reschedule": [], "remove": [], "ha_add": [], "ha_remove": [],
+    out = {"guests": [], "create": [], "reschedule": [], "retry": [], "remove": [], "ha_add": [], "ha_remove": [],
            "rule_add": [], "rule_remove": [],
            "lines": [], "notes": []}
     jobs = list(jobs or [])
@@ -136,9 +191,13 @@ def cluster_guests(declared, resources, jobs, ha, rules=None, status=None):
         if j.get("comment") == MARK and j.get("id") not in wanted:
             out["remove"].append(j["id"])
             out["lines"].append(["-", "replication %s (guest %s to %s): no longer declared" % (j["id"], j.get("guest"), j.get("target"))])
-    for j in cluster_guests_stale([j for j in jobs if j.get("id") in wanted], status):
-        out["lines"].append(["~", "replication %s (guest %s to %s): made again, %s has the disks of a guest since rebuilt" % (
-            j["id"], j["guest"], j["target"], j["target"])])
+    node = {int(r["vmid"]): r.get("node") for r in picked}
+    for j in jobs:
+        if j.get("comment") == MARK and j.get("id") in wanted and j["id"] in _stale(status):
+            guest, target = int(j.get("guest", 0)), j.get("target")
+            out["retry"].append({"id": j["id"], "guest": guest, "target": target, "node": node[guest]})
+            out["lines"].append(["~", "replication %s (guest %s to %s): tried again, once the disks of the guest before it are gone from %s" % (
+                j["id"], guest, target, target)])
     # HA: the replicated guests, when declared
     have_ha = {h.get("sid"): h for h in ha or []}
     want_ha = set()
@@ -213,5 +272,5 @@ def cluster_guests_verify(plan, replication, ha_status, want_ha=False):
 
 class FilterModule:
     def filters(self):
-        return {"cluster_guests": cluster_guests, "cluster_guests_stale": cluster_guests_stale,
-                "cluster_guests_verify": cluster_guests_verify}
+        return {"cluster_guests": cluster_guests, "cluster_guests_old": cluster_guests_old,
+                "cluster_guests_pending": cluster_guests_pending, "cluster_guests_verify": cluster_guests_verify}

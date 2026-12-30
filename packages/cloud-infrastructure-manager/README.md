@@ -282,9 +282,13 @@ hand is kept, and counts (a guest replicated by hand to a member needs no job of
 100-0)`, `+ ha vm:100`, `~` a schedule, and `-` a job or resource of cim's no longer declared (apply
 asks, as for any `-`: the plan's check run runs with no terminal too). `cim cluster test` adds:
 no member's replication job failing (`pvesh get /nodes/<m>/replication`), every declared guest
-replicated, HA quorate with an active manager and no dead local manager. A guest made after the
-cluster's apply (a network or service entry's VM) is replicated by the next `cim cluster apply`;
-the test fails until then.
+replicated, HA quorate with an active manager and no dead local manager. A network's or service's
+VM made after that, or made anew (a router whose legs change: Proxmox takes its jobs, its HA
+resource and its rule away with the old VM), gets them at the end of its own apply (`playbooks/
+guests.yml`), which only makes what is missing; `cim network test` and `cim service test` fail while
+something is. A VM made anew under its old ID finds the old one's disks on the other members, which
+no job can copy over: they are destroyed first, only where the running VM has the same dataset, made
+later and with no snapshot in common.
 
 **A site ready for tenants** (rws-0tni): what a tenant operator, ctm, needs of the cluster before
 it can put a tenant on it. A site declares it in `cluster.yml`; one that does not is as it was:

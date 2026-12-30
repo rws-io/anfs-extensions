@@ -7,6 +7,8 @@
 cluster_observed_file: "{{ lookup('ansible.builtin.env', '_CIM_FOUND') | default(lookup('ansible.builtin.env', '_CIM_STATE') ~ '/cluster', true) }}/observed.json"
 # Where the play leaves the guests' replication and HA it found to do (guests.yml), beside it
 cluster_guests_file: "{{ lookup('ansible.builtin.env', '_CIM_FOUND') | default(lookup('ansible.builtin.env', '_CIM_STATE') ~ '/cluster', true) }}/guests.json"
+# Only make what is missing for the guests, take nothing away: a network's or service's apply (playbooks/guests.yml)
+cluster_guests_add_only: false
 # How long a member has to be quorate after a create or a join: tries, 2 s apart
 cluster_wait_tries: 60
 # root's authorized keys on the member the others join through (on Proxmox a link into /etc/pve)
