@@ -1,0 +1,3 @@
+# gitleaks: findings checked and allowed (talc, anfs-xd0jk, 2026-12-30). cim's test double's TLS
+# key (tests/fake-openbao.py serves it), made for the tests, no real secret.
+fac65fdd64845e34a772632059c6950d5240bc9c:packages/cloud-infrastructure-manager/tests/fixtures/openbao-tls/server-key.pem:private-key:1
