@@ -7415,6 +7415,18 @@ print(len(k.cluster_token([{"userid": "cim@pve"}], [ADMIN], [{"path": "/x", "typ
   [ "${lines[4]}" = 2 ]
 }
 
+@test "ctm's account: a role made before it could open a console gets VM.Console, on /pool/ctm alone, and nothing else changes" {
+  tenants_py 'acc = t.cluster_ctm_account(D); r, roles, acls = made(acc)
+old = [dict(x, privs=x["privs"].replace("VM.Console,", "")) if x["roleid"] == "ctm-vms" else x for x in roles]
+r = k.cluster_token([{"userid": "ctm@pve"}], old, acls, [{"tokenid": "ctm", "privsep": 1}], True, acc)
+print(json.dumps([" ".join(l) for l in r["lines"]])); print(r["create"], r["remove"], r["post"], [c[1:4] for c in r["pre"]])
+print([g["path"] for g in acc["grants"] if "VM.Console" in g["privs"]])'
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [ "${lines[0]}" = '["~ role ctm-vms: +VM.Console"]' ]
+  [ "${lines[1]}" = "False False [] [['role', 'modify', 'ctm-vms']]" ]
+  [ "${lines[2]}" = "['/pool/ctm']" ]
+}
+
 @test "the nodes' VXLAN rule: UDP 4789 from the other nodes alone, in a table of cim's; the one loaded read back (nft -j), a rule gone or a peer more is not it" {
   tenants_py 'print(t.cluster_vxlan_rules(["10.9.0.3", "10.9.0.2"], "t43*"))
 port = {"match": {"op": "==", "left": {"payload": {"protocol": "udp", "field": "dport"}}, "right": 4789}}

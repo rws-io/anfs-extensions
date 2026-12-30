@@ -314,7 +314,7 @@ the MTU 50 below `lan_mtu`, VXLAN's own bytes). `cim cluster apply` then makes, 
 
 | Role | On | What for |
 |---|---|---|
-| `ctm-vms` | `/pool/ctm`, and the pools below it | its VMs, a pool per tenant (`ctm/<tenant>`): `VM.Allocate`, `VM.Audit`, `VM.Config.*`, `VM.PowerMgmt`, `VM.GuestAgent.Audit`, `Pool.Allocate`, `Pool.Audit` |
+| `ctm-vms` | `/pool/ctm`, and the pools below it | its VMs, a pool per tenant (`ctm/<tenant>`): `VM.Allocate`, `VM.Audit`, `VM.Config.*`, `VM.PowerMgmt`, `VM.Console` (their serial consoles, `ctm instance terminal`; since 0.17.5), `VM.GuestAgent.Audit`, `Pool.Allocate`, `Pool.Audit` |
 | `ctm-sdn` | the zone, and `/sdn` itself, not propagated | its VNets (`SDN.Allocate`, `SDN.Audit`, `SDN.Use`). Proxmox checks an apply of SDN on `/sdn` and nowhere narrower; not propagated, it gives nothing on another zone |
 | `ctm-storage` | the storage | `Datastore.AllocateSpace` |
 | `ctm-images` | the images' storage | `Datastore.Audit` |

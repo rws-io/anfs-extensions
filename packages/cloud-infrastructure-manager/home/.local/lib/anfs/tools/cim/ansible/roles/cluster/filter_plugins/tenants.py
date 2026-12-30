@@ -22,8 +22,9 @@ ctm's rights (upstream, read 2026-12-30: pve-access-control's RPCEnvironment.pm,
 qemu-server's API modules), a role per kind of thing, each on its own path and nowhere else:
 
   ctm-vms      /pool/ctm (propagated: a pool per tenant below it, ctm/<tenant>): make, configure,
-               start, delete and read the VMs in it. A VM outside the pool is not one of its: it
-               has nothing on /vms or on /, so cim's VMs are refused and not listed.
+               start, delete and read the VMs in it, and open their consoles (VM.Console: ctm
+               instance terminal). A VM outside the pool is not one of its: it has nothing on /vms
+               or on /, so cim's VMs are refused and not listed.
   ctm-sdn      /sdn/zones/<zone> (propagated: its VNets): make VNets and subnets (SDN.Allocate),
                read them, put a NIC on one (SDN.Use). And /sdn, NOT propagated: applying SDN
                (PUT /cluster/sdn) is checked there and nowhere narrower; not propagated, it gives
@@ -42,7 +43,7 @@ TABLE = "cim_vxlan"
 
 VMS = ["Pool.Allocate", "Pool.Audit", "VM.Allocate", "VM.Audit", "VM.Config.CDROM", "VM.Config.CPU",
        "VM.Config.Cloudinit", "VM.Config.Disk", "VM.Config.HWType", "VM.Config.Memory",
-       "VM.Config.Network", "VM.Config.Options", "VM.GuestAgent.Audit", "VM.PowerMgmt"]
+       "VM.Config.Network", "VM.Config.Options", "VM.Console", "VM.GuestAgent.Audit", "VM.PowerMgmt"]
 SDN = ["SDN.Allocate", "SDN.Audit", "SDN.Use"]
 
 
