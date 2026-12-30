@@ -120,7 +120,7 @@ def own(method, result):
         return {k: v for k, v in result.items() if k != "tools"}
     result["methods"] = [m for m in result["methods"] if m["name"] in ALLOWED or m["name"] in ABOUT]
     for m in result["methods"]:
-        m["params"] = [p for p in m.get("params", []) if p["name"] not in KEPT.get(m["name"], ())]
+        m["params"] = [p for p in m.get("params", []) if m["name"] in ALLOWED and p["name"] not in KEPT.get(m["name"], ())]
     result["x-anfs-tools"] = {k: v for k, v in result.get("x-anfs-tools", {}).items() if k == "ctm"}
     return result
 

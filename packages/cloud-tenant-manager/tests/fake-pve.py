@@ -10,7 +10,7 @@ Proxmox's API documentation, not from a cluster: what it accepts is not proof. c
 line per call: <method> <path> <status>.
 
 A guest may be given what makes it hard to shut down: "deaf": true (its power button does nothing),
-"locked": true (Proxmox's task fails); and the state "drop": after | with (no answer from the next
+"locked": true (Proxmox's task fails), "stays": true (it does not come back from a reboot); and the state "drop": after | with (no answer from the next
 call that changes a guest's power on, that call done; with: nothing answers after it either).
 """
 import fcntl
@@ -248,7 +248,7 @@ class H(BaseHTTPRequestHandler):
                 if kind in ("reboot", "shutdown") and v["status"] != "running":
                     raise No(500, f"VM {x[2]} not running")
                 if not v.get("locked") and not (v.get("deaf") and kind in ("shutdown", "reboot") and not int(d.get("forceStop", 0))):
-                    v["status"] = "running" if kind in ("start", "reboot") else "stopped"
+                    v["status"] = "running" if kind == "start" or kind == "reboot" and not v.get("stays") else "stopped"
                     v.setdefault("did", []).append(kind)
                 return self.task(x[1], "qm" + kind, x[2])
             if how == "PUT" and rest == "/cloudinit":  # its drive made again: VM.Config.Cloudinit

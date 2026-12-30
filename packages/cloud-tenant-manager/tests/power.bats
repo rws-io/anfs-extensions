@@ -106,13 +106,20 @@ no_change() { go plan acme; [ "$status" -eq 0 ]; [[ "$output" == *"as its files 
   # it did not do it
   pve_set ".vms[\"$VM\"].locked = true"
   go instance down acme web1 --force --json; refused "name refused"
-  [[ "$stderr" == *"can't lock file"* ]]; cmp "$F" "$T/was"
+  [[ "$stderr" == *"it is running: can't lock file"* ]]; cmp "$F" "$T/was"
+  # a lock's timeout is not a guest that does not react
+  go instance down acme web1 --json; refused "name refused"
   pve_set "del(.vms[\"$VM\"].locked)"
   # it is there, and in no pool of the tenant's
   pve_set ".vms[\"$VM\"].pool = \"ctm/beta\""
   go instance down acme web1 --json; refused "name pending"
   [ "$(guest .status)" = running ]
   pve_set ".vms[\"$VM\"].pool = \"ctm/acme\""
+  # it went down for a restart, and did not come back
+  pve_set ".vms[\"$VM\"].stays = true"
+  go instance restart acme web1 --json; refused "name refused"
+  [[ "$stderr" == *"it is stopped"* ]]; cmp "$F" "$T/was"
+  "$CTM" -q instance up acme web1
   # the answer lost, the guest down: how it is now tells
   pve_set '.drop = "after"'
   go instance down acme web1 --json; [ "$status" -eq 0 ]

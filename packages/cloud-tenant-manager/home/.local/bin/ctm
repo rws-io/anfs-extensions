@@ -813,10 +813,10 @@ _power() {
       pending) _power_pending ;;
       stopped) cli_field_err --exit 1 --next "ctm instance up $REF $name" name stopped "$name does not run: nothing is done" ;;
       unresponsive) cli_field_err --exit 1 --next "ctm instance down $REF $name --force" name unresponsive \
-        "$name did not react to its power button in $wait seconds: it runs on, its file as it was. Proxmox: $why" ;;
+        "$name did not react to its power button in $wait seconds: it runs on, its file as it was (Proxmox: ${why#*: })" ;;
       unknown) cli_field_err --exit 1 --next "ctm instance show $REF $name" name unconfirmed \
         "Proxmox was asked, and whether $name is $doing is not known; its file is as it was: $why" ;;
-      *) cli_field_err --exit 1 --next "ctm instance show $REF $name" name refused "Proxmox did not do it: $name is as it was, its file too: $why" ;;
+      *) cli_field_err --exit 1 --next "ctm instance show $REF $name" name refused "Proxmox did not do it, and $name's file is as it was: $why" ;;
     esac
   fi
   read -r did why <<< "$why"

@@ -10,7 +10,7 @@ library only. Changes nothing but in power.
                                 <VM ID>, ok, <status> <asked, or same: it was so already> <more>
                                 <VM ID>, failed, <code> <why>: pending (not in the pool), stopped
                                 (a restart of one that does not run), unresponsive (the guest did
-                                not react to its power button), refused (Proxmox did not do it),
+                                not react to its power button), refused (it ended otherwise),
                                 unknown (it was asked, and what came of it could not be)
 
 The request (tenant.sh): {endpoint, insecure, token_file, model, create: [<address>...]}, and for
@@ -200,6 +200,9 @@ def until(api, at, status, wait):
     return now
 
 
+LONG = "its task has not ended"
+
+
 def task(api, node, upid, wait):
     """How a task of Proxmox's ended, in its words; None: well. It may outlast the wait."""
     end = time.monotonic() + wait
@@ -209,7 +212,7 @@ def task(api, node, upid, wait):
             said = words(t.get("exitstatus"))
             return None if said == "OK" or said.startswith("WARNINGS") else said
         time.sleep(0.5)
-    return "its task has not ended"
+    return LONG
 
 
 def power(api, r):
@@ -237,7 +240,7 @@ def power(api, r):
             asked = True
             why = task(api, node, upid, most + 15)
             # a reboot's task ends when the guest is down, and Proxmox starts it then
-            is_ = until(api, at, want, 0 if why else 60)
+            is_ = until(api, at, want, 0 if why else 30)
         except No as e:
             # 59x: the node behind the one that was asked did not answer it
             if not asked and 0 < e.code < 590:
@@ -252,8 +255,9 @@ def power(api, r):
                 yield vmid, False, f"unknown {e}"
                 return
         if is_ != want or why and how == "restart":
-            slow = how in ("down", "restart") and is_ == "running" and (why is None or "timeout" in why)
-            yield vmid, False, f"{'unresponsive' if slow else 'refused'} {why or f'it is {is_}'}"
+            # its own words for a guest that did not go down: VM quit/powerdown failed - got timeout
+            deaf = is_ == "running" and "powerdown" in (why or "")
+            yield vmid, False, f"{'unknown' if why == LONG else 'unresponsive' if deaf else 'refused'} it is {is_}" + (f": {why}" if why else "")
             return
     # whether it starts with its node is the same wish, and the module's on_boot
     boot, note = int(want == "running"), ""

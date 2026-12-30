@@ -78,8 +78,8 @@ node, so the next `ctm apply` has nothing to do and leaves it down. `up` is the 
 instance is when no state is written. A stopped one counts in the quota.
 
 **The guest comes first, then the file.** The file changes only when Proxmox says the guest is as
-asked. When Proxmox refuses, or the guest does not react, the file is as it was and so is the
-guest. When the answer is lost ctm looks at the guest once more; when that fails too it says that
+asked. When Proxmox refuses, or the guest does not react, the file is as it was, and the failure
+says how the guest is. When the answer is lost ctm looks at the guest once more; when that fails too it says that
 the outcome is not known, and the file is as it was. A ctm killed in between, or a guest that goes
 down after the 90 seconds, leaves the file saying `running`: `ctm instance list` shows the status
 and the state side by side, `ctm test` fails on it, `ctm plan` says it is started, and an apply
