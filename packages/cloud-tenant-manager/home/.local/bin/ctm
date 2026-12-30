@@ -220,16 +220,18 @@ _tenant_rows() {
 cmd_list() { _tenant_rows | anfs_table; }
 
 cmd_show() {
-  local f k used limit name address vmid image
+  local f k used limit name address vmid image status
   MODEL=""
   ctm_ref_die "$1"
   ctm_site
   ctm_request
   ctm_model check
   ctm_status
-  [[ -z "$BAD" ]] || REPLY=invalid
+  # out of REPLY first: anfs_field uses it
+  status="$REPLY"
+  [[ -z "$BAD" ]] || status=invalid
   anfs_field tenant "$REF"
-  if [[ "$REPLY" == invalid ]]; then anfs_field status invalid "ctm validate $REF"; else anfs_field status "$REPLY"; fi
+  if [[ "$status" == invalid ]]; then anfs_field status invalid "ctm validate $REF"; else anfs_field status "$status"; fi
   anfs_field number "$(yq -r '.number // ""' "$DIR/tenant.yml" 2>/dev/null || true)"
   anfs_field site "$SITE"
   anfs_field dir "$DIR"

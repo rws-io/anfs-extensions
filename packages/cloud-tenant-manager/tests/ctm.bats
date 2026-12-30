@@ -182,6 +182,18 @@ teardown() { ctm_teardown; }
   [ "$(yq -p=json '.leg' <<< "$output")" = "{name: acme, bridge: t430011, cidr: 10.43.1.0/24, vip: 1, first: 2}" ]
 }
 
+@test "show: the status is list's: pending, ok, changed, invalid" {
+  shown() { run "$CTM" show acme --json; echo "$output"; [ "$(yq -p=json -r '.status' <<< "$output")" = "$1" ]; }
+  tenant acme 1
+  shown pending
+  "$CTM" apply acme -y
+  shown ok
+  echo "# more" >> "$ANFS_CTM_TENANTS_DIR/lab/acme/lab.yml"
+  shown changed
+  yq -i '.number = 300' "$ANFS_CTM_TENANTS_DIR/lab/acme/tenant.yml"
+  shown invalid
+}
+
 @test "two tenants: nothing of one's numbers is the other's" {
   tenant acme 1; tenant beta 2
   "$CTM" apply acme -y; "$CTM" apply beta -y
