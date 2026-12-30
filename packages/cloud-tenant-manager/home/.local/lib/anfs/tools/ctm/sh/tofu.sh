@@ -1,0 +1,91 @@
+# ctm: a tenant's run directory, and OpenTofu. Made again before every run:
+#
+#   main.tf                   the provider, a local backend, the module (modules/tenant)
+#   tenant.auto.tfvars.json   the model (tenant.sh)
+#   backend.hcl               the state's path: the tenant's state directory, wherever tofu runs
+#
+# A plan runs in the cache ($ANFS_CTM_CACHE_HOME/sites/<site>/<env>/<tenant>/), an apply in the
+# state directory. The token is PROXMOX_VE_API_TOKEN in tofu's environment alone, read from the file
+# cim's offer names; what tofu prints goes to the run's log, the token masked. Functions only.
+
+# The pins, cim's own: OpenTofu, run through mise, and the provider (tests/ctm.bats compares them)
+CTM_PIN_TOFU=1.13.9
+CTM_PIN_PROXMOX=0.123.1
+
+ctm_main_tf() {
+  cat <<TF
+# Made by ctm $_CTM_VERSION for $REF at $SITE: remade on every run, never edited.
+
+terraform {
+  required_version = ">= 1.10"
+  required_providers {
+    proxmox = { source = "bpg/proxmox", version = "$CTM_PIN_PROXMOX" }
+  }
+  backend "local" {}
+}
+
+variable "endpoint" { type = string }
+variable "insecure" { type = bool }
+variable "tenant" { type = any }
+
+# The API alone, with ctm's own token (PROXMOX_VE_API_TOKEN): no ssh to any node
+provider "proxmox" {
+  endpoint = var.endpoint
+  insecure = var.insecure
+}
+
+module "tenant" {
+  source = "$1"
+  tenant = var.tenant
+}
+TF
+}
+
+# The run directory in <root>, into WD (MODEL first)
+ctm_render() {
+  WD="$1/sites/$SITE/$REF"
+  mkdir -p "$WD" "$(ctm_state_dir)"
+  ctm_main_tf "$(realpath -m --relative-to="$(realpath -m "$WD")" "$(realpath "$ANFS_CTM_LIB_HOME/modules/tenant")")" > "$WD/main.tf"
+  printf 'path = "%s/terraform.tfstate"\n' "$(ctm_state_dir)" > "$WD/backend.hcl"
+  yq -p=json -o=json '{"endpoint": .endpoint, "insecure": .insecure, "tenant": .}' <<< "$MODEL" > "$WD/tenant.auto.tfvars.json"
+  rm -f "$WD/tfplan"
+}
+
+# tofu in WD, its output in the run's log (anfs_run). Usage: ctm_tofu <what> <args...>
+ctm_tofu() {
+  local what="$1" PROXMOX_VE_API_TOKEN PROXMOX_VE_API_SECRET
+  shift
+  anfs_require mise "https://mise.jdx.dev, which core installs"
+  mkdir -p "$ANFS_CTM_CACHE_HOME/plugins"
+  IFS= read -r PROXMOX_VE_API_TOKEN < "$TOKEN_FILE" || true
+  PROXMOX_VE_API_SECRET="${PROXMOX_VE_API_TOKEN#*=}"
+  export PROXMOX_VE_API_TOKEN
+  TF_IN_AUTOMATION=1 TF_PLUGIN_CACHE_DIR="$ANFS_CTM_CACHE_HOME/plugins" \
+    anfs_run "$what" -- anfs_run_masked PROXMOX_VE_API_TOKEN PROXMOX_VE_API_SECRET -- \
+    mise x "opentofu@$CTM_PIN_TOFU" -- tofu -chdir="$WD" "$@"
+}
+
+# The plan made and read: ROWS, a line per change (<thing> TAB <change> TAB <detail>), and
+# CREATES, the things it makes. Usage: ctm_plan [-destroy]
+ctm_plan() {
+  local json
+  ctm_tofu "tofu init" init -input=false -no-color -backend-config=backend.hcl \
+    || anfs_die "tofu init failed for $REF at $SITE"
+  ctm_tofu "tofu plan" plan -input=false -no-color -out=tfplan "$@" \
+    || { rm -f "$WD/tfplan"; anfs_die "tofu plan failed for $REF at $SITE"; }
+  json="$(TF_IN_AUTOMATION=1 mise x "opentofu@$CTM_PIN_TOFU" -- tofu -chdir="$WD" show -json tfplan 2>/dev/null)" \
+    || anfs_die "the plan does not read (tofu show -json)"
+  ROWS="$(python3 -IB "$ANFS_CTM_LIB_HOME/sh/rows.py" <<< "$json")" || anfs_die "the plan does not read (rows.py)"
+  CREATES="$(awk -F'\t' '$2 == "create" { printf "%s%s", s, $1; s = "," }' <<< "$ROWS")"
+}
+
+# ROWS said, each with <status>
+ctm_rows() {
+  local thing change detail
+  local -a things
+  mapfile -t things < <(cut -f1 <<< "$ROWS")
+  anfs_item_width "${things[@]}"
+  while IFS=$'\t' read -r thing change detail; do
+    [[ -z "$thing" ]] || anfs_change "$thing" "$change" "$1" "$detail"
+  done <<< "$ROWS"
+}

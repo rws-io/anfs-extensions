@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""A stand-in for OpenTofu, run in a tenant's run directory: it plans from tenant.auto.tfvars.json
+against the state at backend.hcl's path, prints a plan's JSON as tofu show does, and applies it to
+the stand-in cluster's file (FAKE_PVE_STATE, fake-pve.py's). What the module really makes is the
+module's tofu test and tests/provider.bats, not this.
+
+  FAKE_TOFU_LOG    each call's arguments, and whether the token was in its environment
+  FAKE_TOFU_FAIL   plan or apply: fail there, quoting the token as a provider's error may
+"""
+import json
+import os
+import re
+import sys
+
+args = sys.argv[1:]
+wd = next(a.split("=", 1)[1] for a in args if a.startswith("-chdir="))
+args = [a for a in args if not a.startswith("-chdir=")]
+what = args[0]
+token = os.environ.get("PROXMOX_VE_API_TOKEN", "")
+with open(os.environ["FAKE_TOFU_LOG"], "a") as f:
+    f.write(f"{' '.join(sys.argv[1:])} [token: {'yes' if token else 'no'}]\n")
+if os.environ.get("FAKE_TOFU_FAIL") == what:
+    print(f"Error: 500 for token {token} (secret {token.split('=')[-1]})", file=sys.stderr)
+    sys.exit(1)
+
+P = "proxmox_"
+state_file = re.search(r'path = "(.*)"', open(f"{wd}/backend.hcl").read())[1]
+state = json.load(open(state_file)) if os.path.exists(state_file) and os.path.getsize(state_file) else {}
+
+
+def wanted():
+    t = json.load(open(f"{wd}/tenant.auto.tfvars.json"))["tenant"]
+    out = {
+        "pool": (P + "virtual_environment_pool", None, {"pool_id": t["pool"]}),
+        "vnet": (P + "sdn_vnet", None, {"id": t["vnet"], "zone": t["zone"], "tag": t["vni"]}),
+        "subnet": (P + "sdn_subnet", None, {"cidr": t["cidr"], "vnet": t["vnet"], "gateway": t["gateway"]}),
+        "applier": (P + "sdn_applier", None, {"on_create": True}),
+    }
+    for n, i in t["instances"].items():
+        out[f"vm/{n}"] = (P + "virtual_environment_vm", n, {
+            "vm_id": i["vm_id"], "name": i["vm_name"], "node_name": i["node"], "pool_id": t["pool"], "image_name": i["image_name"],
+            "cpu": [{"cores": i["cores"]}], "memory": [{"dedicated": i["memory"]}], "disk": [{"size": i["disk"]}],
+            "address": i["address"], "bridge": t["vnet"]})
+    return out
+
+
+def changes(want):
+    out = []
+    for k in {**state, **want}:
+        kind, index, after = want.get(k) or (*state[k][:2], None)
+        before = state[k][2] if k in state else None
+        if before and after and kind.endswith("_vm"):
+            after = {**after, "node_name": before["node_name"]}
+        does = (["create"] if before is None else ["delete"] if after is None else ["no-op"] if before == after
+                else ["delete", "create"] if before.get("image_name") != after.get("image_name") else ["update"])
+        out.append({"key": k, "type": kind, "change": {"actions": does, "before": before, "after": after}, **({"index": index} if index else {})})
+    return out
+
+
+def apply(plan):
+    cluster_file = os.environ["FAKE_PVE_STATE"]
+    c = json.load(open(cluster_file))
+    for r in plan:
+        does, a, b, k = r["change"]["actions"], r["change"]["after"], r["change"]["before"], r["key"]
+        if does == ["no-op"]:
+            continue
+        gone = "delete" in does
+        if k == "pool":
+            c["pools"].pop(b["pool_id"]) if gone else c["pools"].update({a["pool_id"]: ""})
+        elif k == "vnet":
+            c["vnets"].pop(b["id"]) if gone else c["vnets"].update({a["id"]: {"def": {"vnet": a["id"], "zone": a["zone"], "tag": a["tag"]}, "subnets": {}}})
+        elif k == "subnet" and a:
+            c["vnets"][a["vnet"]]["subnets"]["s"] = {"cidr": a["cidr"]}
+        elif k.startswith("vm/"):
+            if gone:
+                c["vms"].pop(str(b["vm_id"]))
+            if a:
+                c["vms"][str(a["vm_id"])] = {"node": a["node_name"], "pool": a["pool_id"], "status": "running", "disk": a["disk"][0]["size"], "config": {
+                    "name": a["name"], "cores": a["cpu"][0]["cores"], "memory": a["memory"][0]["dedicated"],
+                    "net0": f"virtio=02:00:00:00:00:00,bridge={a['bridge']},mtu=1", "ipconfig0": f"gw=x,ip={a['address']}"}}
+        if a is None:
+            state.pop(k)
+        else:
+            state[k] = [r["type"], r.get("index"), a]
+    c["running"] = c["vnets"]
+    json.dump(c, open(cluster_file, "w"))
+    json.dump(state, open(state_file, "w"))
+
+
+if what == "plan":
+    if not token:
+        sys.exit("no token")
+    json.dump(changes({} if "-destroy" in args else wanted()), open(f"{wd}/tfplan", "w"))
+elif what == "show":
+    print(json.dumps({"resource_changes": json.load(open(f"{wd}/tfplan"))}))
+elif what == "apply":
+    if not token:
+        sys.exit("no token")
+    apply(json.load(open(f"{wd}/tfplan")))
+elif what != "init":
+    sys.exit(f"fake tofu: {what}?")

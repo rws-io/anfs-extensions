@@ -1,0 +1,285 @@
+"""What a tenant's files ask of a site: checked, summed against the quota, numbered. Pure: JSON in,
+JSON out; it reads no file, no network and no secret. The standard library only.
+
+  model.py check < request.json    the files and the quota alone: no site asked
+  model.py build < request.json    check, then the site's offer, then the model the plan is made from
+
+The request (sh/tenant.sh): {ref, site, tenant: <tenant.yml>, sites: {<site>: <site>.yml},
+others: [{ref, name, number}], ledger: {<number>: <ref>}, and for build: offer: <cim cluster
+offer's>, numbers: {<instance>: nn} (as given before), dns: [..]}.
+
+The answer: {problems: [[file, rule, what]...], used: {..}, model: {..}}; model only from build,
+only with no problem.
+
+THE NUMBERS, the same scheme at every site, so that nothing of two sites ever collides:
+  site      the second octet of the site's range (10.43.0.0/16: 43)
+  tenant    tenant.yml's number, 1 to 254: the third octet. The same at every site
+  instance  01 to 99, given on its first apply, kept while the instance is declared
+  VM ID     <site><tenant, 3 digits><instance, 2 digits>     4300101
+  VNI       <site><tenant, 3 digits><network, 1 digit>       430011
+  VNet      t<VNI>, at most 8 characters                      t430011
+  address   10.<site>.<tenant>.<10 + instance>                10.43.1.11
+.1 is the router's shared address, .2 and .3 its members' own; up to .9 is kept for it.
+"""
+import hashlib
+import ipaddress
+import json
+import re
+import sys
+
+NAME = re.compile(r"^[a-z]([a-z0-9-]{0,18}[a-z0-9])?$")
+QUOTA = ("instances", "cores", "memory", "disk")
+# what a plan needs of the offer; front_door and s3 are not among them
+NEEDS = ("api", "account", "zone", "range", "mtu", "cpu", "images", "storage", "vxlan")
+MIN_MEMORY, MIN_DISK = 256, 3  # MiB; GiB (Debian 13's cloud image is 3: a disk does not shrink)
+FIRST_HOST = 10
+UNITS = {"memory": ({"M": 1, "G": 1024}, "512M or 2G"), "disk": ({"G": 1, "T": 1024}, "10G")}
+
+
+def whole(v):
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def size(kind, v):
+    """memory in MiB, disk in GiB, from 512M, 2G; None when it is not one. The unit is always said."""
+    units, _ = UNITS[kind]
+    m = re.match(r"^([1-9][0-9]{0,6})([A-Z])$", v) if isinstance(v, str) else None
+    return int(m[1]) * units[m[2]] if m and m[2] in units else None
+
+
+def said(kind, n):
+    if kind == "memory":
+        return f"{n // 1024}G" if n and n % 1024 == 0 else f"{n}M"
+    return f"{n}G" if kind == "disk" else str(n)
+
+
+class Files:
+    """The tenant's files, read into plain numbers; what is wrong with them, all of it, at once."""
+
+    def __init__(self, r):
+        self.r, self.problems = r, []
+        self.quota, self.instances, self.dns = {}, {}, {}
+        self.tenant()
+        for site, doc in sorted(r["sites"].items()):
+            self.site(site, doc)
+        if not self.problems:
+            self.used = self.sums()
+
+    def no(self, file, rule, what):
+        self.problems.append([file, rule, what])
+
+    def keys(self, file, where, doc, known):
+        for k in doc:
+            if k not in known:
+                self.no(file, "key", f"{where}{k}: not a key ctm knows ({', '.join(known)})")
+
+    def number(self, file, where, kind, v, least=1):
+        if kind in UNITS:
+            n = size(kind, v)
+            if n is None:
+                self.no(file, kind, f"{where}: {json.dumps(v)} is not a size: write {UNITS[kind][1]}")
+        else:
+            n = v if whole(v) else None
+            if n is None:
+                self.no(file, kind, f"{where}: {json.dumps(v)} is not a whole number")
+        if n is not None and n < least:
+            self.no(file, kind, f"{where}: {said(kind, n)} is less than {said(kind, least)}")
+        return n
+
+    def tenant(self):
+        f, r, t = "tenant.yml", self.r, self.r["tenant"]
+        if not isinstance(t, dict):
+            return self.no(f, "file", "not a map (name, number, sites, quota, ssh_keys)")
+        self.keys(f, "", t, ("name", "number", "sites", "quota", "ssh_keys"))
+        name, number = t.get("name"), t.get("number")
+        if not isinstance(name, str) or not NAME.match(name):
+            self.no(f, "name", f"name: {json.dumps(name)} is not 1 to 20 lower-case letters, digits and dashes, a letter first")
+        elif name != r["ref"].split("/")[-1]:
+            self.no(f, "name", f"name: {name} is not its directory's, {r['ref']}")
+        if not whole(number) or not 1 <= number <= 254:
+            self.no(f, "number", f"number: {json.dumps(number)} is not 1 to 254 (it is the third octet of the tenant's addresses)")
+        for o in r["others"]:
+            if o["ref"] == r["ref"]:
+                continue
+            if whole(number) and o.get("number") == number:
+                self.no(f, "number", f"number: {number} is {o['ref']}'s already")
+            if o.get("name") == name:
+                self.no(f, "name", f"name: {name} is {o['ref']}'s already: a tenant's name is its own in every environment")
+        had = r["ledger"].get(str(number))
+        if had and had != r["ref"]:
+            self.no(f, "number", f"number: {number} was {had}'s: a tenant's number is not used again")
+        sites = t.get("sites")
+        if not isinstance(sites, list) or not sites or not all(isinstance(s, str) and s for s in sites):
+            self.no(f, "sites", "sites: a list of the sites it may use, e.g. [lab]")
+        else:
+            for s in r["sites"]:
+                if s not in sites:
+                    self.no(f"{s}.yml", "sites", f"{s} is not one of tenant.yml's sites ({', '.join(sites)})")
+        q = t.get("quota")
+        if not isinstance(q, dict):
+            self.no(f, "quota", "quota: a map: {instances: 2, cores: 2, memory: 1G, disk: 20G}")
+        else:
+            self.keys(f, "quota.", q, QUOTA)
+            for k in QUOTA:
+                if k not in q:
+                    self.no(f, "quota", f"quota.{k}: not said")
+                else:
+                    self.quota[k] = self.number(f, f"quota.{k}", k, q[k])
+        keys = t.get("ssh_keys")
+        if not isinstance(keys, list) or not keys:
+            self.no(f, "ssh_keys", "ssh_keys: none: nobody could log in to an instance (a list of public keys)")
+        else:
+            for k in keys:
+                if not isinstance(k, str) or not re.match(r"^(ssh-(ed25519|rsa)|ecdsa-sha2-\S+|sk-\S+) [A-Za-z0-9+/=]+( [^\n]*)?$", k):
+                    # never quoted: a private key pasted here must not be printed
+                    self.no(f, "ssh_keys", f"ssh_keys: entry {keys.index(k) + 1} is not a public key on one line")
+
+    def site(self, site, doc):
+        f = f"{site}.yml"
+        doc = {} if doc is None else doc
+        if not isinstance(doc, dict):
+            return self.no(f, "file", "not a map (networks, instances)")
+        self.keys(f, "", doc, ("networks", "instances"))
+        nets = doc.get("networks") or {"default": {}}
+        if not isinstance(nets, dict) or list(nets) != ["default"]:
+            self.no(f, "networks", "networks: one, named default, is what ctm makes today")
+        else:
+            net = nets["default"] or {}
+            self.keys(f, "networks.default.", net, ("dns",))
+            dns = net.get("dns")
+            try:
+                self.dns[site] = [str(ipaddress.ip_address(a)) for a in dns] if dns else None
+            except (ValueError, TypeError):
+                self.no(f, "networks", f"networks.default.dns: {json.dumps(dns)} is not a list of addresses")
+        want = doc.get("instances") or {}
+        if not isinstance(want, dict):
+            return self.no(f, "instances", "instances: a map, a name each")
+        self.instances[site] = {}
+        for name, i in want.items():
+            where = f"instances.{name}"
+            if not NAME.match(str(name)):
+                self.no(f, "instances", f"{where}: a name is 1 to 20 lower-case letters, digits and dashes, a letter first")
+                continue
+            if not isinstance(i, dict):
+                self.no(f, "instances", f"{where}: a map: {{image: debian-13, cores: 1, memory: 512M, disk: 10G}}")
+                continue
+            self.keys(f, where + ".", i, ("image", "cores", "memory", "disk"))
+            if not isinstance(i.get("image"), str) or not i["image"]:
+                self.no(f, "instances", f"{where}.image: not said")
+            self.instances[site][name] = {
+                "image": i.get("image"),
+                "cores": self.number(f, f"{where}.cores", "cores", i.get("cores")),
+                "memory": self.number(f, f"{where}.memory", "memory", i.get("memory"), MIN_MEMORY),
+                "disk": self.number(f, f"{where}.disk", "disk", i.get("disk"), MIN_DISK),
+            }
+
+    def sums(self):
+        """What the tenant asks for at all its sites, against its quota."""
+        every = [i for s in self.instances.values() for i in s.values()]
+        used = {"instances": len(every), **{k: sum(i[k] for i in every) for k in QUOTA[1:]}}
+        for k in QUOTA:
+            if used[k] > self.quota[k]:
+                self.no("tenant.yml", "quota", f"over the quota: {k}: {said(k, used[k])} asked for by "
+                        f"{len(every)} instance{'s' * (len(every) != 1)}, the quota is {said(k, self.quota[k])}")
+        return used
+
+
+def resolve(name, images):
+    """An image of the offer by its name, or by its name without its date: the newest then."""
+    exact = [i for i in images if i["name"] == name]
+    dated = sorted((i for i in images if re.match(re.escape(name) + r"-[0-9]{8}$", i["name"])), key=lambda i: i["name"])
+    return (exact or dated or [None])[-1]
+
+
+def assign(names, had):
+    """A number for each instance: the one it had; a new one gets the lowest that none has, one
+    being removed by the same apply included (its VM may still be there)."""
+    out = {n: had[n] for n in names if n in had}
+    taken = set(had.values())
+    for n in names:
+        if n not in out:
+            free = next((k for k in range(1, 100) if k not in taken), None)
+            if free is None:
+                return None
+            out[n] = free
+            taken.add(free)
+    return out
+
+
+def build(r, files):
+    o, site, no = r["offer"], r["site"], files.no
+    if not isinstance(o, dict):
+        return no("offer", "offer", f"cim's offer for {site} is not a JSON object")
+    if o.get("site") != site:
+        return no("offer", "offer", f"cim's offer is {o.get('site')}'s, not {site}'s")
+    for k in NEEDS:
+        v = o.get(k)
+        if not isinstance(v, dict) or not v.get("ok"):
+            no("offer", k, f"{site} does not offer {k}: {(v or {}).get('why') or 'not in the offer'}")
+    if files.problems:
+        return None
+    try:
+        net = ipaddress.ip_network(o["range"]["cidr"])
+    except ValueError:
+        return no("offer", "range", f"{o['range']['cidr']} is not a network")
+    octet = net.network_address.packed[1] if net.version == 4 else 0
+    if net.version != 4 or net.prefixlen != 16 or net.network_address.packed[0] != 10 or not octet:
+        return no("offer", "range", f"{net}: ctm numbers a site by its range's second octet, 10.<1 to 255>.0.0/16")
+    number, instances = r["tenant"]["number"], files.instances[site]
+    subnet = list(net.subnets(new_prefix=24))[number]
+    vni = int(f"{octet}{number:03d}1")
+    had = {k: v for k, v in r["numbers"].items() if whole(v)}
+    given = assign(instances, had)
+    if given is None:
+        return no(f"{site}.yml", "instances", "a tenant has 99 instances at a site at most")
+    nodes, made = o["zone"]["nodes"], {}
+    for name, i in instances.items():
+        image, nn = resolve(i["image"], o["images"]["images"]), given[name]
+        if image is None:
+            no(f"{site}.yml", "image", f"instances.{name}.image: {site} does not offer {i['image']} "
+               f"(it offers {', '.join(x['name'] for x in o['images']['images'])})")
+            continue
+        vmid = int(f"{octet}{number:03d}{nn:02d}")
+        mac = hashlib.sha256(f"{site}/{vmid}".encode()).hexdigest()[:10]
+        made[name] = {
+            "vm_id": vmid,
+            # Proxmox gives the guest the name before the dot as its hostname
+            "vm_name": f"{name}.{r['tenant']['name']}",
+            "node": nodes[(number + nn) % len(nodes)],
+            "cores": i["cores"], "memory": i["memory"], "disk": i["disk"],
+            "image_name": i["image"], "image": image["volid"],
+            "address": f"{subnet.network_address + FIRST_HOST + nn}/24",
+            "mac": ":".join(["02"] + [mac[j:j + 2] for j in range(0, 10, 2)]).upper(),
+        }
+    if files.problems:
+        return None
+    vnet, gateway = f"t{vni}", str(subnet.network_address + 1)
+    return {
+        "ref": r["ref"], "tenant": r["tenant"]["name"], "site": site, "number": number,
+        "endpoint": o["api"]["endpoint"], "insecure": bool(o["api"].get("insecure")),
+        "pool": f"{o['account']['pool']}/{r['tenant']['name']}",
+        "zone": o["zone"]["id"], "vnet": vnet, "vni": vni, "cidr": str(subnet), "gateway": gateway,
+        "mtu": o["mtu"]["bytes"], "dns": files.dns.get(site) or r["dns"],
+        "cpu": o["cpu"]["type"], "datastore": o["storage"]["id"],
+        "ssh_keys": r["tenant"]["ssh_keys"], "instances": made, "numbers": {**had, **given},
+        "quota": files.quota,
+        "leg": f"{{name: {r['tenant']['name']}, bridge: {vnet}, cidr: {subnet}, vip: 1, first: 2}}",
+    }
+
+
+def main(what, r):
+    files = Files(r)
+    out = {"problems": files.problems, "used": getattr(files, "used", None)}
+    if not files.problems:
+        shown = {"used": files.used, "quota": files.quota}
+        out["sums"] = [[k, said(k, shown["used"][k]), said(k, shown["quota"][k])] for k in QUOTA]
+        if what == "build":
+            if r["site"] not in files.instances:
+                files.no(f"{r['site']}.yml", "file", "not there")
+            else:
+                out["model"] = build(r, files)
+    return out
+
+
+if __name__ == "__main__":
+    print(json.dumps(main(sys.argv[1], json.load(sys.stdin))))

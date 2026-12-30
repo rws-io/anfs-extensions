@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# ctm's tests in the Linux bench (cim's image, or any Debian with bats, yq, OpenTofu, python3 and
+# openssl), against the mounted sources:
+#   run            the bats suite, the module's tofu test, anfs tool validate
+#   run bats       the bats suite alone (more arguments go to bats: -f quota)
+#   run tofu       the module's tofu test, on a copy (tofu writes .terraform beside the module)
+#   run validate   anfs tool validate on ctm, with core's anfs from the mounted core
+#
+#   podman run --rm --name <yours> -v <this checkout>:/src/anfs/extensions:ro \
+#     -v ~/.local/share/anfs/sources/anfs/kernel:/src/anfs/kernel:ro \
+#     -e ANFS_TEST_LIB=/src/anfs/kernel/distro/lib/anfs localhost/rws-ansible-bench \
+#     packages/cloud-tenant-manager/tests/linux/run
+set -uo pipefail
+pkg="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+kernel="${ANFS_TEST_KERNEL:-/src/anfs/kernel}"
+: "${ANFS_TEST_LIB:=$kernel/distro/lib/anfs}"
+export ANFS_TEST_LIB
+what="${1:-all}"
+[[ $# -eq 0 ]] || shift
+rc=0
+
+run_bats() { bats "$@" "$pkg/tests" </dev/null || rc=1; }
+
+run_tofu() {
+  local w
+  w="$(mktemp -d)"
+  cp -R "$pkg/home/.local/lib/anfs/tools/ctm/modules/." "$w/"
+  (cd "$w/tenant" && tofu fmt -check -recursive && tofu init -backend=false -input=false >/dev/null && tofu test -no-color) || rc=1
+  rm -rf "$w"
+}
+
+# In a HOME of its own, anfs's libraries the mounted core's
+run_validate() {
+  local h
+  h="$(mktemp -d)"
+  mkdir -p "$h/.local/lib" "$h/.config/anfs" "$h/.local/share/anfs/sources/anfs"
+  ln -s "$kernel" "$h/.local/share/anfs/sources/anfs/kernel"
+  ln -s "$ANFS_TEST_LIB" "$h/.local/lib/anfs"
+  ANFS_LIB="$(cd -P "$h/.local/lib/anfs" && pwd)"
+  export ANFS_LIB
+  printf 'organizations: {}\n' > "$h/.config/anfs/machine.yml"
+  HOME="$h" XDG_CONFIG_HOME="$h/.config" XDG_DATA_HOME="$h/.local/share" XDG_STATE_HOME="$h/.local/state" \
+    XDG_CACHE_HOME="$h/.cache" ANFS_LOG=off ANFS_EVENT_LOG=off _ANFS_MACHINE_DEFAULT= \
+    "$kernel/packages/tool/home/.local/bin/anfs-tool" validate "$@" "$pkg" </dev/null || rc=1
+  rm -rf "$h"
+}
+
+case "$what" in
+  all) run_bats "$@"; run_tofu; run_validate ;;
+  bats) run_bats "$@" ;;
+  tofu) run_tofu ;;
+  validate) run_validate "$@" ;;
+  *) echo "run: all, bats, tofu or validate" >&2; exit 64 ;;
+esac
+exit "$rc"

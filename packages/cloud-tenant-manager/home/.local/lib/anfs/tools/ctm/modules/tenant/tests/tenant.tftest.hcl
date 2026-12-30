@@ -1,0 +1,113 @@
+# tofu test, offline: the provider is mocked, so this checks what a tenant is made of, without a
+# cluster.
+#
+#   cd lib/anfs/tools/ctm/modules/tenant && tofu init -backend=false && tofu test
+
+mock_provider "proxmox" {}
+
+variables {
+  tenant = {
+    ref       = "lab/acme"
+    tenant    = "acme"
+    site      = "lab"
+    pool      = "ctm/acme"
+    zone      = "tenants"
+    vnet      = "t430011"
+    vni       = 430011
+    cidr      = "10.43.1.0/24"
+    gateway   = "10.43.1.1"
+    dns       = ["1.1.1.1"]
+    cpu       = "x86-64-v2-AES"
+    datastore = "local-zfs"
+    ssh_keys  = ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEXAMPLE op"]
+    instances = {
+      web1 = {
+        vm_id   = 4300101, vm_name = "web1.acme", node = "pve2", cores = 1, memory = 512, disk = 10
+        image   = "nas-images:import/debian-13-20261217.qcow2", image_name = "debian-13"
+        address = "10.43.1.11/24", mac = "02:00:00:00:00:01"
+      }
+    }
+  }
+}
+
+run "tenant" {
+  command = apply
+
+  assert {
+    condition     = proxmox_virtual_environment_pool.this.pool_id == "ctm/acme"
+    error_message = "the tenant's pool is below ctm's"
+  }
+  assert {
+    condition     = proxmox_sdn_vnet.default.zone == "tenants" && proxmox_sdn_vnet.default.tag == 430011 && proxmox_sdn_vnet.default.id == "t430011"
+    error_message = "one VNet in the site's zone, with its own VNI"
+  }
+  assert {
+    condition     = proxmox_sdn_subnet.default.gateway == "10.43.1.1" && proxmox_sdn_subnet.default.vnet == "t430011"
+    error_message = "its subnet, the router's address the gateway"
+  }
+  assert {
+    condition     = !proxmox_sdn_applier.finalizer.on_create && proxmox_sdn_applier.finalizer.on_destroy && proxmox_sdn_applier.this.on_create && !proxmox_sdn_applier.this.on_destroy
+    error_message = "SDN is applied once made, and once removed"
+  }
+  assert {
+    condition     = proxmox_virtual_environment_vm.instance["web1"].pool_id == "ctm/acme" && proxmox_virtual_environment_vm.instance["web1"].vm_id == 4300101
+    error_message = "the instance is in the tenant's pool, or ctm's token could not make it"
+  }
+  assert {
+    condition     = proxmox_virtual_environment_vm.instance["web1"].network_device[0].bridge == "t430011" && proxmox_virtual_environment_vm.instance["web1"].network_device[0].mtu == 1
+    error_message = "one NIC, on the tenant's network, with the bridge's MTU"
+  }
+  assert {
+    condition     = proxmox_virtual_environment_vm.instance["web1"].initialization[0].ip_config[0].ipv4[0].address == "10.43.1.11/24" && proxmox_virtual_environment_vm.instance["web1"].initialization[0].ip_config[0].ipv4[0].gateway == "10.43.1.1"
+    error_message = "its address is given, not asked for"
+  }
+  assert {
+    condition     = proxmox_virtual_environment_vm.instance["web1"].initialization[0].dns[0].servers == tolist(["1.1.1.1"])
+    error_message = "the resolvers are the network's"
+  }
+  assert {
+    condition     = proxmox_virtual_environment_vm.instance["web1"].cpu[0].type == "x86-64-v2-AES" && !proxmox_virtual_environment_vm.instance["web1"].agent[0].enabled
+    error_message = "the offered CPU type; no agent to wait for"
+  }
+  assert {
+    condition     = proxmox_virtual_environment_vm.instance["web1"].disk[0].import_from == "nas-images:import/debian-13-20261217.qcow2" && proxmox_virtual_environment_vm.instance["web1"].disk[0].datastore_id == "local-zfs"
+    error_message = "its disk is the image, imported to the offered storage"
+  }
+}
+
+run "vnet_too_long" {
+  command = plan
+  variables {
+    tenant = {
+      ref  = "lab/acme", tenant = "acme", site = "lab", pool = "ctm/acme", zone = "tenants", vnet = "t43000111", vni = 1
+      cidr = "10.43.1.0/24", gateway = "10.43.1.1", dns = [], cpu = "x86-64-v2-AES", datastore = "local-zfs", ssh_keys = [], instances = {}
+    }
+  }
+  expect_failures = [var.tenant]
+}
+
+run "pool_elsewhere" {
+  command = plan
+  variables {
+    tenant = {
+      ref  = "lab/acme", tenant = "acme", site = "lab", pool = "cim", zone = "tenants", vnet = "t430011", vni = 1
+      cidr = "10.43.1.0/24", gateway = "10.43.1.1", dns = [], cpu = "x86-64-v2-AES", datastore = "local-zfs", ssh_keys = [], instances = {}
+    }
+  }
+  expect_failures = [var.tenant]
+}
+
+run "address_outside" {
+  command = plan
+  variables {
+    tenant = {
+      ref  = "lab/acme", tenant = "acme", site = "lab", pool = "ctm/acme", zone = "tenants", vnet = "t430011", vni = 1
+      cidr = "10.43.1.0/24", gateway = "10.43.1.1", dns = [], cpu = "x86-64-v2-AES", datastore = "local-zfs", ssh_keys = []
+      instances = { web1 = {
+        vm_id = 4300101, vm_name = "web1.acme", node = "pve2", cores = 1, memory = 512, disk = 10
+        image = "x:import/y.qcow2", image_name = "y", address = "10.43.2.11/24", mac = "02:00:00:00:00:01"
+      } }
+    }
+  }
+  expect_failures = [var.tenant]
+}

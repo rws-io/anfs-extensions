@@ -1,0 +1,18 @@
+version: 0.1.0
+author: rjayroach
+description: "A cluster's tenants: their pool, network and instances (ctm)"
+categories: [pdt]
+# Linux only: it runs on the site's host, beside cim (its tests in the Linux bench, tests/linux/run)
+platforms: [linux]
+# cim: the site ctm puts tenants on, asked through one command, cim cluster offer, and nothing else
+# of cim's. OpenTofu runs through mise (core's), pinned (sh/tofu.sh)
+depends: [cloud-infrastructure-manager]
+# ~/.local/lib/anfs/tools/ctm is one link: the library (sh/) and the OpenTofu module (modules/)
+links: [.local/lib/anfs/tools/ctm/]
+meta:
+  layer: common
+  # 0.45.0 has anfs_run_masked (lib/anfs/mask.sh), which keeps the API token out of tofu's output
+  anfs:
+    min: 0.45.0
+  kinds:
+    - {name: tenants, noun: tenant, nested: true, summary: "Tenants: what each has on a cluster"}

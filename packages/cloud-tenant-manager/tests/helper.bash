@@ -1,0 +1,103 @@
+# Shared by ctm's tests (load helper): a temp HOME with every XDG directory in it, a stand-in
+# cluster (fake-pve.py), stand-ins for cim and mise on PATH, two tenants' files.
+# anfs's libraries: ANFS_TEST_LIB's (a core checkout's distro/lib/anfs), else the installed ones.
+
+unset ANFS_JOB _ANFS_JOB_SAID
+SECRET=11111111-2222-3333-4444-555555555555
+
+ctm_setup() {
+  [[ "$(uname)" == Linux ]] || skip "ctm runs on Linux alone (tests/linux/run)"
+  PKG="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
+  CTM="$PKG/home/.local/bin/ctm"
+  local lib="${ANFS_TEST_LIB:-${ANFS_LIB:-}}"
+  [[ -f "$lib/bash.sh" && -f "$lib/table.sh" ]] || skip "anfs's libraries: set ANFS_TEST_LIB"
+  lib=$(cd -P "$lib" && pwd -P)
+  T=$(cd -P "$BATS_TEST_TMPDIR" && pwd -P)
+  unset "${!ANFS_CTM_@}" "${!ANFS_@}" NO_COLOR CLICOLOR CLICOLOR_FORCE FORCE_COLOR
+  export HOME="$T/home"
+  export XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$HOME/.local/share"
+  export XDG_STATE_HOME="$HOME/.local/state" XDG_CACHE_HOME="$HOME/.cache" XDG_RUNTIME_DIR="$T/run"
+  export ANFS_LIB="$lib" ANFS_EVENT_LOG=off COLUMNS=80
+  mkdir -p "$XDG_CONFIG_HOME/anfs/tools/ctm" "$T/bin" "$T/run"
+  ln -s "$PKG/home/.config/anfs/tools/ctm/ctm.env" "$XDG_CONFIG_HOME/anfs/tools/ctm/ctm.env"
+  STATE="$XDG_STATE_HOME/anfs/tools/ctm"
+  export ANFS_CTM_TENANTS_DIR="$T/infra/tenants"
+  mkdir -p "$ANFS_CTM_TENANTS_DIR"
+  # the cluster: cim's router, which ctm's token does not see
+  export FAKE_PVE_STATE="$T/pve.json" FAKE_TOFU_LOG="$T/tofu.log" FAKE_OFFER="$T/offer.json"
+  cat > "$FAKE_PVE_STATE" <<'J'
+{"pools": {"ctm": "cim"}, "vnets": {}, "running": {}, "vms": {"1041": {"node": "pve1", "pool": null, "status": "running", "disk": 20, "config": {"name": "router1"}}}}
+J
+  : > "$T/calls"; : > "$FAKE_TOFU_LOG"
+  openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=127.0.0.1 -keyout "$T/key.pem" -out "$T/cert.pem" 2>/dev/null
+  python3 "$PKG/tests/fake-pve.py" "$FAKE_PVE_STATE" "$T/calls" "$T/cert.pem" "$T/key.pem" "$T/port" 3>&- >"$T/pve.log" 2>&1 &
+  PVE_PID=$!
+  local i
+  for i in $(seq 100); do [[ ! -s "$T/port" ]] || break; sleep 0.05; done
+  (umask 077; printf 'ctm@pve!ctm=%s\n' "$SECRET" > "$T/ctm-api-token")
+  cat > "$FAKE_OFFER" <<J
+{"site": "lab", "ok": true,
+ "api": {"endpoint": "https://127.0.0.1:$(cat "$T/port")/", "insecure": true, "ok": true},
+ "account": {"token_id": "ctm@pve!ctm", "token_file": "$T/ctm-api-token", "pool": "ctm", "ok": true},
+ "zone": {"id": "tenants", "type": "vxlan", "nodes": ["pve1", "pve2", "pve3"], "ok": true},
+ "range": {"cidr": "10.43.0.0/16", "ok": true}, "mtu": {"bytes": 1450, "ok": true},
+ "cpu": {"type": "x86-64-v2-AES", "ok": true},
+ "images": {"storage": "nas-images", "ok": true, "images": [
+   {"name": "debian-13-20261101", "volid": "nas-images:import/debian-13-20261101.qcow2"},
+   {"name": "debian-13-20261217", "volid": "nas-images:import/debian-13-20261217.qcow2"}]},
+ "storage": {"id": "local-zfs", "ok": true}, "vxlan": {"port": 4789, "ok": true},
+ "front_door": {"offered": false, "ok": false, "why": "cim has no front door yet"},
+ "s3": {"offered": false, "ok": false, "why": "cim has no S3 endpoint yet"}}
+J
+  cat > "$T/bin/cim" <<'S'
+#!/usr/bin/env bash
+echo "$*" >> "${FAKE_OFFER%/*}/cim.log"
+[[ "$*" == "cluster offer --site "* ]] || { echo "cim: not asked by ctm: $*" >&2; exit 64; }
+cat "$FAKE_OFFER"
+S
+  cat > "$T/bin/mise" <<S
+#!/usr/bin/env bash
+# mise x opentofu@<v> -- tofu ...
+[[ "\$1" == x && "\$2" == opentofu@* && "\$3" == -- ]] || { echo "mise: \$*" >&2; exit 64; }
+shift 4
+exec python3 "$PKG/tests/fake-tofu.py" "\$@"
+S
+  chmod +x "$T/bin/cim" "$T/bin/mise"
+  export PATH="$T/bin:$PATH"
+}
+
+ctm_teardown() { [[ -z "${PVE_PID:-}" ]] || kill "$PVE_PID" 2>/dev/null || true; }
+
+# A tenant at the lab. Usage: tenant <name> <number> [<instances, YAML>] [<quota, YAML>]
+tenant() {
+  local d="$ANFS_CTM_TENANTS_DIR/lab/$1"
+  mkdir -p "$d"
+  cat > "$d/tenant.yml" <<Y
+name: $1
+number: $2
+sites: [lab]
+quota: ${4:-{instances: 2, cores: 2, memory: 1G, disk: 20G\}}
+ssh_keys: ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEXAMPLE op"]
+Y
+  printf 'instances: %s\n' "${3:-{web1: {image: debian-13, cores: 1, memory: 512M, disk: 10G\}\}}" > "$d/lab.yml"
+}
+
+offer() { yq -i -p=json -o=json "$1" "$FAKE_OFFER"; }
+pve() { yq -p=json -oy -r "$1" "$FAKE_PVE_STATE"; }
+pve_set() { yq -i -p=json -o=json "$1" "$FAKE_PVE_STATE"; }
+
+# ctm on a terminal of its own, <answer> typed. Usage: typed <answer> <args...>
+typed() {
+  local answer="$1" line
+  shift
+  printf -v line '%q ' "$CTM" "$@"
+  run bash -c 'printf "%s\n" "$1" | script -qec "$2" /dev/null' _ "$answer" "$line"
+}
+
+# The token's secret is nowhere but in its own file: not on the terminal, a log, a plan, a state
+no_secret() {
+  [[ "$output" != *"$SECRET"* ]]
+  local found
+  found="$(grep -rl -- "$SECRET" "$HOME" "$T/infra" "$FAKE_TOFU_LOG" 2>/dev/null || true)"
+  [[ -z "$found" ]] || { echo "the secret is in: $found"; return 1; }
+}
