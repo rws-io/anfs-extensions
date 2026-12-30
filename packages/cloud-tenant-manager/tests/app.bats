@@ -302,3 +302,92 @@ Y
   run "$CTM" show acme --json
   [ "$(yq -p=json .status <<< "$output")" = failed ]
 }
+
+# --- a tenant's quota and keys ---
+
+@test "update: the quota, for every site or one; the rest of the files as it was" {
+  local d="$ANFS_CTM_TENANTS_DIR/lab/acme" k="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEXAMPLE op"
+  "$CTM" create lab/acme --site lab --ssh-public-key "$k"
+  "$CTM" instance create acme web1 "${sized[@]}"
+  "$CTM" -q apply acme -y
+  cp "$d/tenant.yml" "$T/was"
+  up() { run --separate-stderr "$CTM" update acme "$@"; echo "$*: $status: $output$stderr"; }
+  up --cores 4 --memory 4G --json
+  [ "$status" -eq 0 ]
+  [ "$(grep '^{"result"' <<< "$output" | yq -p=json -o=json -I=0 .result)" = '{"tenant":"lab/acme","site":null,"instances":2,"cores":4,"memory":"4G","disk":"20G","ssh_keys":1,"apply":false}' ]
+  cat "$d/tenant.yml"
+  sed 's/cores: 2, memory: 1G/cores: 4, memory: 4G/' "$T/was" | cmp - "$d/tenant.yml"
+  # no apply is waited for
+  run "$CTM" show acme --json
+  [ "$(yq -p=json -oy '.status + " " + (.own_quota | tostring) + " " + (.quota[] | select(.name == "cores") | .limit) + " " + .ssh_keys[0]' <<< "$output")" = "ok false 4 $k" ]
+  # below what is used, with the numbers
+  cp "$d/tenant.yml" "$T/was"
+  up --memory 256M --disk 5G --json; refused 64 "memory invalid"
+  [[ "$stderr" == *"less than its files use: over the quota at lab: memory: 512M asked for by 1 instance, the quota is 256M; "*"disk: 10G"* ]]
+  up --cores 0 --json; refused 64 "cores invalid"
+  up --memory 4 --json; refused 64 "memory invalid"
+  up --site nope --cores 4 --json; refused 1 "site unknown"
+  up; [ "$status" -eq 64 ]
+  cmp "$d/tenant.yml" "$T/was"
+  up --cores 4 --json; [ "$status" -eq 0 ]; [[ "$output" == *unchanged* ]]
+  cmp "$d/tenant.yml" "$T/was"
+  # one site's own: the whole of it is written, and tenant.yml's is not its any more
+  cp "$d/lab.yml" "$T/lab"
+  up --site lab --disk 40G --json; [ "$status" -eq 0 ]
+  cat "$d/lab.yml"
+  [ "$(yq -o=json -I=0 .quota "$d/lab.yml")" = '{"instances":2,"cores":4,"memory":"4G","disk":"40G"}' ]
+  [ "$(diff -B "$T/lab" "$d/lab.yml" | grep -c '^<')" = 0 ]
+  cmp "$d/tenant.yml" "$T/was"
+  up --site lab --cores 6 --json; [ "$(yq .quota.cores "$d/lab.yml")" = 6 ]
+  up --cores 1 --json; [ "$status" -eq 0 ]; [[ "$output" == *"lab has a quota of its own"* ]]
+  up --site lab --disk 9G --json; refused 64 "disk invalid"
+  run "$CTM" validate acme; [ "$status" -eq 0 ]
+  run "$CTM" show acme --json
+  [ "$(yq -p=json -oy '(.own_quota | tostring) + " " + (.quota[] | select(.name == "disk") | .limit) + " " + .status' <<< "$output")" = "true 40G ok" ]
+}
+
+@test "update: the keys are all of them; what is not a public one is refused, never quoted" {
+  local d="$ANFS_CTM_TENANTS_DIR/lab/acme" a="ssh-ed25519 AAAAone op" b="ssh-ed25519 AAAAtwo app@x" c="ssh-rsa AAAAthree"
+  "$CTM" create lab/acme --site lab
+  # the first one, which a tenant without is refused for
+  run "$CTM" update acme --ssh-public-key "$a" --json; echo "$output"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"apply":true'* && "$output" == *"cuts their power and starts them again"* ]]
+  run "$CTM" validate acme; [ "$status" -eq 0 ]
+  "$CTM" -q apply acme -y
+  sed -i 's/one op$/one op # mine/' "$d/tenant.yml"; cat "$d/tenant.yml"
+  "$CTM" update acme --ssh-public-key "$b" --ssh-public-key "$a" --ssh-public-key "$b"
+  cat "$d/tenant.yml"
+  grep -q 'one op # mine' "$d/tenant.yml"
+  [ "$(yq -o=json -I=0 .ssh_keys "$d/tenant.yml")" = "[\"$a\",\"$b\"]" ]
+  grep -q '# Public keys: who logs in' "$d/tenant.yml"; grep -q '# its own for good' "$d/tenant.yml"
+  run "$CTM" list; [[ "$output" == *changed* ]]
+  "$CTM" update acme --ssh-public-key "$c" --cores 3
+  [ "$(yq -o=json -I=0 '[.ssh_keys, .quota.cores]' "$d/tenant.yml")" = "[[\"$c\"],3]" ]
+  cp "$d/tenant.yml" "$T/was"
+  local bad
+  for bad in "-----BEGIN OPENSSH PRIVATE KEY-----" "$a"$'\n'"SECRETLINE" 'ssh-ed25519 AAAA x" ]' ""; do
+    run --separate-stderr "$CTM" update acme --ssh-public-key "$c" --ssh-public-key="$bad" --json
+    refused 1 "ssh-public-key invalid"
+    [[ "$output$stderr" != *PRIVATE* && "$output$stderr" != *SECRETLINE* && "$output$stderr" != *AAAA* ]]
+  done
+  run --separate-stderr "$CTM" update acme --site lab --ssh-public-key "$c" --json; refused 64 "ssh-public-key invalid"
+  cmp "$d/tenant.yml" "$T/was"
+}
+
+@test "update: files over their quota are put right by it; two at once lose nothing" {
+  tenant acme 1 '{web1: {image: debian-13, cores: 3, memory: 2G, disk: 5G}}'
+  run --separate-stderr "$CTM" update acme --cores 2 --json; echo "$stderr"; refused 64 "cores invalid"
+  run "$CTM" update acme --cores 4
+  echo "$output"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"still: over the quota at lab: memory: 2G"* ]]
+  local i pids=()
+  for i in "--memory 8G" "--disk 80G" "--instances 9" "--cores 9"; do
+    # shellcheck disable=SC2086
+    until "$CTM" update acme $i --json > /dev/null 2> "$T/err$RANDOM"; do sleep 0.1; done &
+    pids+=($!)
+  done
+  for i in "${pids[@]}"; do wait "$i"; done
+  [ "$(yq -o=json -I=0 .quota "$ANFS_CTM_TENANTS_DIR/lab/acme/tenant.yml")" = '{"instances":9,"cores":9,"memory":"8G","disk":"80G"}' ]
+}

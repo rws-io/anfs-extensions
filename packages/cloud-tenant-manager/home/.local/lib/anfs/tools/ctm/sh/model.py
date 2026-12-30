@@ -2,6 +2,7 @@
 JSON out; it reads no file, no network and no secret. The standard library only.
 
   model.py check < request.json    the files and the quota alone: no site asked
+  model.py update < request.json   check them as they would be with a quota or keys changed
   model.py build < request.json    check, then the site's offer, then the model the plan is made from
 
 The request (sh/tenant.sh): {ref, site, tenant: <tenant.yml>, sites: {<site>: <site>.yml},
@@ -9,7 +10,8 @@ others: [{ref, name, number}], ledger: {<number>: <ref>}, and for build: offer: 
 offer's>, numbers: {<instance>: nn} (as given before), dns: [..]}.
 
 The answer: {problems: [[file, rule, what]...], sums: [[what, used, quota]...], model: {..}}: sums at
-the site, model from build, both only with no problem.
+the site, model from build, both only with no problem. update takes {.., update: {site: <the one
+whose own quota it is, or "">, quota: {..}, keys: [..]}} and answers what update() says.
 
 THE NUMBERS, the same scheme at every site, so that nothing of two sites ever collides:
   site      the second octet of the site's range (10.43.0.0/16: 43)
@@ -284,7 +286,48 @@ def build(r, files):
     }
 
 
+def update(r):
+    """The files with a quota (some of its numbers) or the whole list of keys changed. Of what is wrong
+    then, over is what the change asks too little for, [what, why]; problems is what stops it; left,
+    what was wrong before and is another matter. want is the changed file, whole."""
+    u, before = r.pop("update"), Files(r).problems
+    site, quota, keys = u["site"], u["quota"], list(dict.fromkeys(u["keys"]))
+    tenant = r["tenant"] if isinstance(r["tenant"], dict) else {}
+    doc = (r["sites"][site] or {}) if site else tenant
+    had = doc.get("quota") if isinstance(doc.get("quota"), dict) else {}
+    # a site's own quota is all of it: what is not said is what holds there now
+    now = had or tenant.get("quota") or {}
+    want, changed = dict(doc), []
+    if quota:
+        want["quota"] = {**now, **quota}
+        changed += [f"{k}{' at ' + site if site else ''}: {now.get(k, 'none')} -> {v}" for k, v in quota.items() if now.get(k) != v]
+        if site and not had and not changed:
+            changed = [f"quota at {site}: its own, as tenant.yml's is now"]
+    old = doc.get("ssh_keys") or []
+    if keys:
+        # those that stay in their places, then the new
+        want["ssh_keys"] = [k for k in old if k in keys] + [k for k in keys if k not in old]
+        if want["ssh_keys"] != old:
+            changed.append(f"ssh keys: {len(old)} -> {len(want['ssh_keys'])}")
+    r = {**r, "sites": {**r["sites"], site: want}} if site else {**r, "tenant": want}
+    files, over, left, stop = Files(r), [], [], []
+    for p in files.problems:
+        m = re.match(r"over the quota at ([^:]+): ([a-z]+): ", p[2])
+        if m and m[2] in quota and (m[1] == site if site else m[1] not in files.own):
+            over.append([m[2], p[2]])
+        elif p in before and p[1] in ("quota", "ssh_keys"):
+            left.append(p[2])
+        else:
+            stop.append(p)
+    return {"problems": stop, "over": over, "left": left, "want": want, "changed": changed,
+            "keyed": bool(keys) and want["ssh_keys"] != old, "keys": len(old if not keys else want["ssh_keys"]) if not site
+            else len(tenant.get("ssh_keys") or []), "quota": want.get("quota") or now,
+            "own": sorted(files.own) if quota and not site else []}
+
+
 def main(what, r):
+    if what == "update":
+        return update(r)
     files = Files(r)
     out = {"problems": files.problems}
     if not files.problems:

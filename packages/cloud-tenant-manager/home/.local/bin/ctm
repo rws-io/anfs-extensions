@@ -74,7 +74,7 @@ cli_cmd "tenant show" "One tenant: its number, quota, network, instances, router
 What its files say, and, once planned or applied, the network, the VM IDs and addresses it
 was given and the leg its site's router needs. An instance taken out of the file is there, as
 removed, until ctm apply has destroyed it. Asks no cluster." "${_tenant[@]}" "${_site[@]}" \
-  --detail "tenant:Name status number# site dir quota[name,used,limit] own_quota?:- network cidr gateway instances[name,address,vmid,image,state]:Instances leg:Router_leg" \
+  --detail "tenant:Name status number# site dir quota[name,used,limit] own_quota?:- ssh_keys[]:SSH_keys network cidr gateway instances[name,address,vmid,image,state]:Instances leg:Router_leg" \
   --example "ctm show acme"
 cli_cmd "tenant create" "A new tenant's two files, to fill in
 
@@ -89,6 +89,20 @@ and <site>.yml (no instance yet) in ANFS_CTM_TENANTS_DIR. Nothing in the cluster
   --opt "--memory SIZE: The quota: memory in all (default 1G)" \
   --opt "--disk SIZE: The quota: disk in all (default 20G)" \
   --example "ctm create lab/acme --site lab --ssh-key ~/.ssh/id_ed25519.pub"
+cli_cmd "tenant update" "Change a tenant's quota or its keys
+
+In its files, everything else in them as it was; what is not named stays. The quota is tenant.yml's,
+which holds at each site by itself; with --site it is that site's own, in its file, in the place
+of tenant.yml's there. One below what the files use is refused. The keys given are all it has from
+then on. A quota needs no apply. New keys reach instances that exist with the next ctm apply,
+which cuts their power and starts them again; a key taken out stays inside them." \
+  "${_tenant[@]}" --opt "--site SITE: This site's quota alone" \
+  --opt "--instances N: The quota: how many" \
+  --opt "--cores N: The quota: cores in all" \
+  --opt "--memory SIZE: The quota: memory in all" \
+  --opt "--disk SIZE: The quota: disk in all" \
+  --opt "--ssh-public-key TEXT...: A public key, its one line; one for each who logs in" \
+  --example "ctm update acme --cores 4 --memory 4G" --example "ctm update acme --site lab --disk 40G"
 cli_cmd "tenant plan" "What apply would change; nothing is changed
 
 The files are checked first and summed against the quota: over it is refused with the
@@ -357,6 +371,7 @@ cmd_list() { _tenant_rows | anfs_table; }
 
 cmd_show() {
   local f k used limit name address vmid image status state own=false
+  local -a keys
   local -A said=()
   MODEL=""
   ctm_ref_die "$1"
@@ -388,6 +403,12 @@ cmd_show() {
   done < <(yq -p=json -oy -r '.sums // [] | .[] | .[0] + "\t" + .[1] + "\t" + .[2]' <<< "$ANSWER")
   [[ "$(S="$SITE" yq -p=json -oy '.sites[strenv(S)] // {} | has("quota")' <<< "$REQUEST" 2>/dev/null)" != true ]] || own=true
   anfs_field own_quota "$own"
+  mapfile -t keys < <(yq -p=json -oy -r '.tenant.ssh_keys[]' <<< "$REQUEST" 2>/dev/null)
+  for k in "${keys[@]}"; do
+    # never what is not a public one
+    [[ ! "$k" =~ $_KEY ]] || anfs_items ssh_keys "$k"
+  done
+  k=""
   if [[ -n "$MODEL" ]]; then
     f="$MODEL"
     ctm_made
@@ -409,6 +430,18 @@ cmd_show() {
   anfs_detail
 }
 
+# The options that say a quota, as far as they are given, checked
+_quota_read() {
+  local k
+  for k in instances cores; do
+    [[ "${CLI_OPT[$k]:-2}" =~ ^[1-9][0-9]{0,4}$ ]] || cli_field_err "$k" invalid "--$k: ${CLI_OPT[$k]} is not a number"
+  done
+  [[ "${CLI_OPT[memory]:-1G}" =~ ^[1-9][0-9]{0,6}[MG]$ ]] || cli_field_err memory invalid "--memory: write 512M or 2G"
+  [[ "${CLI_OPT[disk]:-20G}" =~ ^[1-9][0-9]{0,6}[GT]$ ]] || cli_field_err disk invalid "--disk: write 10G"
+}
+
+_KEY='^(ssh-(ed25519|rsa)|ecdsa-sha2-[^ ]+|sk-[^ ]+) [A-Za-z0-9+/=]+( [^"\[:cntrl:]]*)?$'
+
 cmd_create() {
   local name dir site="${CLI_OPT[site]:-}" n number=0 f key="${CLI_OPT[ssh-public-key]:-}" keyfile="${CLI_OPT[ssh-key]:-}" of=ssh-public-key
   [[ "$1" =~ ^([a-z][a-z0-9-]*)/([a-z]([a-z0-9-]{0,18}[a-z0-9])?)$ ]] \
@@ -416,11 +449,7 @@ cmd_create() {
   name="${BASH_REMATCH[2]}" dir="$ANFS_CTM_TENANTS_DIR/$1"
   [[ -n "$site" ]] || cli_field_err site required "say the site it is at: --site SITE"
   [[ "$site" =~ ^[a-z][a-z0-9-]*$ && "$site" != tenant ]] || cli_field_err site invalid "$site is not a site's name"
-  for f in instances cores; do
-    [[ "${CLI_OPT[$f]:-2}" =~ ^[1-9][0-9]{0,4}$ ]] || cli_field_err "$f" invalid "--$f: ${CLI_OPT[$f]} is not a number"
-  done
-  [[ "${CLI_OPT[memory]:-1G}" =~ ^[1-9][0-9]{0,6}[MG]$ ]] || cli_field_err memory invalid "--memory: write 512M or 2G"
-  [[ "${CLI_OPT[disk]:-20G}" =~ ^[1-9][0-9]{0,6}[GT]$ ]] || cli_field_err disk invalid "--disk: write 10G"
+  _quota_read
   if [[ -n "$keyfile" ]]; then
     [[ -z "$key" ]] || cli_field_err ssh-public-key invalid "--ssh-key or --ssh-public-key, not both"
     of=ssh-key
@@ -428,7 +457,7 @@ cmd_create() {
   fi
   if [[ -n "$key" ]]; then
     # never quoted: it may be the private one
-    [[ "$key" =~ ^(ssh-(ed25519|rsa)|ecdsa-sha2-[^ ]+|sk-[^ ]+)\ [A-Za-z0-9+/=]+(\ [^\"\\[:cntrl:]]*)?$ ]] \
+    [[ "$key" =~ $_KEY ]] \
       || cli_field_err --exit 1 "$of" invalid "$(if [[ -n "$keyfile" ]]; then anfs_display "$keyfile"; else echo "the text of --$of"; fi) is not a public key (the .pub file's one line)"
   fi
   # two at once would be given one number
@@ -454,7 +483,7 @@ cmd_create() {
 name: $name
 number: $number # its own for good, the same at every site
 sites: [$site]
-quota: {instances: ${CLI_OPT[instances]:-2}, cores: ${CLI_OPT[cores]:-2}, memory: ${CLI_OPT[memory]:-1G}, disk: ${CLI_OPT[disk]:-20G}}
+quota: {instances: ${CLI_OPT[instances]:-2}, cores: ${CLI_OPT[cores]:-2}, memory: ${CLI_OPT[memory]:-1G}, disk: ${CLI_OPT[disk]:-20G}} # at each site
 # Public keys: who logs in to its instances
 ssh_keys:${key:+
   - "$key"}
@@ -470,6 +499,79 @@ YML
   anfs_result tenant "$1" number# "$number" path "$dir"
   anfs_next "ctm plan $1"
 }
+
+cmd_update() {
+  local k v f s site="${CLI_OPT[site]:-}" file=tenant.yml quota="{}" set="" text what keyed
+  local -a keys=() changed=()
+  local -A fp=()
+  ctm_ref_die "$1"
+  [[ -z "$site" ]] || ctm_site
+  _quota_read
+  for k in instances cores memory disk; do
+    v="${CLI_OPT[$k]:-}"
+    [[ -n "$v" ]] || continue
+    # checked above: no character in it to escape
+    [[ "$k" == instances || "$k" == cores ]] || v="\"$v\""
+    set+=".quota.$k = $v | "
+    quota="${quota%\}}$([[ "$quota" == "{}" ]] || echo ,)\"$k\":$v}"
+  done
+  if [[ -n "${CLI_OPT[ssh-public-key]+set}" ]]; then
+    [[ -z "$site" ]] || cli_field_err ssh-public-key invalid "a tenant's keys are the same at every site: without --site"
+    mapfile -t keys <<< "${CLI_OPT[ssh-public-key]}"
+    for v in "${keys[@]}"; do
+      # never quoted: it may be the private one
+      [[ "$v" =~ $_KEY ]] || cli_field_err --exit 1 ssh-public-key invalid "the text of a --ssh-public-key is not a public key (the .pub file's one line)"
+    done
+  fi
+  [[ "$quota" != "{}" || ${#keys[@]} -gt 0 ]] || cli_usage_err "say what to change: --instances, --cores, --memory, --disk or --ssh-public-key"
+  # tenant.yml is every site's
+  while IFS= read -r SITE; do [[ -z "$SITE" ]] || { ctm_lock; fp[$SITE]="$(ctm_fp)"; }; done < <(ctm_sites)
+  SITE=""
+  ctm_request
+  ctm_refuse "$REF, as its files are"
+  [[ -z "$site" ]] || file="$site.yml"
+  f="$(realpath "$DIR/$file")"
+  REQUEST="$(S="$site" Q="$quota" K="$(printf '%s\n' "${keys[@]}")" yq -p=json -o=json -I=0 '.update = {"site": strenv(S), "quota": (strenv(Q) | from_json),
+    "keys": (strenv(K) | split("\n") | map(select(. != "")))}' <<< "$REQUEST")"
+  ctm_model update
+  while IFS=$'\t' read -r k what; do
+    [[ -z "$k" ]] || cli_field_err "$k" invalid "less than its files use: $what"
+  done < <(_a '.over | select(length > 0) | [.[0][0], (map(.[1]) | join("; "))] | @tsv')
+  ctm_refuse "$REF, as its files are"
+  while IFS= read -r what; do [[ -z "$what" ]] || anfs_warn "still: $what"; done < <(_a '.left[]')
+  mapfile -t changed < <(_a '.changed[]')
+  keyed="$(_a .keyed)"
+  if (( ${#changed[@]} == 0 )); then
+    anfs_item "$REF" unchanged "its files say so already"
+  else
+    text="$(E="$(_a '.want.quota | @json')" L="$(_a '.want.ssh_keys // [] | .[]')" yq "$(
+      # what is written beside the rest stays there
+      if [[ "$quota" == "{}" ]]; then :
+      elif [[ "$(yq '.quota | tag' "$f")" == '!!map' ]]; then echo "$set"
+      else echo '.quota = (strenv(E) | from_json | ... style="" | . style="flow") |'
+      fi
+      [[ "$keyed" != true ]] || echo '(strenv(L) | split("\n")) as $l | (.ssh_keys // []) as $h | del(.ssh_keys[] | select(. as $k | $l | any_c(. == $k) | not))
+        | .ssh_keys += [$l[] | select(. as $k | $h | any_c(. == $k) | not)] | .ssh_keys style="" |'
+      echo .)" "$f")"
+    ctm_file_put "$f" "$text" "$(_a '.want | @json')" "change it" || anfs_die "$(anfs_display "$f") could not be written"
+    for what in "${changed[@]}"; do anfs_item "$REF" updated "$what"; done
+    for s in "${!fp[@]}"; do
+      # a quota is ctm's alone: what the last apply made is what the files say, as before
+      SITE="$s"
+      $keyed || ctm_record_keep "${fp[$s]}"
+    done
+  fi
+  while IFS= read -r s; do
+    [[ -z "$s" ]] || anfs_note "$s has a quota of its own, which this does not change (--site $s does)"
+  done < <(_a '.own[]')
+  ! $keyed || anfs_note "instances that exist get the keys with the next ctm apply, which cuts their power and starts them again, their disks kept; a key taken out stays inside them until it is removed there"
+  anfs_result tenant "$REF" site "$site" instances# "$(_a .quota.instances)" cores# "$(_a .quota.cores)" \
+    memory "$(_a .quota.memory)" disk "$(_a .quota.disk)" ssh_keys# "$(_a .keys)" apply? "$keyed"
+  if $keyed; then anfs_next "ctm plan $REF"; else anfs_next "ctm show $REF${site:+ --site $site}"; fi
+}
+
+# A value of model.py's answer. Usage: _a <yq path>
+_a() { yq -p=json -oy -r "$1" <<< "$ANSWER"; }
 
 cli_validate_tenant() {
   local t file rule what
