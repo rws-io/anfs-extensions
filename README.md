@@ -1,6 +1,6 @@
 # anfs-extensions (rws)
 
-rws's public anfs source: the packages it publishes (cim, the cloud infrastructure manager), for anyone to install. It is
+rws's public anfs source: the packages it publishes (cim, the cloud infrastructure manager, and pikvm, which it drives), for anyone to install. It is
 `rws-io/anfs-extensions`, the standard name of an organisation's public package repository (talc,
 anfs-xd0jk); rws's private `.anfs` holds the organisation itself (its spaces, its people), never
 what is published here. Its resources are `rws/<name>` (an address names the organisation, never
@@ -26,3 +26,8 @@ depend on anfs's, never the other way.
 | Package | What it is |
 | --- | --- |
 | [cloud-infrastructure-manager](packages/cloud-infrastructure-manager/README.md) | A site's cloud, from its metal to its services, converged in layers (cim) |
+| pikvm | Maintenance commands for a PiKVM over ssh (pikvm) |
+
+| Stack | What it is |
+| --- | --- |
+| cim-lab | cim and what a lab site runs on |
