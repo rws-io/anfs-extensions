@@ -174,6 +174,8 @@ class H(BaseHTTPRequestHandler):
                      "name": v["config"].get("name"), "pool": v["pool"]} for i, v in ours.items()]
         x = m("POST", "/nodes/([^/]+)/qemu/?")
         if x:
+            # checked on /vms/<id>, before the VM is in its pool (qemu-server 9.2.24, API2/Qemu.pm)
+            may(not d.get("tags"), f"/vms/{d['vmid']}, VM.Config.Options")
             i = str(d.pop("vmid"))
             may(str(d.get("pool", "")).startswith("ctm/") and d["pool"] in s["pools"], f"/vms/{i}, VM.Allocate")
             if i in s["vms"]:

@@ -69,7 +69,7 @@ resource "proxmox_virtual_environment_vm" "instance" {
   node_name   = each.value.node
   pool_id     = proxmox_virtual_environment_pool.this.pool_id
   description = "${each.key} of ${local.t.ref}. Managed by ctm"
-  tags        = sort(["ctm", local.t.tenant])
+  # No tags: Proxmox checks the right to set them before a new VM is in the pool, where ctm has it
 
   on_boot = true
   started = true
