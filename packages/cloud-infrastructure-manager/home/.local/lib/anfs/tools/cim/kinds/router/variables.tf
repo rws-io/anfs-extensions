@@ -104,11 +104,18 @@ variable "entry" {
     # The filter (nftables, inet filter): input and forward policy drop, as the image's. In:
     # established, loopback, ICMP, ssh from the LAN, VRRP from the peer, node_exporter from the
     # telemetry host, DNS from the legs (dnsmasq), WireGuard's port. Forward: established, DNAT'd
-    # flows, nat.source out the uplink. Guest to guest across legs is dropped. Extra rules, as
-    # nft statements, appended to each chain.
+    # flows, nat.source out the uplink. Guest to guest across legs is dropped. A guest reaches the
+    # internet alone: not the site's LAN nor any private range (Proxmox, the NAS, OpenBao are
+    # there), but what reach names; and only with a source of its leg (its cidr, its routes').
+    # Extra rules, as nft statements, appended to each chain.
     firewall = optional(object({
       input   = optional(list(string), [])
       forward = optional(list(string), [])
+      reach = optional(list(object({
+        address  = string # on the site's side: its front door
+        port     = number
+        protocol = optional(string, "tcp")
+      })), [])
     }), {})
 
     # dnsmasq as the legs' DNS forwarder (to the site's lan.dns), no DHCP. Off by default.

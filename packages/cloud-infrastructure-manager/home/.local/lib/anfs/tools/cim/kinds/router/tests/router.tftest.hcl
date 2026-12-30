@@ -184,6 +184,14 @@ run "pair" {
     condition     = jsonencode(output.snippet_copies) == jsonencode({ router1 = ["node2/network-config", "node2/user-data", "node3/network-config", "node3/user-data"], router2 = ["node1/network-config", "node1/user-data", "node3/network-config", "node3/user-data"] })
     error_message = "both cloud-init files on every other node HA may start it on"
   }
+  assert {
+    condition     = strcontains(output.files.router1["/etc/nftables.conf"], "ct status dnat accept\n    iifname { \"leg1\" } ip daddr @private drop\n    ip saddr @out oifname \"lan\" accept") && strcontains(output.files.router1["/etc/nftables.conf"], "172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16, 172.31.1.0/24")
+    error_message = "a guest does not reach the LAN or a private range, said before its way out"
+  }
+  assert {
+    condition     = strcontains(output.files.router1["/etc/nftables.conf"], "iifname \"leg1\" ip saddr != { 10.0.1.0/24, 10.0.9.0/24 } drop")
+    error_message = "a guest has a source of its leg: its network's, or its routes'"
+  }
 }
 
 # The lab: one router, its image uploaded from the site host, no telemetry, no legs
@@ -251,6 +259,10 @@ run "one_router" {
   assert {
     condition     = length(output.snippet_copies.router1) == 0
     error_message = "no replication: its files are on its own node alone"
+  }
+  assert {
+    condition     = !strcontains(output.files.router1["/etc/nftables.conf"], "@private")
+    error_message = "no leg, no guest to hold back"
   }
 }
 

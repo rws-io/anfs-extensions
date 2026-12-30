@@ -13,6 +13,16 @@ table inet filter {
   }
 
 %{ endif ~}
+%{ if length(guests) > 0 ~}
+  # Never a guest's to reach out the uplink: the site's LAN and every private range behind it
+  set private {
+    type ipv4_addr
+    flags interval
+    auto-merge
+    elements = { ${join(", ", private)} }
+  }
+
+%{ endif ~}
   chain input {
     type filter hook input priority filter; policy drop;
     ct state invalid drop
@@ -42,8 +52,17 @@ table inet filter {
   chain forward {
     type filter hook forward priority filter; policy drop;
     ct state invalid drop
+%{ for g in guests ~}
+    iifname "${g.interface}" ip saddr != { ${join(", ", g.sources)} } drop
+%{ endfor ~}
     ct state established,related accept
     ct status dnat accept
+%{ if length(guests) > 0 ~}
+%{ for r in reach ~}
+    iifname { ${join(", ", [for g in guests : "\"${g.interface}\""])} } oifname "lan" ip daddr ${r.address} ${r.protocol} dport ${r.port} accept
+%{ endfor ~}
+    iifname { ${join(", ", [for g in guests : "\"${g.interface}\""])} } ip daddr @private drop
+%{ endif ~}
 %{ if length(snat) > 0 ~}
     ip saddr @out oifname "lan" accept
 %{ endif ~}

@@ -106,6 +106,9 @@ locals {
     dnsmasq   = local.s.dnsmasq
     legs      = local.leg_ifs
     wg_port   = local.s.wireguard == null ? null : local.s.wireguard.listen_port
+    guests    = [for j, l in local.s.legs : { interface = local.leg_ifs[j], sources = distinct(concat([l.cidr], [for r in l.routes : r.to])) }]
+    private   = distinct(concat(["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16"], [local.lan.cidr]))
+    reach     = local.s.firewall.reach
     input     = local.s.firewall.input
     forward   = local.s.firewall.forward
     extra     = local.s.nft
