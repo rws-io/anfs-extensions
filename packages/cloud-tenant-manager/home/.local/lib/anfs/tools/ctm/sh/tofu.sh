@@ -6,7 +6,9 @@
 #
 # A plan runs in the cache ($ANFS_CTM_CACHE_HOME/sites/<site>/<env>/<tenant>/), an apply in the
 # state directory. The token is PROXMOX_VE_API_TOKEN in tofu's environment alone, read from the file
-# cim's offer names; what tofu prints goes to the run's log, the token masked. Functions only.
+# cim's offer names; what tofu prints goes to the run's log, the token and the hashes of console
+# passwords masked. Those are in the tfvars, the plan and the state, which are the operator's alone
+# to read (0600). Functions only.
 
 # The pins, cim's own: OpenTofu, run through mise, and the provider (tests/ctm.bats compares them)
 CTM_PIN_TOFU=1.13.9
@@ -27,6 +29,10 @@ terraform {
 variable "endpoint" { type = string }
 variable "insecure" { type = bool }
 variable "tenant" { type = any }
+variable "console" {
+  type      = map(string)
+  sensitive = true
+}
 
 # The API alone, with ctm's own token (PROXMOX_VE_API_TOKEN): no ssh to any node
 provider "proxmox" {
@@ -35,8 +41,9 @@ provider "proxmox" {
 }
 
 module "tenant" {
-  source = "$1"
-  tenant = var.tenant
+  source  = "$1"
+  tenant  = var.tenant
+  console = var.console
 }
 TF
 }
@@ -47,21 +54,25 @@ ctm_render() {
   mkdir -p "$WD" "$(ctm_state_dir)"
   ctm_main_tf "$(realpath -m --relative-to="$(realpath -m "$WD")" "$(realpath "$ANFS_CTM_LIB_HOME/modules/tenant")")" > "$WD/main.tf"
   printf 'path = "%s/terraform.tfstate"\n' "$(ctm_state_dir)" > "$WD/backend.hcl"
-  yq -p=json -o=json '{"endpoint": .endpoint, "insecure": .insecure, "tenant": .}' <<< "$MODEL" > "$WD/tenant.auto.tfvars.json"
+  yq -p=json -o=json '(.console // {}) as $c | del(.console) | {"endpoint": .endpoint, "insecure": .insecure, "tenant": ., "console": $c}' <<< "$MODEL" > "$WD/tenant.auto.tfvars.json"
   rm -f "$WD/tfplan"
 }
 
 # tofu in WD, its output in the run's log (anfs_run). Usage: ctm_tofu <what> <args...>
 ctm_tofu() {
-  local what="$1" PROXMOX_VE_API_TOKEN PROXMOX_VE_API_SECRET
+  local what="$1" PROXMOX_VE_API_TOKEN PROXMOX_VE_API_SECRET CONSOLE_PASSWORD_HASH
   shift
   anfs_require mise "https://mise.jdx.dev, which core installs"
   mkdir -p "$ANFS_CTM_CACHE_HOME/plugins"
   IFS= read -r PROXMOX_VE_API_TOKEN < "$TOKEN_FILE" || true
   PROXMOX_VE_API_SECRET="${PROXMOX_VE_API_TOKEN#*=}"
   export PROXMOX_VE_API_TOKEN
+  # a line each: those of now, and of what the last apply made
+  CONSOLE_PASSWORD_HASH="$(for w in "$MODEL" "$(cat "$(ctm_state_dir)/model.json" 2>/dev/null || true)"; do
+    [[ -z "$w" ]] || yq -p=json -oy -r '.console // {} | .[]' <<< "$w"
+  done)"
   TF_IN_AUTOMATION=1 TF_PLUGIN_CACHE_DIR="$ANFS_CTM_CACHE_HOME/plugins" \
-    anfs_run "$what" -- anfs_run_masked PROXMOX_VE_API_TOKEN PROXMOX_VE_API_SECRET -- \
+    anfs_run "$what" -- anfs_run_masked PROXMOX_VE_API_TOKEN PROXMOX_VE_API_SECRET CONSOLE_PASSWORD_HASH -- \
     mise x "opentofu@$CTM_PIN_TOFU" -- tofu -chdir="$WD" "$@"
 }
 

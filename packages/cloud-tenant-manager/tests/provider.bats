@@ -127,3 +127,40 @@ teardown() { ctm_teardown; }
   run ! grep ' 40[13]$' "$T/calls"
   no_secret
 }
+
+@test "provider: a login at the console: its hash sent as it is, masked, and no change after; the others' plan stays empty" {
+  local h='$6$abcdefgh$'"$(printf 'Ab./%.0s' {1..21})zz"
+  tenant acme 1 '{web1: {image: debian-13, cores: 1, memory: 256M, disk: 5G}}'
+  "$CTM" -q apply acme -y
+  run "$CTM" plan acme; [[ "$output" == *"no change"* ]]
+  "$CTM" instance create acme web2 --image debian-13 --cores 1 --memory 256M --disk 5G --console-user rob --console-password-hash "$h"
+  run "$CTM" plan acme
+  echo "$output"
+  [[ "$output" == *"1 to change"* && "$output" != *"instance web1"* && "$output" != *"$h"* ]]
+  pve_set 'del(.vms[].did)'
+  run "$CTM" -v apply acme -y
+  echo "$output"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"$h"* ]]
+  [ "$(H="$h" pve '.vms["4300102"].config | .ciuser + " " + (.cipassword == strenv(H) | tostring)')" = "rob true" ]
+  [[ "$(pve '.vms["4300102"].config.sshkeys')" == *AAAAC3* ]]
+  [ "$(pve '.vms["4300101"] | [has("did"), (.config | has("ciuser")), (.config | has("cipassword"))] | join(" ")')" = "false false false" ]
+  # Proxmox reads it back as stars
+  run "$CTM" plan acme
+  echo "$output"
+  [[ "$output" == *"no change"* ]]
+  run "$CTM" test acme; [ "$status" -eq 0 ]
+  # a new key makes the drive again, the login with it
+  yq -i '.ssh_keys = ["ssh-ed25519 AAAANEW op"]' "$ANFS_CTM_TENANTS_DIR/lab/acme/tenant.yml"
+  "$CTM" -q apply acme -y
+  [ "$(H="$h" pve '.vms["4300102"].config | .ciuser + " " + (.cipassword == strenv(H) | tostring)')" = "rob true" ]
+  run "$CTM" plan acme; [[ "$output" == *"no change"* ]]
+  # in nothing others read, and in no log
+  [ -z "$(find "$HOME" -type f -perm /077 -exec grep -lF -- "$h" {} +)" ]
+  run ! grep -rlF -- "$h" "$XDG_STATE_HOME/anfs/anfs.log" "$XDG_STATE_HOME/anfs/tools/ctm/logs" "$XDG_STATE_HOME/anfs/runs"
+  typed acme destroy acme
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"$h"* ]]
+  run ! grep ' 401$' "$T/calls"
+  no_secret
+}

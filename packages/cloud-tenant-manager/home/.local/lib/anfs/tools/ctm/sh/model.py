@@ -33,6 +33,10 @@ NAME = re.compile(r"^[a-z]([a-z0-9-]{0,18}[a-z0-9])?$")
 QUOTA = ("instances", "cores", "memory", "disk")
 # what a plan needs of the offer; front_door and s3 are not among them
 NEEDS = ("api", "account", "zone", "range", "mtu", "cpu", "images", "storage", "vxlan")
+# a login at the console: a Linux user's name, and crypt(3)'s sha512, whole. Proxmox passes on what
+# begins $6$ as it is, and would hash anything else again
+LOGIN = re.compile(r"[a-z_][a-z0-9_-]{0,31}")
+SHA512 = re.compile(r"\$6\$(rounds=[1-9][0-9]{3,8}\$)?[./A-Za-z0-9]{1,16}\$[./A-Za-z0-9]{86}")
 MIN_MEMORY, MIN_DISK = 256, 3  # MiB; GiB (Debian 13's cloud image is 3: a disk does not shrink)
 FIRST_HOST = 10
 UNITS = {"memory": ({"M": 1, "G": 1024}, "512M or 2G"), "disk": ({"G": 1, "T": 1024}, "10G")}
@@ -177,7 +181,7 @@ class Files:
             if not isinstance(i, dict):
                 self.no(f, "instances", f"{where}: a map: {{image: debian-13, cores: 1, memory: 512M, disk: 10G}}")
                 continue
-            self.keys(f, where + ".", i, ("image", "cores", "memory", "disk", "state"))
+            self.keys(f, where + ".", i, ("image", "cores", "memory", "disk", "state", "console"))
             if i.get("state", "running") not in ("running", "stopped"):
                 self.no(f, "instances", f"{where}.state: {json.dumps(i['state'])} is not running or stopped (not said: running)")
             if not isinstance(i.get("image"), str) or not i["image"]:
@@ -188,7 +192,28 @@ class Files:
                 "memory": self.number(f, f"{where}.memory", "memory", i.get("memory"), MIN_MEMORY),
                 "disk": self.number(f, f"{where}.disk", "disk", i.get("disk"), MIN_DISK),
                 "running": i.get("state", "running") == "running",
+                "console": self.console(f, f"{where}.console", i.get("console")),
             }
+
+    def console(self, f, where, c):
+        """A login at the instance's console, {user, hash}, or None. What is wrong with it is said
+        without what was written there: it may be the password itself."""
+        if c is None:
+            return None
+        if not isinstance(c, dict):
+            return self.no(f, "instances", f"{where}: a map: {{user: rob, password_hash: $6$...}}")
+        self.keys(f, where + ".", c, ("user", "password_hash"))
+        user, hashed = c.get("user"), c.get("password_hash")
+        for k, v in (("user", user), ("password_hash", hashed)):
+            if v in (None, ""):
+                self.no(f, "instances", f"{where}.{k}: not said")
+        if user not in (None, "") and not (isinstance(user, str) and LOGIN.fullmatch(user)):
+            self.no(f, "instances", f"{where}.user: that is not a user's name: 1 to 32 lower-case letters, digits, - and _, a letter first")
+        elif user == "root":
+            self.no(f, "instances", f"{where}.user: root does not log in: another name, which may become root (sudo)")
+        if hashed not in (None, "") and not (isinstance(hashed, str) and SHA512.fullmatch(hashed)):
+            self.no(f, "instances", f"{where}.password_hash: that is not a sha512-crypt hash ($6$<salt>$<86 characters>, as openssl passwd -6 makes)")
+        return {"user": user, "hash": hashed}
 
     def sums(self):
         """What the tenant asks for at each site, against its quota there. What was no number is a
@@ -251,7 +276,7 @@ def build(r, files):
     given = assign(instances, had)
     if given is None:
         return no(f"{site}.yml", "instances", "a tenant has 99 instances at a site at most")
-    nodes, made = o["zone"]["nodes"], {}
+    nodes, made, hashes = o["zone"]["nodes"], {}, {}
     for name, i in instances.items():
         image, nn = resolve(i["image"], o["images"]["images"]), given[name]
         if image is None:
@@ -270,6 +295,8 @@ def build(r, files):
             "address": f"{subnet.network_address + FIRST_HOST + nn}/24",
             "mac": ":".join(["02"] + [mac[j:j + 2] for j in range(0, 10, 2)]).upper(),
         }
+        if i["console"]:
+            made[name]["console_user"], hashes[name] = i["console"]["user"], i["console"]["hash"]
     if files.problems:
         return None
     vnet, gateway = f"t{vni}", str(subnet.network_address + 1)
@@ -280,7 +307,9 @@ def build(r, files):
         "zone": o["zone"]["id"], "vnet": vnet, "vni": vni, "cidr": str(subnet), "gateway": gateway,
         "mtu": o["mtu"]["bytes"], "dns": files.dns.get(site) or r["dns"],
         "cpu": o["cpu"]["type"], "datastore": o["storage"]["id"],
-        "ssh_keys": r["tenant"]["ssh_keys"], "instances": made, "numbers": {**had, **given},
+        "ssh_keys": r["tenant"]["ssh_keys"], "instances": made,
+        # apart from the rest, so that OpenTofu is told they are secret (sh/tofu.sh)
+        "console": hashes, "numbers": {**had, **given},
         "quota": files.at(site),
         "leg": f"{{name: {r['tenant']['name']}, bridge: {vnet}, cidr: {subnet}, vip: 1, first: 2}}",
     }

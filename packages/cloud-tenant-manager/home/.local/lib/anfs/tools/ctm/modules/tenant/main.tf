@@ -96,7 +96,7 @@ resource "proxmox_virtual_environment_vm" "instance" {
     enabled = false
   }
 
-  # The cloud images log to the serial console
+  # The cloud images log to the serial console, and ask for a login there: ctm instance terminal
   serial_device {
     device = "socket"
   }
@@ -131,9 +131,13 @@ resource "proxmox_virtual_environment_vm" "instance" {
       servers = local.t.dns
     }
 
-    # The keys alone: they go to the image's own user, and no password is made
+    # The keys alone: they go to the image's own user, and no password is made. One with a login at
+    # its console has that user in the image's place, keys and all, and its password's hash
+    # (Proxmox takes a $6$ one as it is). Its sshd takes no password either way
     user_account {
-      keys = local.t.ssh_keys
+      keys     = local.t.ssh_keys
+      username = each.value.console_user
+      password = each.value.console_user == null ? null : var.console[each.key]
     }
   }
 

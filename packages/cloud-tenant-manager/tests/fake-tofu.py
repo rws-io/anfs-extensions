@@ -5,7 +5,8 @@ the stand-in cluster's file (FAKE_PVE_STATE, fake-pve.py's). What the module rea
 module's tofu test and tests/provider.bats, not this.
 
   FAKE_TOFU_LOG    each call's arguments, and whether the token was in its environment
-  FAKE_TOFU_FAIL   plan or apply: fail there, quoting the token as a provider's error may
+  FAKE_TOFU_FAIL   plan or apply: fail there, quoting the token as a provider's error may,
+                   and FAKE_TOFU_QUOTE's text
   FAKE_TOFU_DRIFT  something in the cluster is not as the plan before found it
   FAKE_TOFU_WAIT   a file: an apply makes <file>.on and goes on when <file> is there
 """
@@ -23,7 +24,7 @@ token = os.environ.get("PROXMOX_VE_API_TOKEN", "")
 with open(os.environ["FAKE_TOFU_LOG"], "a") as f:
     f.write(f"{' '.join(sys.argv[1:])} [token: {'yes' if token else 'no'}]\n")
 if os.environ.get("FAKE_TOFU_FAIL") == what:
-    print(f"Error: 500 for token {token} (secret {token.split('=')[-1]})", file=sys.stderr)
+    print(f"Error: 500 for token {token} (secret {token.split('=')[-1]}) {os.environ.get('FAKE_TOFU_QUOTE', '')}", file=sys.stderr)
     sys.exit(1)
 
 P = "proxmox_"

@@ -11,6 +11,7 @@ command of cim's, `cim cluster offer`: nothing else of cim's is read.
     ctm apply acme       # the same plan, a question, then that plan
     ctm instance list acme; ctm instance show acme web1
     ctm instance down acme web1; ctm instance up acme web1; ctm instance restart acme web1
+    ctm instance terminal acme web1  # its serial console; Ctrl-] leaves
     ctm instance remove acme web1    # out of the file; the next apply destroys it
     ctm update acme --cores 4 --memory 4G
     ctm test acme        # what runs, against the files and the quota
@@ -90,6 +91,39 @@ the plan says.
 
 Only a VM in the tenant's own pool, with an ID of its own number, is touched (`sh/own.py`'s rule).
 
+## At its console
+
+For when ssh does not reach an instance: `ctm instance terminal acme web1` is its serial console, as
+at its keyboard, with no network needed in it. It is Proxmox's own (`termproxy` and its websocket),
+opened with ctm's token, for a VM of the tenant's own pool and number alone, which has to run. It
+takes no lock. The console has no size of its own: a guest shows 80 by 24 until told otherwise
+there (`stty cols 120 rows 40`).
+
+**It needs `VM.Console`**, which cim's role `ctm-vms` has since cim 0.17.5: run `cim cluster apply` on
+the site with that one. Before it ctm says so and opens nothing.
+
+It asks for a login, and an instance has no password unless it was made with one:
+
+    ctm instance create acme web1 ... --console-user rob --console-password-hash "$(openssl passwd -6)"
+
+`rob` takes the place of the image's own user (`debian`): the tenant's ssh keys go to `rob`. ssh takes no
+password, as without it. ctm sees the hash alone, sha512-crypt's (`$6$`), which Proxmox passes on
+as it is; `root` is refused. In the site's file:
+
+```yaml
+  web1: {image: debian-13, cores: 1, memory: 512M, disk: 10G, console: {user: rob, password_hash: "$6$..."}}
+```
+
+- **The hash is a secret**: whoever has it can try passwords on it at leisure. ctm writes a file that has one
+  0600; it is also in ctm's state and in OpenTofu's plan (0600), and is masked in what OpenTofu
+  prints. **git keeps no 0600**: a tenants' repository with one in it is as secret as the hash.
+  On the command line it is seen by who may list this host's processes while ctm runs.
+- **It is for a new instance.** ctm has no command to change it. Written by hand for one that exists, the
+  next apply cuts its power and starts it, and cloud-init makes the new user; the old one stays inside.
+
+anfs's log says which console was opened, for whom, when and for how long, never what was typed or
+shown.
+
 ## A plan's id
 
 `ctm plan` ends with its plan's id, and `ctm apply --plan <id>` does what that plan said or
@@ -157,6 +191,7 @@ that takes these and refuses everything else, with nothing run.
 
     ctm.tenant.list, show, create, update, plan, apply, test
     ctm.instance.list, show, create, remove, down, up, restart
+    ctm.instance.terminal                a stream (ctm help door)
     ctm.image.list
     rpc.discover, anfs.version.show      what an SDK asks first; ctm's part alone
 
@@ -174,17 +209,24 @@ Each request is one method and plain values, written again by the door before `a
 which values a method takes is ctm's declaration. 16 calls run at once; the next is told busy
 (`-32003`). `sh/door.py` is all of it.
 
+`ctm.instance.terminal` is no call but a stream: once it has answered `{"open": true}` its connection is
+the console's, until either side closes it or nothing was typed for 15 minutes; 8 are open at once,
+beside the 16 calls. A door that is open while ctm is upgraded goes on as it was: `ctm door up` opens
+the new one.
+
 ## Tests
 
 `tests/linux/run` in the bench (its head has the podman line), never on macOS: `bats`, `tofu`,
 `validate`. `tests/ctm.bats` uses stand-ins for cim, OpenTofu and Proxmox's API.
 `tests/power.bats` is an instance shut down, started and taken out.
+`tests/console.bats` is a login at the console, and the console on a terminal and by the door.
 `tests/provider.bats` runs the real OpenTofu and provider against the stand-in API, which refuses
 what ctm's rights, as documented, do not allow; it needs the network. `tests/app.bats` is what a
 program needs of ctm, `tests/door.bats` the door, with core's own `anfs rpc` behind it. The bench needs a newer yq than its 4.52.4 (4.55.1 works): core's
 kinds register does not read with it, and then `-h` and `validate` end without a word.
 
 Only a cluster proves the rest: the provider with the real token, an instance's live status, that an
-image reacts to its power button, what cloud-init does with new keys, the
+image reacts to its power button, what cloud-init does with new keys and
+with a console's user, the console itself (Proxmox's websocket, and a second one on the same VM), the
 door under the host's systemd, and tenants kept apart (`ctm help
 isolation`: ctm's token cannot run anything inside a guest, so those drills are by hand).

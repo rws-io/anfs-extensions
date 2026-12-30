@@ -221,8 +221,9 @@ code() { yq -p=json -oy '.error.code' <<< "${lines[${1:-0}]}"; }
 @test "door: discover has the door's methods alone, with their schemas; version, and no other tool's" {
   door
   call rpc.discover
-  [ "$(jl '.result.methods | map(.name) | sort | join(" ")')" = "anfs.version.show ctm.image.list ctm.instance.create ctm.instance.down ctm.instance.list ctm.instance.remove ctm.instance.restart ctm.instance.show ctm.instance.up ctm.tenant.apply ctm.tenant.create ctm.tenant.list ctm.tenant.plan ctm.tenant.show ctm.tenant.test ctm.tenant.update rpc.discover" ]
-  [ "$(jl '.result.methods[] | select(.name == "ctm.instance.create") | .params | map(.name) | map(select(. != "rpc_timeout")) | join(" ")')" = "site image cores memory disk yes tenant name streaming" ]
+  [ "$(jl '.result.methods | map(.name) | sort | join(" ")')" = "anfs.version.show ctm.image.list ctm.instance.create ctm.instance.down ctm.instance.list ctm.instance.remove ctm.instance.restart ctm.instance.show ctm.instance.terminal ctm.instance.up ctm.tenant.apply ctm.tenant.create ctm.tenant.list ctm.tenant.plan ctm.tenant.show ctm.tenant.test ctm.tenant.update rpc.discover" ]
+  [ "$(jl '.result.methods[] | select(.name == "ctm.instance.create") | .params | map(.name) | map(select(. != "rpc_timeout")) | join(" ")')" = "site image cores memory disk console_user console_password_hash yes tenant name streaming" ]
+  [ "$(jl '.result.methods[] | select(.name == "ctm.instance.terminal") | [(.params | map(.name + " " + .schema.type) | join(",")), .["x-anfs-grant"], .result.schema.properties.open.type] | join("; ")')" = "site string,cols integer,rows integer,tenant string,name string; terminal; boolean" ]
   [ "$(jl '.result.methods[] | select(.name == "ctm.instance.down") | .params[] | select(.name == "force") | .schema.type')" = boolean ]
   [ "$(jl '.result.methods[] | select(.name == "ctm.tenant.update") | .params[] | select(.name == "ssh_public_key") | .schema.anyOf[1].type')" = array ]
   [ "$(jl '.result.methods[] | select(.name == "rpc.discover") | .params | length')" = 0 ]
@@ -232,6 +233,24 @@ code() { yq -p=json -oy '.error.code' <<< "${lines[${1:-0}]}"; }
   call anfs.version.show
   [[ "$(jl .result.version)" =~ ^[0-9]+\.[0-9]+ ]]
   [ "$(jl '.result | has("tools") | tostring')" = false ]
+}
+
+@test "door: discover of one method has it alone, a secret param marked; of one not on the door, nothing" {
+  door
+  call rpc.discover '{"method":"ctm.instance.create"}'
+  [ "$(jl '.result.methods | map(.name) | join(" ")')" = ctm.instance.create ]
+  [ "$(jl '.result.methods[0].params | map(select(.["x-anfs-sensitive"] == true) | .name) | join(" ")')" = console_password_hash ]
+  [ "$(jl '.result["x-anfs-tools"] | keys | join(" ")')" = ctm ]
+  call rpc.discover '{"method":"ctm.instance.terminal"}'
+  [ "$(jl '.result.methods[0] | .name + " " + (.params | length | tostring)')" = "ctm.instance.terminal 5" ]
+  : > "$T/asked"
+  local m
+  for m in '"ctm.tenant.destroy"' '"pcm.container.list"' '"ctm.*"' '"*"' '""' null 3 '["ctm.instance.create"]' '["ctm.tenant.destroy"]'; do
+    call rpc.discover "{\"method\":$m}"; [ "$(code)" = -32002 ]
+  done
+  call rpc.discover '{"method":"ctm.tenant.list","x":1}'; [ "$(code)" = -32602 ]
+  call anfs.version.show '{"method":"ctm.tenant.list"}'; [ "$(code)" = -32602 ]
+  [ ! -s "$T/asked" ]
 }
 
 @test "door: calls run side by side on one connection, each answer with its id" {
@@ -345,7 +364,7 @@ S
   grep -q '^KillMode=process$' "$unit"
   run "$CTM" door status --json
   [ "$status" -eq 0 ]
-  [ "$(yq -p=json -oy '.status + " " + .socket + " " + (.methods | length | tostring)' <<< "$output")" = "running $(SOCK) 15" ]
+  [ "$(yq -p=json -oy '.status + " " + .socket + " " + (.methods | length | tostring)' <<< "$output")" = "running $(SOCK) 16" ]
   # the package's removal closes it; a reinstall does not
   _ANFS_LIB_DIR="$ANFS_LIB" bash -c 'keep_tracker=true; . "$1"; post_remove' _ "$PKG/install.sh"
   [ -e "$unit" ]

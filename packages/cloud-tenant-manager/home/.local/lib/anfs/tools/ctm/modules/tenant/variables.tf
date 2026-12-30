@@ -28,6 +28,8 @@ variable "tenant" {
       address    = string # 10.43.1.11/24
       mac        = string
       running    = optional(bool, true) # false: shut down, and left so when its node boots
+      # who may log in at its console, in the place of the image's user; the hash is var.console's
+      console_user = optional(string)
     }))
   })
 
@@ -51,4 +53,11 @@ variable "tenant" {
     condition     = length(distinct([for i in values(var.tenant.instances) : i.vm_id])) == length(var.tenant.instances)
     error_message = "instances: two with one VM ID."
   }
+}
+
+variable "console" {
+  description = "The hash of the password of each instance that has a console_user, by its name"
+  type        = map(string)
+  default     = {}
+  sensitive   = true
 }

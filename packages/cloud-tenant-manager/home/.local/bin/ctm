@@ -146,21 +146,28 @@ pending (in the file, not made: ctm apply), unknown (the cluster could not be as
 what the file says: running, stopped (ctm instance down), removed (out of the file, and still
 there: ctm apply destroys it). The image, cores, memory and disk are the file's; the address and the VM ID, those given on its first apply;
 the node, where it is now." "${_tenant[@]}" \
-  --table "MACHINE:name STATUS:status STATE:state SITE:site ADDRESS:address IMAGE:image :vmid# :node :cores# :memory :disk" \
+  --table "MACHINE:name STATUS:status STATE:state SITE:site ADDRESS:address IMAGE:image :vmid# :node :cores# :memory :disk :console_user" \
   --example "ctm instance list acme"
 cli_cmd "instance show" "One instance: its status, address, node and size" \
   "${_tenant[@]}" --arg "name: The instance" "${_site[@]}" \
-  --detail "name:Name status state site address image vmid#:VM node cores# memory disk" \
+  --detail "name:Name status state site address image vmid#:VM node cores# memory disk console_user:Console_login" \
   --example "ctm instance show acme web1"
 cli_cmd "instance create" "Write a new instance into the tenant's file
 
 Into <env>/<tenant>/<site>.yml, everything else in it as it was. What ctm validate refuses is
-refused, over the quota too, and nothing is written. Nothing in the cluster: ctm apply." \
+refused, over the quota too, and nothing is written. Nothing in the cluster: ctm apply.
+With --console-user and the hash of a password it can be logged in to at its console (ctm instance
+terminal), which works with no network in it: that user takes the place of the image's own, for
+the tenant's ssh keys too. For a new one alone. ssh takes no password, as without it. The file
+then holds the hash, and is yours alone to read (0600)." \
   "${_tenant[@]}" --arg "name: The instance: 1 to 20 lower-case letters, digits and dashes" "${_site[@]}" \
   --opt "--image IMAGE: One the site offers (ctm image list), its date left out or not" \
   --opt "--cores N: How many" \
   --opt "--memory SIZE: 512M, 2G" \
   --opt "--disk SIZE: 10G" \
+  --opt "--console-user USER: Who may log in at its console, with a password (not root)" \
+  --opt "--console-password-hash HASH: That password's sha512-crypt hash: openssl passwd -6" \
+  --sensitive console-password-hash \
   --example "ctm instance new acme web1 --image debian-13 --cores 1 --memory 1G --disk 9G"
 cli_cmd "instance remove" "Take an instance out of the tenant's file
 
@@ -194,6 +201,16 @@ this fails and says so. One that does not run is not started: ctm instance up." 
   --opt "-n --dry-run: Say what would be done; change nothing" \
   "${_tenant[@]}" --arg "name: The instance" "${_site[@]}" \
   --example "ctm instance restart acme web1"
+cli_cmd "instance terminal" "An instance's serial console, as at its keyboard
+
+For when ssh does not reach it: it needs no network in the instance, which has to run. Ctrl-]
+leaves. It asks for a login, which is one with --console-user's when it was made; without that
+nobody has a password there. It takes no lock: an apply goes on beside it. A program has it by ctm's
+door, or with --json: a JSON object a line, each way (ctm help door)." --grant terminal --host --result records \
+  "${_tenant[@]}" --arg "name: The instance" "${_site[@]}" \
+  --opt "--cols N: With --json, how wide it is shown (default 80)" \
+  --opt "--rows N: With --json, how high (default 24)" \
+  --example "ctm instance terminal acme web1"
 cli_group image "The images a site offers"
 cli_cmd "image list" "The images a site offers
 
@@ -248,6 +265,9 @@ topic_files() {
   networks: {default: {}}     # optional; {dns: [9.9.9.9]} for its resolvers
   instances:
     web1: {image: debian-13, cores: 1, memory: 512M, disk: 10G}
+    db1:
+      {image: debian-13, cores: 1, memory: 512M, disk: 10G,
+       console: {user: rob, password_hash: "$6$..."}}       # optional
   quota: {instances: 4, cores: 8, memory: 8G, disk: 80G}    # optional
 
 The quota holds at each site by itself: what is at one does not count at
@@ -260,6 +280,13 @@ state: stopped written by hand is the next apply's, which cuts its power.
 
 image: one the site offers, or its name without the date: the newest then. A
 newer one later does not rebuild what runs; another name does.
+
+console: who may log in at the instance's console, with a password, and with the
+tenant's ssh keys too, in the place of the image's own user. The hash is
+sha512-crypt's (openssl passwd -6). A file with one is yours alone to read
+(0600) when ctm writes it; keep it out of a repository others read. It is for an
+instance being made: written later, the next apply cuts its power and starts it
+again, and its old user stays inside.
 
 The numbers, for number 1 at a site whose range is 10.43.0.0/16:
 
@@ -277,8 +304,10 @@ refuses every other, with nothing run:
 
   ctm.tenant.list, show, create, update, plan, apply, test
   ctm.instance.list, show, create, remove, down, up, restart
+  ctm.instance.terminal              a stream, below
   ctm.image.list
   rpc.discover, anfs.version.show    what a client asks first; ctm's part alone
+                                     (discover takes method: one of these)
 
 It asks nobody who they are: whoever can open the socket acts as you, on every
 tenant. It is yours alone (0600), and answers no other host. From one of yours:
@@ -313,6 +342,23 @@ not written).
 
 An apply goes on when its caller goes away: ctm.tenant.show then says
 applying, and at its end ok or failed.
+
+A new instance's console_password_hash is the hash, made by who asks: the
+password itself is never sent. It is not in what a failure says.
+
+ctm.instance.terminal {tenant, name, site, cols, rows} is an instance's console.
+It takes a connection of its own. Answered {"open": true}, the connection is the
+terminal's to its end, an object a line, bytes in base64:
+
+  to ctm     {"in": "<base64>"}        typed
+             {"size": [cols, rows]}
+  from ctm   {"out": "<base64>"}       shown
+             {"end": "<why>"}          over, and it closes
+
+It ends when either side closes, and after 15 minutes with nothing typed. 8 are
+open at once (-32003). Its failures have field name and code stopped, pending,
+unknown or removed. anfs's log has which, for which process, and how long; never what
+was typed or shown.
 TOPIC
 }
 
@@ -602,6 +648,9 @@ cli_validate_tenant() {
   done
 }
 
+# The cim whose ctm-vms role may open a console
+CTM_CONSOLE_CIM=0.17.5
+
 # --- Instances and images ----------------------------------------------------------------------
 
 # The guests in the tenant's pool now, <VM ID> TAB ok TAB <status> <node> a line, from the last
@@ -614,11 +663,11 @@ _live() {
 
 # The instances of the file at SITE, as rows
 _instance_rows() {
-  local f doc err live="" asked=true vmid name status state node cores image memory disk
+  local f doc err live="" asked=true vmid name status state node cores image memory disk user
   local -A now=() here=()
   ctm_yaml "$DIR/$SITE.yml" || anfs_die_next "ctm validate $REF" "$(anfs_display "$DIR/$SITE.yml") does not read: $REPLY"
   doc="$(US=$'\x1f' yq -p=json -oy -r '.instances // {} | to_entries | .[]
-    | [.key, .value.image // "", .value.cores // "", .value.memory // "", .value.disk // "", .value.state // "running"] | map(tostring) | join(strenv(US))' <<< "$REPLY" 2>/dev/null)" \
+    | [.key, .value.image // "", .value.cores // "", .value.memory // "", .value.disk // "", .value.state // "running", (.value.console | select(tag == "!!map") | .user) // ""] | map(tostring) | join(strenv(US))' <<< "$REPLY" 2>/dev/null)" \
     || anfs_die_next "ctm validate $REF" "the instances in $(anfs_display "$DIR/$SITE.yml") do not read"
   ctm_made
   err="$(mktemp)"
@@ -636,11 +685,11 @@ _instance_rows() {
   for name in "${!VM[@]}"; do [[ -n "${here[$name]:-}" ]] || printf '%s\n' "$name"; done | sort > "$err"
   while IFS= read -r name; do
     doc+=$'\n'"$(N="$name" US=$'\x1f' yq -p=json -oy -r '(.instances[strenv(N)] // {}) as $i
-      | [strenv(N), $i.image_name // "", $i.cores // "", ($i.memory // "" | tostring | sub("(.)$", "${1}M")), ($i.disk // "" | tostring | sub("(.)$", "${1}G")), "removed"]
+      | [strenv(N), $i.image_name // "", $i.cores // "", ($i.memory // "" | tostring | sub("(.)$", "${1}M")), ($i.disk // "" | tostring | sub("(.)$", "${1}G")), "removed", $i.console_user // ""]
       | map(tostring) | join(strenv(US))' <<< "$MODEL")"
   done < "$err"
   rm -f "$err"
-  while IFS=$'\x1f' read -r name image cores memory disk state; do
+  while IFS=$'\x1f' read -r name image cores memory disk state user; do
     [[ -n "$name" ]] || continue
     vmid="${VM[$name]:-}" node=""
     if [[ -z "$vmid" ]]; then status=pending
@@ -653,7 +702,7 @@ _instance_rows() {
     # out of the file and gone
     [[ "$state" != removed || "$status" != pending ]] || continue
     [[ "$cores" =~ ^[0-9]+$ ]] || cores=""
-    anfs_row "$name" "$status" "$state" "$SITE" "${ADDRESS[$name]:-}" "$image" "$vmid" "$node" "$cores" "$memory" "$disk"
+    anfs_row "$name" "$status" "$state" "$SITE" "${ADDRESS[$name]:-}" "$image" "$vmid" "$node" "$cores" "$memory" "$disk" "$user"
   done <<< "$doc"
 }
 
@@ -672,7 +721,7 @@ cmd_instance_show() {
   row="$(awk -F"$ANFS_US" -v n="$2" '$1 == n' <<< "$rows")"
   [[ -n "$row" ]] || cli_field_err --exit 1 --next "ctm instance list $REF" name unknown "$REF has no instance $2 at $SITE"
   IFS=$'\x1f' read -ra v <<< "$row"
-  for k in name status state site address image vmid node cores memory disk; do
+  for k in name status state site address image vmid node cores memory disk console_user; do
     anfs_field "$k" "${v[0]:-}"
     v=("${v[@]:1}")
   done
@@ -692,12 +741,19 @@ cmd_instance_create() {
       cores) [[ "$v" =~ ^[1-9][0-9]{0,4}$ ]] || cli_field_err cores invalid "$v is not a number of cores" ;;
     esac
   done
+  # neither is ever quoted: the one may be written in the other's place, or the password itself
+  for k in user password-hash; do
+    [[ -z "${CLI_OPT[console-user]+set}${CLI_OPT[console-password-hash]+set}" || -n "${CLI_OPT[console-$k]:-}" ]] \
+      || cli_field_err "console_${k//-/_}" required "a login at the console is a user and the hash of a password: --console-$k"
+  done
   ctm_lock
   f="$(realpath "$DIR/$SITE.yml")"
   ctm_request; ctm_model check
   ctm_refuse "$REF, as its files are"
   new="$(I="${CLI_OPT[image]}" M="${CLI_OPT[memory]}" D="${CLI_OPT[disk]}" C="${CLI_OPT[cores]}" \
-    yq -n -o=json -I=0 '{"image": strenv(I), "cores": (strenv(C) | to_number), "memory": strenv(M), "disk": strenv(D)}')"
+    U="${CLI_OPT[console-user]:-}" H="${CLI_OPT[console-password-hash]:-}" \
+    yq -n -o=json -I=0 '{"image": strenv(I), "cores": (strenv(C) | to_number), "memory": strenv(M), "disk": strenv(D)}
+      | (select(strenv(U) != "") | .console) = {"user": strenv(U), "password_hash": strenv(H)}')"
   export S="$SITE" N="$name" E="$new"
   [[ "$(yq -p=json -oy '(.sites[strenv(S)].instances // {}) | has(strenv(N))' <<< "$REQUEST")" == false ]] \
     || cli_field_err --exit 73 name taken "$REF has an instance $name at $SITE already"
@@ -711,6 +767,8 @@ cmd_instance_create() {
     [[ -n "$file" ]] || continue
     if [[ "$what" == "instances.$name."* ]]; then
       k="${what#"instances.$name."}"
+      # its two values have a param each
+      [[ "$k" != console.* ]] || { k="${k#console.}"; cli_field_err "console_${k%%:*}" invalid "${k#*: }"; }
       cli_field_err "${k%%[!a-z]*}" invalid "${what#"instances.$name."}"
     fi
     [[ "$rule" == quota ]] || continue
@@ -733,15 +791,20 @@ cmd_instance_create() {
 # instance has to be in it. Usage: _instance_held <tenant> <name>
 _instance_held() {
   ctm_ref_die "$1"; ctm_site; ctm_lock
+  _instance_there "$2"
+}
+
+# The same with no lock taken, REF and SITE known. Usage: _instance_there <name>
+_instance_there() {
   FILE="$(realpath "$DIR/$SITE.yml")"
   ctm_yaml "$FILE" || anfs_die_next "ctm validate $REF" "$(anfs_display "$FILE") does not read: $REPLY"
   DOC="$REPLY"
   ctm_made
-  export N="$2"
+  export N="$1"
   [[ "$(yq -p=json -oy '.instances // {} | has(strenv(N))' <<< "$DOC" 2>/dev/null)" != true ]] || return 0
-  [[ -z "${VM[$2]:-}" ]] \
-    || cli_field_err --exit 1 --next "ctm plan $REF" name removed "$2 is out of $REF's file at $SITE already: ctm apply destroys it"
-  cli_field_err --exit 1 --next "ctm instance list $REF" name unknown "$REF has no instance $2 at $SITE"
+  [[ -z "${VM[$1]:-}" ]] \
+    || cli_field_err --exit 1 --next "ctm plan $REF" name removed "$1 is out of $REF's file at $SITE already: ctm apply destroys it"
+  cli_field_err --exit 1 --next "ctm instance list $REF" name unknown "$REF has no instance $1 at $SITE"
 }
 
 cmd_instance_remove() {
@@ -787,9 +850,7 @@ _power() {
   anfs_dry_run || ctm_outlive
   _instance_held "$1" "$2"
   [[ -n "${VM[$name]:-}" ]] || _power_pending
-  # the VM ID is ctm's record's: whose it is, is worked out as for a plan
-  ctm_own "$(V="${VM[$name]}" P="$(ctm_m .pool)" yq -n -o=json -I=0 '{"resource_changes": [{"type": "proxmox_virtual_environment_vm",
-    "change": {"actions": ["update"], "before": {"vm_id": (strenv(V) | to_number), "pool_id": strenv(P)}, "after": null}}]}')" "$name"
+  _instance_own "$name"
   export W="$want"
   had="$(yq -p=json -oy -r '.instances[strenv(N)].state // "running"' <<< "$DOC")" fp="$(ctm_fp)"
   if [[ "$had" != "$want" ]]; then
@@ -832,6 +893,12 @@ _power() {
   anfs_changes_end "$REF at $SITE: $name is $code"
 }
 
+# The VM ID is ctm's record's: whose it is, is worked out as for a plan. Usage: _instance_own <name>
+_instance_own() {
+  ctm_own "$(V="${VM[$1]}" P="$(ctm_m .pool)" yq -n -o=json -I=0 '{"resource_changes": [{"type": "proxmox_virtual_environment_vm",
+    "change": {"actions": ["update"], "before": {"vm_id": (strenv(V) | to_number), "pool_id": strenv(P)}, "after": null}}]}')" "$1"
+}
+
 _power_pending() {
   cli_field_err --exit 1 --next "ctm plan $REF" name pending "$N is not made yet: ctm apply makes it; nothing is done"
 }
@@ -839,6 +906,45 @@ _power_pending() {
 cmd_instance_down() { _power "$1" "$2" "$(${CLI_OPT[force]:-false} && echo force || echo down)"; }
 cmd_instance_up() { _power "$1" "$2" up; }
 cmd_instance_restart() { _power "$1" "$2" restart; }
+
+# An instance's console, here or, with --json, as lines for a program (sh/terminal.py). No lock is
+# taken, and the log says which and for whom, never what passed
+cmd_instance_terminal() {
+  local name="$2" how=person k ask err rc=0 at said code what by="${_CTM_TERMINAL_BY:-$(id -un), at a terminal}"
+  if anfs_json_lines; then how=lines
+  elif [[ ! -t 0 || ! -t 1 ]]; then
+    anfs_fail 77 "a console is shown on a terminal: a program asks ctm's door for it (ctm help door), or takes --json"
+  fi
+  for k in cols rows; do
+    [[ "${CLI_OPT[$k]:-80}" =~ ^[1-9][0-9]{0,2}$ ]] || cli_field_err "$k" invalid "--$k: 1 to 999"
+  done
+  ctm_ref_die "$1"; ctm_site
+  _instance_there "$name"
+  [[ -n "${VM[$name]:-}" ]] || _power_pending
+  _instance_own "$name"
+  ctm_way_in 20
+  ask="$(M="$MODEL" T="$TOKEN_FILE" V="${VM[$name]}" C="${CLI_OPT[cols]:-80}" R="${CLI_OPT[rows]:-24}" yq -n -o=json -I=0 '(strenv(M) | from_json) as $m
+    | {"endpoint": $m.endpoint, "insecure": $m.insecure, "token_file": strenv(T), "pool": $m.pool, "vmid": (strenv(V) | to_number),
+      "cols": (strenv(C) | to_number), "rows": (strenv(R) | to_number)}')"
+  what="the console of $REF's $name at $SITE (VM ${VM[$name]})"
+  _anfs_log info "$what: asked for by $by"
+  err="$(mktemp)" at="$EPOCHSECONDS"
+  python3 -IB "$ANFS_CTM_LIB_HOME/sh/terminal.py" "$how" 3<<< "$ask" 2> "$err" || rc=$?
+  said="$(tail -n 1 "$err")"; rm -f "$err"
+  read -r code said <<< "$said"
+  if (( rc == 0 )); then
+    _anfs_log info "$what: open $(printf '%(%Y-%m-%dT%H:%M:%S%z)T' "$at") to now, $((EPOCHSECONDS - at)) s, for $by; closed: $said"
+    return 0
+  fi
+  (( rc == 1 )) || anfs_die "the cluster could not be asked: $code $said"
+  case "$code" in
+    pending) _power_pending ;;
+    stopped) cli_field_err --exit 1 --next "ctm instance up $REF $name" name stopped "$name does not run: it has no console" ;;
+    right) anfs_die_next "cim cluster apply  # with cim $CTM_CONSOLE_CIM, on the site's host" \
+      "$SITE's Proxmox lets ctm open no console: its role ctm-vms has no VM.Console, which cim $CTM_CONSOLE_CIM's cim cluster apply gives it${said:+ (Proxmox: $said)}" ;;
+    *) anfs_die "$name's console did not open: $said" ;;
+  esac
+}
 
 cmd_image_list() {
   SITE="${CLI_OPT[site]:-}"
@@ -882,7 +988,7 @@ _door_py() { python3 -IB "$ANFS_CTM_LIB_HOME/sh/door.py" "$@"; }
 # what the service runs
 cmd___door() {
   _door
-  exec python3 -IB "$ANFS_CTM_LIB_HOME/sh/door.py" open "$SOCKET"
+  exec python3 -IB "$ANFS_CTM_LIB_HOME/sh/door.py" open "$SOCKET" "$(readlink -f "${BASH_SOURCE[0]}")"
 }
 
 cmd_door_status() {

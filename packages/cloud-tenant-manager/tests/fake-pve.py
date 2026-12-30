@@ -12,9 +12,19 @@ line per call: <method> <path> <status>.
 A guest may be given what makes it hard to shut down: "deaf": true (its power button does nothing),
 "locked": true (Proxmox's task fails), "stays": true (it does not come back from a reboot); and the state "drop": after | with (no answer from the next
 call that changes a guest's power on, that call done; with: nothing answers after it either).
+
+A guest's console: termproxy gives a port and a ticket, once, and the websocket there is a stand-in
+for a login: it says "login: ", gives back what is typed in capitals, and does as these say: "size"
+(the last size it was told), "flood" (300 000 bytes at once), "logout" (it closes). The state
+"console" changes it: "none" (the token has no VM.Console), "deny" (the ticket is not taken), "mute"
+(no answer to the ticket's line). calls.log has a WS line when one opens, is pinged and closes.
+What Proxmox encodes in a ticket is in this one too: / + = and :.
 """
+import base64
 import fcntl
+import hashlib
 import json
+import os
 import re
 import ssl
 import sys
@@ -23,6 +33,7 @@ from urllib.parse import parse_qs, parse_qsl, unquote, urlsplit
 
 STATE, CALLS, CERT, KEY, PORT = sys.argv[1:6]
 TOKEN = "PVEAPIToken=ctm@pve!ctm=11111111-2222-3333-4444-555555555555"
+TICKETS = {}
 ZONE, STORAGE, IMAGES = "tenants", "local-zfs", "nas-images"
 
 
@@ -52,6 +63,8 @@ class H(BaseHTTPRequestHandler):
         self.wfile.write(out)
 
     def handle_any(self):
+        if self.headers.get("Upgrade"):
+            return self.websocket()
         u = urlsplit(self.path)
         path = unquote(u.path.removeprefix("/api2/json"))
         query = {k: v[0] for k, v in parse_qs(u.query).items()}
@@ -84,6 +97,91 @@ class H(BaseHTTPRequestHandler):
             self.close_connection = True
             return
         self.reply(code, body)
+
+    def websocket(self):
+        """GET /nodes/{node}/qemu/{vmid}/vncwebsocket, and the login behind it."""
+        self.close_connection = True
+        u = urlsplit(self.path)
+        q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        x = re.fullmatch(r"/api2/json/nodes/([^/]+)/qemu/(\d+)/vncwebsocket", u.path)
+        s = json.load(open(STATE))
+        ticket = TICKETS.pop(q.get("port"), None)
+        ok = (x and self.headers.get("Authorization") == TOKEN and self.headers.get("Sec-WebSocket-Protocol") == "binary"
+              and ticket == (x[2], q.get("vncticket")) and s.get("console") not in ("none", "deny"))
+        with open(CALLS, "a") as c:
+            c.write(f"GET {u.path.removeprefix('/api2/json')} {101 if ok else 401}\n")
+        if not ok:
+            return self.reply(401, {"data": None, "message": "permission denied - invalid PVEVNC ticket"})
+        accept = hashlib.sha1((self.headers["Sec-WebSocket-Key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()
+        self.wfile.write(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: upgrade\r\n"
+                          f"Sec-WebSocket-Accept: {base64.b64encode(accept).decode()}\r\nSec-WebSocket-Protocol: binary\r\n\r\n").encode())
+        try:
+            said = self.guest(x[2], ticket[1], s.get("console"))
+        except (OSError, ConnectionError, ValueError) as e:
+            said = type(e).__name__
+        with open(CALLS, "a") as c:
+            c.write(f"WS {x[2]} closed: {said}\n")
+
+    def frame(self, data, kind=2):
+        n = len(data)
+        size = bytes([n]) if n < 126 else b"\x7e" + n.to_bytes(2, "big") if n < 65536 else b"\x7f" + n.to_bytes(8, "big")
+        self.wfile.write(bytes([128 | kind]) + size + data)
+
+    def heard(self):
+        a, b = self.need(2)
+        if not b & 128 or a != 130 or b & 127 == 127:
+            raise ValueError("not a frame Proxmox takes")
+        n = b & 127 if b & 127 < 126 else int.from_bytes(self.need(2), "big")
+        mask = self.need(4)
+        return bytes(c ^ mask[i % 4] for i, c in enumerate(self.need(n)))
+
+    def need(self, n):
+        got = self.rfile.read(n)
+        if len(got) < n:
+            raise EOFError
+        return got
+
+    def guest(self, vmid, ticket, how):
+        try:
+            if self.heard() != f"ctm@pve!ctm:{ticket}\n".encode():
+                return "another's ticket"
+            if how == "mute":
+                self.frame(b"", 8)
+                return "mute"
+            with open(CALLS, "a") as c:
+                c.write(f"WS {vmid} open\n")
+            # the first of what is shown may come with it
+            self.frame(b"OK\r\n")
+            self.frame(b"login: ")
+            size, raw, typed = "", b"", b""
+            while True:
+                raw += self.heard()
+                while raw:
+                    if raw[:1] == b"2":
+                        raw = raw[1:]
+                        with open(CALLS, "a") as c:
+                            c.write(f"WS {vmid} ping\n")
+                    elif m := re.match(rb"1:(\d+):(\d+):", raw):
+                        raw, size = raw[m.end():], f"{int(m[1])}x{int(m[2])}"
+                    elif m := re.match(rb"0:(\d+):", raw):
+                        n = m.end() + int(m[1])
+                        if len(raw) < n:
+                            break
+                        data, raw = raw[m.end():n], raw[n:]
+                        self.frame(data.upper())
+                        typed = (typed + data)[-64:]
+                        if typed.endswith(b"size\r"):
+                            self.frame(size.encode() + b"\r\n")
+                        elif typed.endswith(b"flood\r"):
+                            self.frame(b"x" * 300000 + b"\r\n")
+                        elif typed.endswith(b"logout\r"):
+                            self.frame(b"bye\r\n")
+                            self.frame(b"\x03\xe8", 8)
+                            return "logout"
+                    else:
+                        return "not a message of a terminal's"
+        except EOFError:
+            return "gone"
 
     do_GET = do_POST = do_PUT = do_DELETE = handle_any
 
@@ -227,7 +325,8 @@ class H(BaseHTTPRequestHandler):
             if v["node"] != x[1]:
                 raise No(500, f"Configuration file 'nodes/{x[1]}/qemu-server/{x[2]}.conf' does not exist")
             if how == "GET" and rest == "/config":
-                return v["config"]
+                # a password's hash is not given back
+                return {**v["config"], **({"cipassword": "**********"} if "cipassword" in v["config"] else {})}
             if how in ("PUT", "POST") and rest == "/config":
                 for k in d.pop("delete", "").split(","):
                     v["config"].pop(k, None)
@@ -251,6 +350,15 @@ class H(BaseHTTPRequestHandler):
                     v["status"] = "running" if kind == "start" or kind == "reboot" and not v.get("stays") else "stopped"
                     v.setdefault("did", []).append(kind)
                 return self.task(x[1], "qm" + kind, x[2])
+            if how == "POST" and rest == "/termproxy":
+                may(s.get("console") != "none", f"/vms/{x[2]}, VM.Console")
+                if d != {"serial": "serial0"}:
+                    raise No(400, "Parameter verification failed.")
+                if "serial0" not in v["config"] and "name" not in v["config"]:
+                    raise No(500, "unable to find a serial interface")
+                port, ticket = str(5900 + len(TICKETS)), f"PVEVNC:{os.urandom(4).hex().upper()}::a/b+c{base64.b64encode(os.urandom(31)).decode()}"
+                TICKETS[port] = (x[2], ticket)
+                return {"user": "ctm@pve!ctm", "ticket": ticket, "port": port, "upid": self.task(x[1], "vncproxy", x[2])}
             if how == "PUT" and rest == "/cloudinit":  # its drive made again: VM.Config.Cloudinit
                 v.setdefault("did", []).append("cloudinit")
                 return None

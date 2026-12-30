@@ -183,8 +183,12 @@ ctm_prepare() {
 # A file of the tenant's as edited, put in its place, when it says what was checked and nothing else.
 # Usage: ctm_file_put <file> <its new text> <what it is to say, JSON> <what to do by hand instead>
 ctm_file_put() {
+  local mode
   ctm_file_says "$@"
-  anfs_write_atomic "$1" "$2"$'\n' "$(stat -c %a "$1")" || return 1
+  mode="$(stat -c %a "$1")"
+  # the hash of a password is its owner's alone to read
+  [[ "$2" != *password_hash* ]] || mode=600
+  anfs_write_atomic "$1" "$2"$'\n' "$mode" || return 1
 }
 
 ctm_file_says() {

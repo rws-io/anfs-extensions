@@ -119,7 +119,7 @@ Y
   # never applied: the cluster is not asked
   [ ! -s "$T/calls" ]
   "$CTM" apply acme -y
-  is '.[0] | @json' '{"name":"web1","status":"running","state":"running","site":"lab","address":"10.43.1.11","image":"debian-13","vmid":4300101,"node":"pve3","cores":1,"memory":"512M","disk":"10G"}'
+  is '.[0] | @json' '{"name":"web1","status":"running","state":"running","site":"lab","address":"10.43.1.11","image":"debian-13","vmid":4300101,"node":"pve3","cores":1,"memory":"512M","disk":"10G","console_user":null}'
   pve_set '.vms["4300101"].status = "stopped" | .vms["4300101"].node = "pve1"'
   is '.[0] | .status + " " + .node' "stopped pve1"
   "$CTM" instance create acme web2 --image debian-13 --cores 1 --memory 512M --disk 10G
