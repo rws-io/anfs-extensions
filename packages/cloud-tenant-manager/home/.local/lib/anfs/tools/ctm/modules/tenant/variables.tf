@@ -27,6 +27,7 @@ variable "tenant" {
       image_name = string # as the tenant's file names it
       address    = string # 10.43.1.11/24
       mac        = string
+      running    = optional(bool, true) # false: shut down, and left so when its node boots
     }))
   })
 

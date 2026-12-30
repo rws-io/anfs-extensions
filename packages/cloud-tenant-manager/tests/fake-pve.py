@@ -8,6 +8,10 @@ It answers what ctm's rights allow (cim's tenants.py) and 403s everything else, 
 needs a right ctm lacks fails here as it would there. Its idea of the rights is read from
 Proxmox's API documentation, not from a cluster: what it accepts is not proof. calls.log has a
 line per call: <method> <path> <status>.
+
+A guest may be given what makes it hard to shut down: "deaf": true (its power button does nothing),
+"locked": true (Proxmox's task fails); and the state "drop": after | with (no answer from the next
+call that changes a guest's power on, that call done; with: nothing answers after it either).
 """
 import fcntl
 import json
@@ -54,14 +58,19 @@ class H(BaseHTTPRequestHandler):
         n = int(self.headers.get("Content-Length") or 0)
         raw = self.rfile.read(n).decode()
         form = json.loads(raw) if raw.startswith("{") else dict(parse_qsl(raw, keep_blank_values=True))
-        code = 200
+        code, drop = 200, False
         with open(STATE, "r+") as f:
             fcntl.flock(f, fcntl.LOCK_EX)
             s = json.load(f)
             try:
                 if self.headers.get("Authorization") != TOKEN:
                     raise No(401, "no ticket")
+                if s.get("dropped"):
+                    self.close_connection = True
+                    return
                 data = self.answer(s, self.command, path, query, form)
+                if self.command == "POST" and "/status/" in path and "drop" in s:
+                    drop, s["dropped"] = True, s.pop("drop") == "with"
                 body = {"data": data}
                 if self.command != "GET":
                     f.seek(0)
@@ -71,6 +80,9 @@ class H(BaseHTTPRequestHandler):
                 code, body = e.code, {"data": None, "message": str(e)}
         with open(CALLS, "a") as c:
             c.write(f"{self.command} {path} {code}\n")
+        if drop:
+            self.close_connection = True
+            return
         self.reply(code, body)
 
     do_GET = do_POST = do_PUT = do_DELETE = handle_any
@@ -160,8 +172,16 @@ class H(BaseHTTPRequestHandler):
         x = re.fullmatch(r"/nodes/([^/]+)/tasks/(UPID:[^/]+)/(status|log)", path)
         if x and how == "GET":
             may(x[2].endswith("ctm@pve!ctm:"), "/nodes, Sys.Audit")
+            # a task that ended badly says why in its id here (a real one's has no such thing)
+            i = x[2].split(":")[6]
+            v, kind = s["vms"].get(i) or {}, x[2].split(":")[5]
+            how = "OK"
+            if v.get("locked"):
+                how = f"can't lock file '/var/lock/qemu-server/lock-{i}.conf' - got timeout"
+            elif v.get("deaf") and kind in ("qmshutdown", "qmreboot"):
+                how = "VM quit/powerdown failed - got timeout"
             return [{"n": 1, "t": "TASK OK"}] if x[3] == "log" else {
-                "status": "stopped", "exitstatus": "OK", "upid": x[2], "node": x[1], "user": "ctm@pve", "tokenid": "ctm",
+                "status": "stopped", "exitstatus": how, "upid": x[2], "node": x[1], "user": "ctm@pve", "tokenid": "ctm",
                 "type": "x", "id": "", "pid": 1, "pstart": 1, "starttime": 1}
 
         # guests: what is in ctm's pools, and no other
@@ -216,8 +236,24 @@ class H(BaseHTTPRequestHandler):
             if how == "GET" and rest == "/status/current":
                 return {"status": v["status"], "vmid": int(x[2]), "qmpstatus": v["status"], "name": v["config"].get("name"), "ha": {"managed": 0}}
             if how == "POST" and rest in ("/status/start", "/status/stop", "/status/shutdown", "/status/reboot"):
-                v["status"] = "running" if rest.endswith(("start", "reboot")) else "stopped"
-                return self.task(x[1], "qm" + rest.rsplit("/", 1)[1], x[2])
+                # VM.PowerMgmt; what each takes, by its schema: any other is a 400, and skiplock is root's
+                kind = rest.rsplit("/", 1)[1]
+                may("skiplock" not in d, "only root may use this option")
+                for k in d:
+                    if k not in {"start": ("timeout",), "stop": ("timeout", "keepActive", "overrule-shutdown"),
+                                 "shutdown": ("timeout", "forceStop", "keepActive"), "reboot": ("timeout",)}[kind]:
+                        raise No(400, f"Parameter verification failed. {k}: property is not defined in schema")
+                if kind == "start" and v["status"] == "running":
+                    raise No(500, f"VM {x[2]} already running")
+                if kind in ("reboot", "shutdown") and v["status"] != "running":
+                    raise No(500, f"VM {x[2]} not running")
+                if not v.get("locked") and not (v.get("deaf") and kind in ("shutdown", "reboot") and not int(d.get("forceStop", 0))):
+                    v["status"] = "running" if kind in ("start", "reboot") else "stopped"
+                    v.setdefault("did", []).append(kind)
+                return self.task(x[1], "qm" + kind, x[2])
+            if how == "PUT" and rest == "/cloudinit":  # its drive made again: VM.Config.Cloudinit
+                v.setdefault("did", []).append("cloudinit")
+                return None
             if how == "PUT" and rest == "/resize":
                 size = int(re.sub(r"\D", "", d["size"]))
                 size = size if d["size"].endswith("G") else size >> 30  # the provider gives bytes

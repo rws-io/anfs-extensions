@@ -29,6 +29,12 @@ if os.environ.get("FAKE_TOFU_FAIL") == what:
 P = "proxmox_"
 state_file = re.search(r'path = "(.*)"', open(f"{wd}/backend.hcl").read())[1]
 state = json.load(open(state_file)) if os.path.exists(state_file) and os.path.getsize(state_file) else {}
+if what == "plan":
+    # as a refresh finds them: what ctm did to them itself since, or somebody
+    there = json.load(open(os.environ["FAKE_PVE_STATE"]))["vms"]
+    for k, r in state.items():
+        if k.startswith("vm/") and (v := there.get(str(r[2]["vm_id"]))):
+            r[2]["started"], r[2]["on_boot"] = v["status"] == "running", bool(int(v["config"].get("onboot", 1)))
 
 
 def wanted():
@@ -43,7 +49,7 @@ def wanted():
         out[f"vm/{n}"] = (P + "virtual_environment_vm", n, {
             "vm_id": i["vm_id"], "name": i["vm_name"], "node_name": i["node"], "pool_id": t["pool"], "image_name": i["image_name"],
             "cpu": [{"cores": i["cores"]}], "memory": [{"dedicated": i["memory"]}], "disk": [{"size": i["disk"]}],
-            "address": i["address"], "bridge": t["vnet"], **({"drift": 1} if os.environ.get("FAKE_TOFU_DRIFT") else {})})
+            "address": i["address"], "bridge": t["vnet"], "started": i["running"], "on_boot": i["running"], **({"drift": 1} if os.environ.get("FAKE_TOFU_DRIFT") else {})})
     return out
 
 
@@ -78,8 +84,8 @@ def apply(plan):
             if gone:
                 c["vms"].pop(str(b["vm_id"]))
             if a:
-                c["vms"][str(a["vm_id"])] = {"node": a["node_name"], "pool": a["pool_id"], "status": "running", "disk": a["disk"][0]["size"], "config": {
-                    "name": a["name"], "cores": a["cpu"][0]["cores"], "memory": a["memory"][0]["dedicated"],
+                c["vms"][str(a["vm_id"])] = {"node": a["node_name"], "pool": a["pool_id"], "status": "running" if a["started"] else "stopped", "disk": a["disk"][0]["size"], "config": {
+                    "name": a["name"], "onboot": int(a["on_boot"]), "cores": a["cpu"][0]["cores"], "memory": a["memory"][0]["dedicated"],
                     "net0": f"virtio=02:00:00:00:00:00,bridge={a['bridge']},mtu=1", "ipconfig0": f"gw=x,ip={a['address']}"}}
         if a is None:
             state.pop(k)

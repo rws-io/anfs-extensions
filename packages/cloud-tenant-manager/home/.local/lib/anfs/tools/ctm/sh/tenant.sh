@@ -7,6 +7,7 @@
 #     terraform.tfstate   the only record of what exists (tofu.sh has the rest of the directory)
 #     numbers.json        {<instance>: nn}: an instance keeps its number, so its VM ID and address
 #     model.json          what the last apply was made from: what destroy takes down, files or not
+#                         (an instance it lost keeps its number, in numbers.json, until it is gone)
 #     record              <ok|failed|applying> <epoch> <fingerprint of the files> [<the apply's pid>]
 
 # A tenant from what was typed ([<env>/]<tenant>, or its directory), into REF ENV TENANT DIR
@@ -50,7 +51,7 @@ ctm_site() {
   mapfile -t sites < <(ctm_sites)
   SITE="${CLI_OPT[site]:-}"
   if [[ -n "$SITE" ]]; then
-    [[ " ${sites[*]} " == *" $SITE "* ]] || anfs_die "$REF has nothing at $SITE: no $(anfs_display "$DIR/$SITE.yml")"
+    [[ " ${sites[*]} " == *" $SITE "* ]] || cli_field_err --exit 1 site unknown "$REF has nothing at $SITE: no $(anfs_display "$DIR/$SITE.yml")"
   else
     (( ${#sites[@]} > 0 )) || anfs_die "$REF has no site's file: write $(anfs_display "$DIR")/<site>.yml"
     (( ${#sites[@]} == 1 )) || cli_field_err site required "$REF is at ${sites[*]}: say which, --site SITE"
@@ -179,17 +180,56 @@ ctm_prepare() {
   ctm_token
 }
 
+# A file of the tenant's as edited, put in its place, when it says what was checked and nothing else.
+# Usage: ctm_file_put <file> <its new text> <what it is to say, JSON> <what to do by hand instead>
+ctm_file_put() {
+  ctm_file_says "$@"
+  anfs_write_atomic "$1" "$2"$'\n' "$(stat -c %a "$1")" || return 1
+}
+
+ctm_file_says() {
+  [[ "$(yq -o=json -I=0 'sort_keys(..)' <<< "$2" 2>/dev/null)" == "$(yq -p=json -o=json -I=0 'sort_keys(..)' <<< "$3")" ]] \
+    || anfs_die "$(anfs_display "$1") could not be edited without changing more of it: $4 by hand"
+}
+
+# What the tenant has at SITE by ctm's records, made or half made, into MODEL (null: nothing was
+# applied) and VM and ADDRESS, by an instance's name. One that is out of the files, or that an
+# apply which failed left behind, is among them until an apply has removed it
+ctm_made() {
+  local d name vmid at
+  declare -gA VM=() ADDRESS=()
+  d="$(ctm_state_dir)" MODEL=null
+  [[ -f "$d/model.json" ]] || return 0
+  MODEL="$(cat "$d/model.json")"
+  while IFS=$'\t' read -r name vmid at; do
+    [[ -z "$name" ]] || VM[$name]="$vmid" ADDRESS[$name]="$at"
+  done < <(
+    # by its number, <site><tenant, 3 digits><nn> (model.py); then as the model has it
+    if [[ -s "$d/numbers.json" ]]; then
+      N="$(cat "$d/numbers.json")" yq -p=json -oy -r '(.cidr | split(".")) as $c | .number as $t | (strenv(N) | from_json) | to_entries | .[]
+        | [.key, $c[1], $t, .value] | @tsv' <<< "$MODEL" | awk -F'\t' '{ printf "%s\t%d%03d%02d\t10.%d.%d.%d\n", $1, $2, $3, $4, $2, $3, 10 + $4 }'
+    fi
+    ctm_m '.instances | to_entries | .[] | .key + "\t" + (.value.vm_id | tostring) + "\t" + (.value.address | sub("/.*", ""))')
+}
+
+# What the files, as REQUEST has them, say of an instance at SITE: running, stopped, removed (not
+# there). Usage: ctm_wanted <name>
+ctm_wanted() {
+  S="$SITE" N="$1" yq -p=json -oy -r '(.sites[strenv(S)].instances // {}) as $i | ($i | has(strenv(N))) as $h
+    | $i[strenv(N)].state // "running" | select($h) // "removed"' <<< "$REQUEST"
+}
+
 # A value of the model. Usage: ctm_m <yq path>
 ctm_m() { yq -p=json -oy -r "$1" <<< "$MODEL"; }
 
 # pve.py, its findings into FOUND (thing TAB ok|failed TAB detail); its status, 0 when all are ok.
-# Usage: ctm_pve <what> [<things a plan makes, by commas> [<VM IDs ctm made, by commas>]]
+# Usage: ctm_pve <what> [<things a plan makes, by commas> [<VM IDs ctm made, by commas> [<more of the request, JSON>]]]
 ctm_pve() {
   local what="$1" rc=0 err
   err="$(mktemp)"
-  FOUND="$(M="$MODEL" T="$TOKEN_FILE" C="${2:-}" MADE="${3:-}" yq -n -o=json -I=0 '(strenv(M) | from_json) as $m | {"endpoint": $m.endpoint,
+  FOUND="$(M="$MODEL" T="$TOKEN_FILE" C="${2:-}" MADE="${3:-}" MORE="${4:-"{}"}" yq -n -o=json -I=0 '(strenv(M) | from_json) as $m | {"endpoint": $m.endpoint,
       "insecure": $m.insecure, "token_file": strenv(T), "model": $m, "made": (strenv(MADE) | split(",") | map(select(. != "") | to_number)),
-      "create": (strenv(C) | split(",") | map(select(. != "")))}' \
+      "create": (strenv(C) | split(",") | map(select(. != "")))} * (strenv(MORE) | from_json)' \
     | python3 -IB "$ANFS_CTM_LIB_HOME/sh/pve.py" "$what" 2>"$err")" || rc=$?
   if (( rc > 1 )); then
     rc="$(tail -n 1 "$err")"; rm -f "$err"
@@ -251,6 +291,16 @@ ctm_number_keep() {
 
 # Usage: ctm_record <ok|failed|applying> <fingerprint>
 ctm_record() { anfs_write_atomic "$(ctm_state_dir)/record" "$1 $EPOCHSECONDS $2 $$"$'\n' 0600; }
+
+# The files say now what was done at once, by ctm instance down or up, or what no apply is needed
+# for: a last apply that was ok stays so. Usage: ctm_record_keep <the fingerprint before>
+ctm_record_keep() {
+  local f s at fp rest
+  f="$(ctm_state_dir)/record"
+  [[ -f "$f" ]] || return 0
+  read -r s at fp rest < "$f"
+  [[ "$s" != ok || "$fp" != "$1" ]] || anfs_write_atomic "$f" "ok $at $(ctm_fp) $rest"$'\n' 0600
+}
 
 # STATUS of the tenant at SITE, into REPLY, by the records alone
 ctm_status() {

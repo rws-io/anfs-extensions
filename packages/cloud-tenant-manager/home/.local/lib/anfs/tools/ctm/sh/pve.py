@@ -1,21 +1,30 @@
-"""What of a tenant is in Proxmox, read with ctm's own token. The standard library only. Changes
-nothing.
+"""What of a tenant is in Proxmox, read with ctm's own token, and an instance's power. The standard
+library only. Changes nothing but in power.
 
   pve.py taken < request.json   of what a plan would create, what is there already
   pve.py test  < request.json   what runs, against the tenant's files and its quota
   pve.py extra < request.json   what is in the tenant's pool and not ctm's (removal waits for it)
   pve.py left  < request.json   what of the tenant is still there
   pve.py live  < request.json   the guests in its pool, as they are now: <VM ID>, ok, <status> <node>
+  pve.py power < request.json   one guest of its pool shut down, started or restarted:
+                                <VM ID>, ok, <status> <asked, or same: it was so already> <more>
+                                <VM ID>, failed, <code> <why>: pending (not in the pool), stopped
+                                (a restart of one that does not run), unresponsive (the guest did
+                                not react to its power button), refused (Proxmox did not do it),
+                                unknown (it was asked, and what came of it could not be)
 
-The request (sh/pve.sh): {endpoint, insecure, token_file, model, create: [<address>...]}. The token
+The request (tenant.sh): {endpoint, insecure, token_file, model, create: [<address>...]}, and for
+power: vmid, how (down, force, up, restart), wait (the seconds a guest has to shut down). The token
 is read from its file here, and is never in an argument, the output or an error.
 
 A line per finding on stdout: <thing> TAB ok|failed TAB <detail>. Exit 0 when every one is ok, 1
 when one is not, 2 when the cluster could not be asked.
 """
 import json
+import re
 import ssl
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -42,14 +51,23 @@ class Api:
             raise No(f"ctm's token does not read: {r['token_file']}: {e.strerror}") from None
 
     def get(self, path):
-        req = urllib.request.Request(self.base + path, headers={"Authorization": f"PVEAPIToken={self.token}"})
+        return self.call("GET", path)
+
+    def call(self, how, path, form=None):
+        req = urllib.request.Request(self.base + path, headers={"Authorization": f"PVEAPIToken={self.token}"}, method=how,
+                                     data=None if form is None else urllib.parse.urlencode(form).encode())
         try:
             with urllib.request.urlopen(req, timeout=self.wait, context=self.ctx) as a:
                 return json.load(a).get("data")
         except urllib.error.HTTPError as e:
-            raise No(f"GET {path}: {e.code}", e.code) from None
+            raise No(f"{how} {path}: {e.code}" + (f" {words(e.reason)}" if how != "GET" else ""), e.code) from None
         except (OSError, ValueError) as e:
             raise No(f"{self.base} does not answer ({getattr(e, 'reason', None) or type(e).__name__})") from None
+
+
+def words(v):
+    """Proxmox's own words, on one line of ours."""
+    return re.sub(r"\s+", " ", str(v)).strip()
 
 
 def pool(api, name):
@@ -132,8 +150,9 @@ def network(api, m):
 
 def instance(api, m, i, v):
     wrong = []
-    if v.get("status") != "running":
-        wrong.append(f"{v.get('status')}, not running")
+    want = "running" if i["running"] else "stopped"
+    if v.get("status") != want:
+        wrong.append(f"{v.get('status')}, not {want}")
     c = api.get(f"/nodes/{v['node']}/qemu/{v['vmid']}/config") or {}
     for what, has, want in (("cores", str(c.get("cores")), str(i["cores"])),
                             ("memory", options(f"current={c.get('memory')}").get("current"), str(i["memory"])),
@@ -173,13 +192,86 @@ def live(api, r):
         yield v["vmid"], True, f"{v.get('status')} {v.get('node')}"
 
 
+def until(api, at, status, wait):
+    """The guest's status, once it is this one or the seconds are over."""
+    end = time.monotonic() + wait
+    while (now := (api.get(f"{at}/status/current") or {}).get("status")) != status and time.monotonic() < end:
+        time.sleep(0.5)
+    return now
+
+
+def task(api, node, upid, wait):
+    """How a task of Proxmox's ended, in its words; None: well. It may outlast the wait."""
+    end = time.monotonic() + wait
+    while time.monotonic() < end:
+        t = api.get(f"/nodes/{node}/tasks/{urllib.parse.quote(str(upid), safe='')}/status") or {}
+        if t.get("status") == "stopped":
+            said = words(t.get("exitstatus"))
+            return None if said == "OK" or said.startswith("WARNINGS") else said
+        time.sleep(0.5)
+    return "its task has not ended"
+
+
+def power(api, r):
+    vmid, how, wait = r["vmid"], r["how"], r["wait"]
+    # the tenant's own pool and nothing else is looked in
+    v = next((v for v in pool(api, r["model"]["pool"]) or [] if v["vmid"] == vmid and v["type"] == "qemu"), None)
+    if v is None:
+        yield vmid, False, f"pending VM {vmid} is not in {r['model']['pool']}"
+        return
+    did, node, at, is_ = "same", v["node"], f"/nodes/{v['node']}/qemu/{vmid}", v.get("status")
+    want = "stopped" if how in ("down", "force") else "running"
+    if is_ not in ("running", "stopped"):
+        yield vmid, False, f"refused its status is {is_}: does {node} answer?"
+        return
+    if how == "restart" and is_ == "stopped":
+        yield vmid, False, "stopped it does not run"
+        return
+    if how == "restart" or is_ != want:
+        # no forceStop: a guest that does not react is left running, and that is said
+        call, form, most = {"down": ("shutdown", {"timeout": wait}, wait), "force": ("stop", {}, 30),
+                            "up": ("start", {}, 60), "restart": ("reboot", {"timeout": wait}, wait)}[how]
+        did, asked = "asked", False
+        try:
+            upid = api.call("POST", f"{at}/status/{call}", form)
+            asked = True
+            why = task(api, node, upid, most + 15)
+            # a reboot's task ends when the guest is down, and Proxmox starts it then
+            is_ = until(api, at, want, 0 if why else 60)
+        except No as e:
+            # 59x: the node behind the one that was asked did not answer it
+            if not asked and 0 < e.code < 590:
+                yield vmid, False, f"refused {e}"
+                return
+            # it may have been taken: how the guest is now tells, if that can be asked
+            try:
+                why, is_ = str(e), until(api, at, want, 0)
+            except No:
+                is_ = None
+            if how == "restart" or is_ != want:
+                yield vmid, False, f"unknown {e}"
+                return
+        if is_ != want or why and how == "restart":
+            slow = how in ("down", "restart") and is_ == "running" and (why is None or "timeout" in why)
+            yield vmid, False, f"{'unresponsive' if slow else 'refused'} {why or f'it is {is_}'}"
+            return
+    # whether it starts with its node is the same wish, and the module's on_boot
+    boot, note = int(want == "running"), ""
+    try:
+        if int((api.get(f"{at}/config") or {}).get("onboot") or 0) != boot:
+            api.call("PUT", f"{at}/config", {"onboot": boot})
+    except No as e:
+        note = f" whether it starts when its node boots is not set until the next ctm apply: {e}"
+    yield vmid, True, f"{want} {did}{note}"
+
+
 if __name__ == "__main__":
     bad = 0
     try:
         req, what = json.load(sys.stdin), sys.argv[1]
         # how things are now is asked by a page that waits
         api = Api(req, 4 if what == "live" else 20)
-        for thing, ok, detail in {"taken": taken, "test": test, "extra": extra, "left": left, "live": live}[what](api, req):
+        for thing, ok, detail in {"taken": taken, "test": test, "extra": extra, "left": left, "live": live, "power": power}[what](api, req):
             print(f"{thing}\t{'ok' if ok else 'failed'}\t{detail}")
             bad |= not ok
     except No as e:

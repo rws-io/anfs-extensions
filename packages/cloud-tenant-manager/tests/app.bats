@@ -119,14 +119,14 @@ Y
   # never applied: the cluster is not asked
   [ ! -s "$T/calls" ]
   "$CTM" apply acme -y
-  is '.[0] | @json' '{"name":"web1","status":"running","site":"lab","address":"10.43.1.11","image":"debian-13","vmid":4300101,"node":"pve3","cores":1,"memory":"512M","disk":"10G"}'
+  is '.[0] | @json' '{"name":"web1","status":"running","state":"running","site":"lab","address":"10.43.1.11","image":"debian-13","vmid":4300101,"node":"pve3","cores":1,"memory":"512M","disk":"10G"}'
   pve_set '.vms["4300101"].status = "stopped" | .vms["4300101"].node = "pve1"'
   is '.[0] | .status + " " + .node' "stopped pve1"
   "$CTM" instance create acme web2 --image debian-13 --cores 1 --memory 512M --disk 10G
   is '[.[] | .name + " " + .status] | join(",")' "web1 stopped,web2 pending"
   is '.[1].address' null
   run "$CTM" instance list acme
-  [ "$output" = web1$'\t'stopped$'\t'lab$'\t'10.43.1.11$'\t'debian-13$'\n'web2$'\t'pending$'\t'lab$'\t-\t'debian-13 ] || [ "$output" = web1$'\t'stopped$'\t'lab$'\t'10.43.1.11$'\t'debian-13$'\n'web2$'\t'pending$'\t'lab$'\t\t'debian-13 ]
+  [ "$output" = web1$'\t'stopped$'\t'running$'\t'lab$'\t'10.43.1.11$'\t'debian-13$'\n'web2$'\t'pending$'\t'running$'\t'lab$'\t-\t'debian-13 ] || [ "$output" = web1$'\t'stopped$'\t'running$'\t'lab$'\t'10.43.1.11$'\t'debian-13$'\n'web2$'\t'pending$'\t'running$'\t'lab$'\t\t'debian-13 ]
   run "$CTM" instance show acme web1 --json
   [ "$(yq -p=json -oy '.status + " " + (.vmid | tostring) + " " + .address' <<< "$output")" = "stopped 4300101 10.43.1.11" ]
   run --separate-stderr "$CTM" instance show acme nope --json

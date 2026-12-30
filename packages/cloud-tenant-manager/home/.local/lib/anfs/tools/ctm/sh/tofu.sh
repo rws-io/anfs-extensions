@@ -82,23 +82,23 @@ ctm_plan() {
 }
 
 # A plan that touches what is not this tenant's is refused, and not kept: ctm's token could apply it.
-# The numbers it has had are in ctm's list. Usage: ctm_own <the plan, JSON>
+# The numbers it has had are in ctm's list. Usage: ctm_own <the plan, JSON> [<what it is, if no plan>]
 ctm_own() {
-  local found had whose thing why rc=0 n
+  local found had whose thing why rc=0 n what="${2:-the plan}"
   n="$(ctm_m .number)"
   whose="$(awk -v n="$n" '$1 == n { print $2; exit }' "$ANFS_CTM_STATE_HOME/numbers" 2>/dev/null || true)"
   if [[ -n "$whose" && "$whose" != "$REF" ]]; then
-    rm -f "$WD/tfplan"
+    rm -f "${WD:-/nonexistent}/tfplan"
     anfs_die "$REF at $SITE: refused: number $n is $whose's; nothing is changed"
   fi
   had="$(awk -v r="$REF" '$2 == r { printf "%s%s", s, $1; s = "," }' "$ANFS_CTM_STATE_HOME/numbers" 2>/dev/null || true)"
   found="$(python3 -IB "$ANFS_CTM_LIB_HOME/sh/own.py" "${REF#*/}" "$(ctm_m .cidr)" "$n" "$had" <<< "$1")" || rc=$?
   (( rc != 0 )) || return 0
-  rm -f "$WD/tfplan"
+  rm -f "${WD:-/nonexistent}/tfplan"
   # no finding: it did not run to its end, and a plan not checked is not applied
-  [[ -n "$found" ]] || anfs_die "whether the plan is $REF's alone is not known (own.py)"
+  [[ -n "$found" ]] || anfs_die "whether $what is $REF's alone is not known (own.py)"
   while IFS=$'\t' read -r thing why; do anfs_warn "$thing: not $REF's: $why"; done <<< "$found"
-  anfs_die "$REF at $SITE: refused: the plan touches what is not the tenant's (above); nothing is changed"
+  anfs_die "$REF at $SITE: refused: $what touches what is not the tenant's (above); nothing is changed"
 }
 
 # ROWS said, each with <status>

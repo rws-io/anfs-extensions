@@ -90,3 +90,40 @@ teardown() { ctm_teardown; }
   [ "$(pve '.vms | keys | join(" ")')" = "$(yq -p=json -oy -r '.vms | keys | join(" ")' "$T/was")" ]
   [ "$(pve '.vnets | keys | join(" ")')" = "t430011 t430021" ]
 }
+
+@test "provider: one shut down stays so through an apply; a new key cuts a running one's power, no disk lost" {
+  tenant acme 1 '{web1: {image: debian-13, cores: 1, memory: 512M, disk: 5G}, web2: {image: debian-13, cores: 1, memory: 256M, disk: 5G, state: stopped}}'
+  "$CTM" -q apply acme -y
+  # made and not started, nor with its node
+  [ "$(pve '.vms["4300102"] | .status + " " + (.config.onboot | tostring)')" = "stopped 0" ]
+  "$CTM" -q instance down acme web1
+  run "$CTM" plan acme
+  echo "$output"
+  [[ "$output" == *"no change"* ]]
+  "$CTM" -q instance up acme web1
+  run "$CTM" plan acme
+  [[ "$output" == *"no change"* ]]
+  # by the file alone: the apply's, by the power
+  pve_set 'del(.vms[].did)'
+  yq -i '.instances.web1.state = "stopped"' "$ANFS_CTM_TENANTS_DIR/lab/acme/lab.yml"
+  run "$CTM" apply acme -y
+  echo "$output"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"instance web1"*update*"on_boot, started: its power is cut"* ]]
+  [ "$(pve '.vms["4300101"] | .status + " " + (.did | join(" "))')" = "stopped stop" ]
+  "$CTM" -q instance up acme web1
+  pve_set 'del(.vms[].did)'
+  # the keys
+  yq -i '.ssh_keys = ["ssh-ed25519 AAAANEW op"]' "$ANFS_CTM_TENANTS_DIR/lab/acme/tenant.yml"
+  run "$CTM" apply acme -y
+  echo "$output"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"instance web1"*update*"keys: it restarts"* ]]
+  [[ "$output" == *"instance web2"*update*"keys"* && "$output" != *remove* ]]
+  pve '.vms'
+  [ "$(pve '.vms["4300101"].did | join(" ")')" = "cloudinit stop start" ]
+  [ "$(pve '.vms["4300102"] | .status + " " + (.did | join(" "))')" = "stopped cloudinit" ]
+  [[ "$(pve '.vms["4300101"].config.sshkeys')" == *AAAANEW* ]]
+  run ! grep ' 40[13]$' "$T/calls"
+  no_secret
+}

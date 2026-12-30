@@ -72,8 +72,9 @@ records alone: ctm test asks the cluster." \
 cli_cmd "tenant show" "One tenant: its number, quota, network, instances, router leg
 
 What its files say, and, once planned or applied, the network, the VM IDs and addresses it
-was given and the leg its site's router needs. Asks no cluster." "${_tenant[@]}" "${_site[@]}" \
-  --detail "tenant:Name status number# site dir quota[name,used,limit] network cidr gateway instances[name,address,vmid,image]:Instances leg:Router_leg" \
+was given and the leg its site's router needs. An instance taken out of the file is there, as
+removed, until ctm apply has destroyed it. Asks no cluster." "${_tenant[@]}" "${_site[@]}" \
+  --detail "tenant:Name status number# site dir quota[name,used,limit] own_quota?:- network cidr gateway instances[name,address,vmid,image,state]:Instances leg:Router_leg" \
   --example "ctm show acme"
 cli_cmd "tenant create" "A new tenant's two files, to fill in
 
@@ -127,14 +128,15 @@ cli_group instance "A tenant's instances"
 cli_cmd "instance list" "A tenant's instances, and whether each runs
 
 Those in its files, at every site it is at. STATUS, asked of the cluster now: running, stopped,
-pending (in the file, not made: ctm apply), unknown (the cluster could not be asked). The image,
-cores, memory and disk are the file's; the address and the VM ID, those given on its first apply;
+pending (in the file, not made: ctm apply), unknown (the cluster could not be asked). STATE is
+what the file says: running, stopped (ctm instance down), removed (out of the file, and still
+there: ctm apply destroys it). The image, cores, memory and disk are the file's; the address and the VM ID, those given on its first apply;
 the node, where it is now." "${_tenant[@]}" \
-  --table "MACHINE:name STATUS:status SITE:site ADDRESS:address IMAGE:image :vmid# :node :cores# :memory :disk" \
+  --table "MACHINE:name STATUS:status STATE:state SITE:site ADDRESS:address IMAGE:image :vmid# :node :cores# :memory :disk" \
   --example "ctm instance list acme"
 cli_cmd "instance show" "One instance: its status, address, node and size" \
   "${_tenant[@]}" --arg "name: The instance" "${_site[@]}" \
-  --detail "name:Name status site address image vmid#:VM node cores# memory disk" \
+  --detail "name:Name status state site address image vmid#:VM node cores# memory disk" \
   --example "ctm instance show acme web1"
 cli_cmd "instance create" "Write a new instance into the tenant's file
 
@@ -146,6 +148,37 @@ refused, over the quota too, and nothing is written. Nothing in the cluster: ctm
   --opt "--memory SIZE: 512M, 2G" \
   --opt "--disk SIZE: 10G" \
   --example "ctm instance new acme web1 --image debian-13 --cores 1 --memory 1G --disk 9G"
+cli_cmd "instance remove" "Take an instance out of the tenant's file
+
+Out of <env>/<tenant>/<site>.yml, everything else in it as it was. Nothing in the cluster: it
+runs on until ctm apply, which destroys it and its disk; ctm plan says so first. Until then ctm
+instance list has it, its state removed." \
+  "${_tenant[@]}" --arg "name: The instance" "${_site[@]}" \
+  --example "ctm instance rm acme web1"
+cli_cmd "instance down" "Shut an instance down, and keep it so
+
+Presses its power button and waits 90 seconds for it to be off. A guest that does not react runs
+on, and this fails and says so: --force cuts its power, as pulling the plug does. Once it is off
+the tenant's file says state: stopped, so that the next ctm apply leaves it down; while the file
+says so it does not start with its node either. It still counts in the quota." --changes --host \
+  --opt "-n --dry-run: Say what would be done; change nothing" \
+  --opt "-f --force: Cut the power: what the guest has not written is lost" \
+  "${_tenant[@]}" --arg "name: The instance" "${_site[@]}" \
+  --example "ctm instance down acme web1" --example "ctm instance down acme web1 --force"
+cli_cmd "instance up" "Start an instance that is shut down
+
+Once it runs the tenant's file says so too (state: running, what an instance is when nothing is
+said)." --changes --host \
+  --opt "-n --dry-run: Say what would be done; change nothing" \
+  "${_tenant[@]}" --arg "name: The instance" "${_site[@]}" \
+  --example "ctm instance up acme web1"
+cli_cmd "instance restart" "Shut an instance down and start it again
+
+By its power button, as ctm instance down: a guest that does not react in 90 seconds runs on, and
+this fails and says so. One that does not run is not started: ctm instance up." --changes --host \
+  --opt "-n --dry-run: Say what would be done; change nothing" \
+  "${_tenant[@]}" --arg "name: The instance" "${_site[@]}" \
+  --example "ctm instance restart acme web1"
 cli_group image "The images a site offers"
 cli_cmd "image list" "The images a site offers
 
@@ -206,7 +239,9 @@ The quota holds at each site by itself: what is at one does not count at
 another. A site's own quota: takes tenant.yml's place there, all of it.
 
 ctm instance create writes the last; the rest of the file, its comments with it,
-stays as it is (blank lines may go).
+stays as it is (blank lines may go). ctm instance remove takes one out, and
+ctm instance down and up write its state: stopped or running (not said: running).
+state: stopped written by hand is the next apply's, which cuts its power.
 
 image: one the site offers, or its name without the date: the newest then. A
 newer one later does not rebuild what runs; another name does.
@@ -280,6 +315,15 @@ complete_tenant() {
   done
 }
 
+# The instances of the tenant typed before it
+complete_name() {
+  local f
+  ctm_ref "${CLI_COMPLETE_ARGS[0]:-}" 2>/dev/null || return 0
+  for f in "$DIR"/*.yml; do
+    [[ "$f" == */tenant.yml ]] || yq -r '.instances // {} | keys | .[]' "$f" 2>/dev/null || true
+  done
+}
+
 _tenant_rows() {
   local d number instances applied s at fp r
   for d in "$ANFS_CTM_TENANTS_DIR"/*/*/tenant.yml; do
@@ -312,7 +356,8 @@ _tenant_rows() {
 cmd_list() { _tenant_rows | anfs_table; }
 
 cmd_show() {
-  local f k used limit name address vmid image status
+  local f k used limit name address vmid image status state own=false
+  local -A said=()
   MODEL=""
   ctm_ref_die "$1"
   ctm_site
@@ -341,10 +386,25 @@ cmd_show() {
   while IFS=$'\t' read -r name used limit; do
     [[ -z "$name" ]] || anfs_entry quota "$name" "$used of $limit" "used=$used" "limit=$limit"
   done < <(yq -p=json -oy -r '.sums // [] | .[] | .[0] + "\t" + .[1] + "\t" + .[2]' <<< "$ANSWER")
+  [[ "$(S="$SITE" yq -p=json -oy '.sites[strenv(S)] // {} | has("quota")' <<< "$REQUEST" 2>/dev/null)" != true ]] || own=true
+  anfs_field own_quota "$own"
   if [[ -n "$MODEL" ]]; then
+    f="$MODEL"
+    ctm_made
+    # the plan's, then what ctm made and the plan has no more
     while IFS=$'\t' read -r name address vmid image; do
-      [[ -z "$name" ]] || anfs_entry instances "$name" "$address, VM $vmid, $image" "address=$address" "vmid=$vmid" "image=$image"
-    done < <(ctm_m '.instances | to_entries | .[] | .key + "\t" + (.value.address | sub("/.*", "")) + "\t" + (.value.vm_id | tostring) + "\t" + .value.image_name')
+      [[ -n "$name" && -z "${said[$name]:-}" ]] || continue
+      said[$name]=1
+      state="$(ctm_wanted "$name")"
+      [[ "$state" != removed || -n "${VM[$name]:-}" ]] || continue
+      anfs_entry instances "$name" "$address, VM $vmid${image:+, $image}$([[ "$state" == running ]] || echo ", $state")" \
+        "address=$address" "vmid=$vmid" "image=$image" "state=$state"
+    done < <(
+      for k in "$f" "$MODEL"; do
+        yq -p=json -oy -r '.instances // {} | to_entries | .[] | .key + "\t" + (.value.address | sub("/.*", "")) + "\t" + (.value.vm_id | tostring) + "\t" + .value.image_name' <<< "$k"
+      done
+      for name in "${!VM[@]}"; do printf '%s\t%s\t%s\t\n' "$name" "${ADDRESS[$name]}" "${VM[$name]}"; done
+    )
   fi
   anfs_detail
 }
@@ -438,17 +498,15 @@ _live() {
 
 # The instances of the file at SITE, as rows
 _instance_rows() {
-  local f doc err live="" asked=true vmid at name status node cores image memory disk
-  local -A vm=() address=() now=()
+  local f doc err live="" asked=true vmid name status state node cores image memory disk
+  local -A now=() here=()
   ctm_yaml "$DIR/$SITE.yml" || anfs_die_next "ctm validate $REF" "$(anfs_display "$DIR/$SITE.yml") does not read: $REPLY"
   doc="$(US=$'\x1f' yq -p=json -oy -r '.instances // {} | to_entries | .[]
-    | [.key, .value.image // "", .value.cores // "", .value.memory // "", .value.disk // ""] | map(tostring) | join(strenv(US))' <<< "$REPLY" 2>/dev/null)" \
+    | [.key, .value.image // "", .value.cores // "", .value.memory // "", .value.disk // "", .value.state // "running"] | map(tostring) | join(strenv(US))' <<< "$REPLY" 2>/dev/null)" \
     || anfs_die_next "ctm validate $REF" "the instances in $(anfs_display "$DIR/$SITE.yml") do not read"
-  f="$(ctm_state_dir)/model.json"
-  if [[ -f "$f" ]]; then
-    MODEL="$(cat "$f")"
-    while IFS=$'\t' read -r name vmid at; do vm[$name]="$vmid" address[$name]="$at"; done < <(ctm_m '.instances | to_entries | .[] | .key + "\t" + (.value.vm_id | tostring) + "\t" + (.value.address | sub("/.*", ""))')
-    err="$(mktemp)"
+  ctm_made
+  err="$(mktemp)"
+  if [[ "$MODEL" != null ]]; then
     if live="$(_live 2>"$err")"; then
       while IFS=$'\t' read -r vmid _ status; do [[ -z "$vmid" ]] || now[$vmid]="$status"; done <<< "$live"
     else
@@ -456,11 +514,19 @@ _instance_rows() {
       f="$(tail -n 1 "$err")"
       anfs_warn "$REF at $SITE: whether its instances run is not known: ${f#ctm: }"
     fi
-    rm -f "$err"
   fi
-  while IFS=$'\x1f' read -r name image cores memory disk; do
+  # after the file's, what is out of it and was made
+  while IFS=$'\x1f' read -r name _; do here[${name:--}]=1; done <<< "$doc"
+  for name in "${!VM[@]}"; do [[ -n "${here[$name]:-}" ]] || printf '%s\n' "$name"; done | sort > "$err"
+  while IFS= read -r name; do
+    doc+=$'\n'"$(N="$name" US=$'\x1f' yq -p=json -oy -r '(.instances[strenv(N)] // {}) as $i
+      | [strenv(N), $i.image_name // "", $i.cores // "", ($i.memory // "" | tostring | sub("(.)$", "${1}M")), ($i.disk // "" | tostring | sub("(.)$", "${1}G")), "removed"]
+      | map(tostring) | join(strenv(US))' <<< "$MODEL")"
+  done < "$err"
+  rm -f "$err"
+  while IFS=$'\x1f' read -r name image cores memory disk state; do
     [[ -n "$name" ]] || continue
-    vmid="${vm[$name]:-}" node=""
+    vmid="${VM[$name]:-}" node=""
     if [[ -z "$vmid" ]]; then status=pending
     elif ! $asked; then status=unknown
     elif [[ -z "${now[$vmid]:-}" ]]; then status=pending
@@ -468,8 +534,10 @@ _instance_rows() {
       read -r status node <<< "${now[$vmid]}"
       [[ "$status" == running || "$status" == stopped ]] || status=unknown
     fi
+    # out of the file and gone
+    [[ "$state" != removed || "$status" != pending ]] || continue
     [[ "$cores" =~ ^[0-9]+$ ]] || cores=""
-    anfs_row "$name" "$status" "$SITE" "${address[$name]:-}" "$image" "$vmid" "$node" "$cores" "$memory" "$disk"
+    anfs_row "$name" "$status" "$state" "$SITE" "${ADDRESS[$name]:-}" "$image" "$vmid" "$node" "$cores" "$memory" "$disk"
   done <<< "$doc"
 }
 
@@ -488,7 +556,7 @@ cmd_instance_show() {
   row="$(awk -F"$ANFS_US" -v n="$2" '$1 == n' <<< "$rows")"
   [[ -n "$row" ]] || cli_field_err --exit 1 --next "ctm instance list $REF" name unknown "$REF has no instance $2 at $SITE"
   IFS=$'\x1f' read -ra v <<< "$row"
-  for k in name status site address image vmid node cores memory disk; do
+  for k in name status state site address image vmid node cores memory disk; do
     anfs_field "$k" "${v[0]:-}"
     v=("${v[@]:1}")
   done
@@ -517,6 +585,10 @@ cmd_instance_create() {
   export S="$SITE" N="$name" E="$new"
   [[ "$(yq -p=json -oy '(.sites[strenv(S)].instances // {}) | has(strenv(N))' <<< "$REQUEST")" == false ]] \
     || cli_field_err --exit 73 name taken "$REF has an instance $name at $SITE already"
+  # it would be that one again, its disk and all
+  ctm_made
+  [[ -z "${VM[$name]:-}" ]] \
+    || cli_field_err --exit 73 --next "ctm plan $REF" name taken "$name was taken out of $REF's file at $SITE and is still there: ctm apply destroys it first"
   REQUEST="$(yq -p=json -o=json -I=0 '.sites[strenv(S)].instances[strenv(N)] = (strenv(E) | from_json)' <<< "$REQUEST")"
   ctm_model check
   while IFS=$'\t' read -r file rule what; do
@@ -534,14 +606,119 @@ cmd_instance_create() {
   [[ -z "$quota" ]] || anfs_die "$quota"
   ctm_refuse "$name"
   text="$(yq '.instances[strenv(N)] = (strenv(E) | from_json | ... style="" | . style="flow") | .instances style=""' "$f")"
-  # the file as edited says what was checked, and nothing else
-  [[ "$(yq -o=json -I=0 '.' <<< "$text")" == "$(yq -p=json -o=json -I=0 '.sites[strenv(S)]' <<< "$REQUEST")" ]] \
-    || anfs_die "$(anfs_display "$f") could not be edited without changing more of it: add $name by hand"
-  anfs_write_atomic "$f" "$text"$'\n' "$(stat -c %a "$f")" || anfs_die "$(anfs_display "$f") could not be written"
+  ctm_file_put "$f" "$text" "$(yq -p=json -o=json -I=0 '.sites[strenv(S)]' <<< "$REQUEST")" "add $name" \
+    || anfs_die "$(anfs_display "$f") could not be written"
   anfs_item "$name" created "in $REF's file at $SITE; not made yet"
   anfs_result tenant "$REF" site "$SITE" name "$name" status pending
   anfs_next "ctm plan $REF"
 }
+
+# The site's file, locked and read into FILE and DOC (JSON), and what ctm made there (ctm_made); the
+# instance has to be in it. Usage: _instance_held <tenant> <name>
+_instance_held() {
+  ctm_ref_die "$1"; ctm_site; ctm_lock
+  FILE="$(realpath "$DIR/$SITE.yml")"
+  ctm_yaml "$FILE" || anfs_die_next "ctm validate $REF" "$(anfs_display "$FILE") does not read: $REPLY"
+  DOC="$REPLY"
+  ctm_made
+  export N="$2"
+  [[ "$(yq -p=json -oy '.instances // {} | has(strenv(N))' <<< "$DOC" 2>/dev/null)" != true ]] || return 0
+  [[ -z "${VM[$2]:-}" ]] \
+    || cli_field_err --exit 1 --next "ctm plan $REF" name removed "$2 is out of $REF's file at $SITE already: ctm apply destroys it"
+  cli_field_err --exit 1 --next "ctm instance list $REF" name unknown "$REF has no instance $2 at $SITE"
+}
+
+cmd_instance_remove() {
+  local name="$2" want text a b at made=true
+  _instance_held "$@"
+  [[ -n "${VM[$name]:-}" ]] || made=false
+  want="$(yq -p=json -o=json -I=0 'del(.instances[strenv(N)])' <<< "$DOC")"
+  # its own lines and no other: yq would take the comments beside them too
+  text=""
+  if [[ "$(yq '.instances | style' "$FILE")" != flow ]]; then
+    a="$(yq '.instances[strenv(N)] | key | line' "$FILE")" b="$(yq '[.instances[strenv(N)] | .. | line] | max' "$FILE")"
+    at="$(yq '.instances | key | line' "$FILE")"
+    # the last one leaves an empty map
+    if [[ "$(yq '.instances | length' "$FILE")" == 1 ]]; then at+=' s/^(instances:)/\1 {}/;'; else at=""; fi
+    text="$(sed -E "$at$a,${b}d" "$FILE")"
+  fi
+  [[ -n "$text" && "$(yq -o=json -I=0 '.' <<< "$text" 2>/dev/null)" == "$want" ]] || text="$(yq 'del(.instances[strenv(N)])' "$FILE")"
+  ctm_file_put "$FILE" "$text" "$want" "take $name out" || anfs_die "$(anfs_display "$FILE") could not be written"
+  if $made; then anfs_item "$name" removed "from $REF's file at $SITE; it and its disk are there until ctm apply"
+  else anfs_item "$name" removed "from $REF's file at $SITE; it was never made"
+  fi
+  anfs_result tenant "$REF" site "$SITE" name "$name" state removed made? "$made"
+  anfs_next "ctm plan $REF"
+}
+
+# A guest shut down, started or restarted, then its file. The guest comes first: the file says a
+# thing was done once Proxmox says so, and is as it was after any failure, which says that and how
+# the guest is, or that it is not known. So a ctm that ends in between (killed, the host down)
+# leaves a file that says what was so before, and the next apply makes that so again; list shows
+# the two side by side. Usage: _power <tenant> <name> <down|force|up|restart>
+_power() {
+  local name="$2" how="$3" had want=running text="" said="" doing did code why status fp wait=90
+  case "$how" in
+    down) want=stopped doing="shut down" ;;
+    force) want=stopped doing="its power cut" ;;
+    up) doing=started ;;
+    restart) doing="shut down and started again" ;;
+  esac
+  anfs_dry_run || ctm_outlive
+  _instance_held "$1" "$2"
+  [[ -n "${VM[$name]:-}" ]] || _power_pending
+  # the VM ID is ctm's record's: whose it is, is worked out as for a plan
+  ctm_own "$(V="${VM[$name]}" P="$(ctm_m .pool)" yq -n -o=json -I=0 '{"resource_changes": [{"type": "proxmox_virtual_environment_vm",
+    "change": {"actions": ["update"], "before": {"vm_id": (strenv(V) | to_number), "pool_id": strenv(P)}, "after": null}}]}')" "$name"
+  export W="$want"
+  had="$(yq -p=json -oy -r '.instances[strenv(N)].state // "running"' <<< "$DOC")" fp="$(ctm_fp)"
+  if [[ "$had" != "$want" ]]; then
+    # made and checked before the guest is touched
+    text="$(yq '.instances[strenv(N)].state = strenv(W)' "$FILE")"
+    said="$(yq -p=json -o=json -I=0 '.instances[strenv(N)].state = strenv(W)' <<< "$DOC")"
+    ctm_file_says "$FILE" "$text" "$said" "write $name's state: $want"
+  fi
+  if anfs_dry_run; then
+    anfs_change "$name" run plan "VM ${VM[$name]} $doing, if it is not so$([[ -z "$text" ]] || echo "; state: $want in $REF's file at $SITE")"
+    anfs_changes_end "$REF at $SITE: $name"
+    return
+  fi
+  ctm_way_in 20
+  ! anfs_json_lines || anfs_info "$name: asked of Proxmox"
+  ctm_pve power "" "" "$(V="${VM[$name]}" H="$how" S="$wait" yq -n -o=json -I=0 '{"vmid": (strenv(V) | to_number), "how": strenv(H), "wait": (strenv(S) | to_number)}')" || true
+  IFS=$'\t' read -r _ status why <<< "$FOUND"
+  read -r code why <<< "$why"
+  if [[ "$status" != ok ]]; then
+    case "$code" in
+      pending) _power_pending ;;
+      stopped) cli_field_err --exit 1 --next "ctm instance up $REF $name" name stopped "$name does not run: nothing is done" ;;
+      unresponsive) cli_field_err --exit 1 --next "ctm instance down $REF $name --force" name unresponsive \
+        "$name did not react to its power button in $wait seconds: it runs on, its file as it was. Proxmox: $why" ;;
+      unknown) cli_field_err --exit 1 --next "ctm instance show $REF $name" name unconfirmed \
+        "Proxmox was asked, and whether $name is $doing is not known; its file is as it was: $why" ;;
+      *) cli_field_err --exit 1 --next "ctm instance show $REF $name" name refused "Proxmox did not do it: $name is as it was, its file too: $why" ;;
+    esac
+  fi
+  read -r did why <<< "$why"
+  if [[ -n "$text" ]]; then
+    ctm_file_put "$FILE" "$text" "$said" "write $name's state: $want" \
+      || cli_field_err --exit 1 name unwritten "$name is $code, and $(anfs_display "$FILE") could not be written: it says $had, and the next ctm apply makes that so"
+    ctm_record_keep "$fp"
+  fi
+  if [[ "$did" == same ]]; then doing="$code already"; fi
+  [[ -z "$why" ]] || anfs_note "$name: $why"
+  anfs_change "$name" "$([[ "$did" == same ]] && echo keep || echo run)" done "$doing"
+  anfs_result tenant "$REF" site "$SITE" name "$name" status "$code" state "$want" acted? "$([[ "$did" == same ]] && echo false || echo true)"
+  anfs_changes_end "$REF at $SITE: $name is $code"
+}
+
+_power_pending() {
+  cli_field_err --exit 1 --next "ctm plan $REF" name pending "$N is not made yet: ctm apply makes it; nothing is done"
+}
+
+cmd_instance_down() { _power "$1" "$2" "$(${CLI_OPT[force]:-false} && echo force || echo down)"; }
+cmd_instance_up() { _power "$1" "$2" up; }
+cmd_instance_restart() { _power "$1" "$2" restart; }
 
 cmd_image_list() {
   SITE="${CLI_OPT[site]:-}"

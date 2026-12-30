@@ -26,6 +26,11 @@ variables {
         image   = "nas-images:import/debian-13-20261217.qcow2", image_name = "debian-13"
         address = "10.43.1.11/24", mac = "02:00:00:00:00:01"
       }
+      web2 = {
+        vm_id   = 4300102, vm_name = "web2.acme", node = "pve3", cores = 1, memory = 512, disk = 10
+        image   = "nas-images:import/debian-13-20261217.qcow2", image_name = "debian-13"
+        address = "10.43.1.12/24", mac = "02:00:00:00:00:02", running = false
+      }
     }
   }
 }
@@ -72,6 +77,14 @@ run "tenant" {
   assert {
     condition     = proxmox_virtual_environment_vm.instance["web1"].disk[0].import_from == "nas-images:import/debian-13-20261217.qcow2" && proxmox_virtual_environment_vm.instance["web1"].disk[0].datastore_id == "local-zfs"
     error_message = "its disk is the image, imported to the offered storage"
+  }
+  assert {
+    condition     = proxmox_virtual_environment_vm.instance["web1"].started && proxmox_virtual_environment_vm.instance["web1"].on_boot
+    error_message = "an instance runs, and starts with its node, when nothing is said"
+  }
+  assert {
+    condition     = !proxmox_virtual_environment_vm.instance["web2"].started && !proxmox_virtual_environment_vm.instance["web2"].on_boot
+    error_message = "one that is shut down is not started, by its node's boot neither"
   }
 }
 

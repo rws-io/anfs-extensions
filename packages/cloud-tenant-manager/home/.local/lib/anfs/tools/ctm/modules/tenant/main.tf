@@ -71,9 +71,12 @@ resource "proxmox_virtual_environment_vm" "instance" {
   description = "${each.key} of ${local.t.ref}. Managed by ctm"
   # No tags: Proxmox checks the right to set them before a new VM is in the pool, where ctm has it
 
-  on_boot = true
-  started = true
-  # The cloud images have no guest agent, so a shutdown could not be asked for
+  # One whose file says stopped stays so when its node boots too. ctm instance down sets both at
+  # Proxmox itself, so that nothing is left for an apply; one that still runs has its power cut
+  # by it, as the provider asks nothing of a guest without an agent
+  on_boot = each.value.running
+  started = each.value.running
+  # The cloud images have no guest agent
   stop_on_destroy = true
 
   operating_system {

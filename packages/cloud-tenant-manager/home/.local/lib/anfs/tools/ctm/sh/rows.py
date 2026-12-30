@@ -23,6 +23,16 @@ def differs(before, after, path=""):
     return [] if before == after else [path]
 
 
+def power(c, attributes):
+    """What an update in place does to whether the instance runs."""
+    was, will = ((c.get(k) or {}).get("started", True) for k in ("before", "after"))
+    if was and not will:
+        return ": its power is cut"
+    if will and not was:
+        return ": it is started"
+    return ": it restarts" if will and attributes - {"disk.size", "on_boot"} else ""
+
+
 def main(plan):
     rows, applies = [], False
     for r in plan.get("resource_changes") or []:
@@ -41,17 +51,18 @@ def main(plan):
         if kind == "proxmox_virtual_environment_vm":
             disk = (at.get("disk") or [{}])[0]
             what = (f"VM {at.get('vm_id')} on {at.get('node_name')}: {(at.get('cpu') or [{}])[0].get('cores')} cores, "
-                    f"{(at.get('memory') or [{}])[0].get('dedicated')}M, {disk.get('size')}G")
+                    f"{(at.get('memory') or [{}])[0].get('dedicated')}M, {disk.get('size')}G"
+                    + ("" if at.get("started", True) else ", shut down"))
         else:
             what = str(at.get("pool_id") or at.get("cidr") or at.get("id") or "")
         if sorted(does) == ["create", "delete"]:
             rows.append((thing, "remove", f"{what}: rebuilt, what is on its disk is lost" if thing.startswith("instance") else f"{what}: made again"))
             continue
         if does == ["update"]:
-            what = ", ".join(sorted(set(differs(c.get("before"), c.get("after")))))
-            what = re.sub(r"[\t\n]", " ", what)
-            if kind == "proxmox_virtual_environment_vm" and what != "disk.size":
-                what += ": it restarts"
+            attributes = set(differs(c.get("before"), c.get("after")))
+            what = re.sub(r"[\t\n]", " ", ", ".join(sorted(attributes)))
+            if kind == "proxmox_virtual_environment_vm":
+                what += power(c, attributes)
         elif does == ["delete"] and thing.startswith("instance"):
             what += ": its disk goes with it"
         rows.append((thing, {"create": "create", "update": "update", "delete": "remove"}[does[0]], what))

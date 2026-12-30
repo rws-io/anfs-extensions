@@ -175,7 +175,9 @@ class Files:
             if not isinstance(i, dict):
                 self.no(f, "instances", f"{where}: a map: {{image: debian-13, cores: 1, memory: 512M, disk: 10G}}")
                 continue
-            self.keys(f, where + ".", i, ("image", "cores", "memory", "disk"))
+            self.keys(f, where + ".", i, ("image", "cores", "memory", "disk", "state"))
+            if i.get("state", "running") not in ("running", "stopped"):
+                self.no(f, "instances", f"{where}.state: {json.dumps(i['state'])} is not running or stopped (not said: running)")
             if not isinstance(i.get("image"), str) or not i["image"]:
                 self.no(f, "instances", f"{where}.image: not said")
             self.instances[site][name] = {
@@ -183,6 +185,7 @@ class Files:
                 "cores": self.number(f, f"{where}.cores", "cores", i.get("cores")),
                 "memory": self.number(f, f"{where}.memory", "memory", i.get("memory"), MIN_MEMORY),
                 "disk": self.number(f, f"{where}.disk", "disk", i.get("disk"), MIN_DISK),
+                "running": i.get("state", "running") == "running",
             }
 
     def sums(self):
@@ -260,7 +263,7 @@ def build(r, files):
             # Proxmox gives the guest the name before the dot as its hostname
             "vm_name": f"{name}.{r['tenant']['name']}",
             "node": nodes[(number + nn) % len(nodes)],
-            "cores": i["cores"], "memory": i["memory"], "disk": i["disk"],
+            "cores": i["cores"], "memory": i["memory"], "disk": i["disk"], "running": i["running"],
             "image_name": i["image"], "image": image["volid"],
             "address": f"{subnet.network_address + FIRST_HOST + nn}/24",
             "mac": ":".join(["02"] + [mac[j:j + 2] for j in range(0, 10, 2)]).upper(),
