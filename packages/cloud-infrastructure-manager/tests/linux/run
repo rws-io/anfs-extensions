@@ -6,7 +6,7 @@
 #                the sources are mounted read-only)
 #   run validate anfs tool validate on cim, with core's anfs from the mounted core
 set -uo pipefail
-pkg=/src/anfs/extensions/packages/cloud-infrastructure-manager
+pkg=/src/rws/extensions/packages/cloud-infrastructure-manager
 what="${1:-all}"
 [[ $# -eq 0 ]] || shift
 rc=0

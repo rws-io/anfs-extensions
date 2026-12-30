@@ -18,6 +18,6 @@ packages:
   - anfs/pmm-installers
   - anfs/podman
   - anfs/pcm
-  - anfs/cloud-infrastructure-manager
+  - rws/cloud-infrastructure-manager
   - anfs/fnox
 skills: [anfs/pmm-images]

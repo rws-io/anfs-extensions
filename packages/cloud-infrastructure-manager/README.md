@@ -404,7 +404,7 @@ A record is one line per fact, `<fact> <epoch> <detail>`: `enrolled <fp>` (a hos
 
 ```bash
 ANFS_CIM_LIB_HOME="${ANFS_CIM_LIB_HOME:-$HOME/.local/lib/anfs/tools/cim}"
-[[ -f "$ANFS_CIM_LIB_HOME/sh/cim.sh" ]] || { echo "ctm: anfs/cloud-infrastructure-manager is not installed" >&2; exit 69; }
+[[ -f "$ANFS_CIM_LIB_HOME/sh/cim.sh" ]] || { echo "ctm: rws/cloud-infrastructure-manager is not installed" >&2; exit 69; }
 source "$ANFS_CIM_LIB_HOME/sh/cim.sh"
 ```
 
