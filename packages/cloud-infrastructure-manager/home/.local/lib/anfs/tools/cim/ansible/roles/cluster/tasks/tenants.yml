@@ -26,6 +26,13 @@
   changed_when: false
   check_mode: false
 
+- name: The VNets
+  ansible.builtin.command: pvesh get /cluster/sdn/vnets --output-format json
+  register: cluster_t_vnets
+  changed_when: false
+  check_mode: false
+  when: cluster_tenants_verify | default(false) | bool
+
 - name: Against what cluster.yml declares
   ansible.builtin.set_fact:
     cluster_tenants_plan: >-
@@ -115,6 +122,18 @@
       {%- endfor -%}
       {{ away }}
   when: not ansible_check_mode
+
+- name: Every VNet of the zone is one the nodes are closed to, by its name (tenants_node.yml's rule)
+  ansible.builtin.assert:
+    that: cluster_t_bare | length == 0
+    fail_msg: >-
+      not protected: {{ cluster_t_bare | join(', ') }} in the tenants' zone {{ cluster_declared.tenants.zone }}: a VM on
+      it reaches the nodes themselves. Their rule goes by a VNet's name, {{ cluster_declared.tenants.range | cluster_tenants_vnets }}
+      ({{ cluster_declared.tenants.range }}'s, as ctm names them): another name, or another zone
+    success_msg: "every VNet in the tenants' zone is {{ cluster_declared.tenants.range | cluster_tenants_vnets }}: the nodes take nothing from it"
+  vars:
+    cluster_t_bare: "{{ cluster_t_vnets.stdout | from_json | cluster_vnets_bare(cluster_declared.tenants.zone, cluster_declared.tenants.range) }}"
+  when: cluster_tenants_verify | default(false) | bool
 
 - name: ctm's account, against what it should be
   ansible.builtin.include_tasks: token_read.yml

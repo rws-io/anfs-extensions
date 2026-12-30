@@ -2,15 +2,21 @@
 what it has. Plain Python, no Ansible import, so cim's tests run it on its own.
 
   cluster_tenants_plan(declared, zones, running, pools)
-      declared  cluster_declared.tenants: {zone, mtu, peers: {member: address}, storage, images, cpu}
+      declared  cluster_declared.tenants: {zone, range, mtu, peers: {member: address}, storage, images}
       zones     pvesh get /cluster/sdn/zones (the configuration)
       running   the same with --running 1 (what the last apply of SDN put on the nodes)
       pools     pvesh get /pools
       Returns {lines: [[sign, what]], notes, differs (another zone of that name: cim leaves it),
       problems (verify: every line), zone: [[argv]...], apply (SDN is to be applied), pool: [[argv]...]}
   cluster_ctm_account(declared)   ctm's account, as the apitoken filter takes one
-  cluster_vxlan_rules(peers)      the node's nftables table: VXLAN from the other nodes alone
-  cluster_vxlan_ok(nft_json, peers)   whether the table loaded (nft -j list table) is that one
+  cluster_tenants_vnets(range)    the tenants' VNets on a node, as nftables matches a name: ctm
+      names one t<the range's second octet><tenant, 3 digits><n> (t430011 of 10.43.0.0/16): t43*
+  cluster_vnets_bare(vnets, zone, range)   the zone's VNets (pvesh get /cluster/sdn/vnets) of another
+      name: the rule below does not hold on them
+  cluster_vxlan_rules(peers, vnets)   the node's nftables, two tables of one name: inet, VXLAN from
+      the other nodes alone; bridge, nothing from a tenant's VNet to the node, nor routed by it
+  cluster_vxlan_ok(nft_json, peers)   whether the inet table loaded (nft -j list table) is that one
+  cluster_fence_ok(nft_json, vnets)   the same of the bridge table
 
 ctm's rights (upstream, read 2026-12-30: pve-access-control's RPCEnvironment.pm, pve-network's and
 qemu-server's API modules), a role per kind of thing, each on its own path and nowhere else:
@@ -108,7 +114,16 @@ def cluster_ctm_account(declared):
     return {"user": CTM, "token": "ctm", "what": "the tenant operator's", "strict": True, "grants": grants}
 
 
-def cluster_vxlan_rules(peers):
+def cluster_tenants_vnets(cidr):
+    return f"t{int(str(cidr).split('.')[1])}*"
+
+
+def cluster_vnets_bare(vnets, zone, cidr):
+    start = cluster_tenants_vnets(cidr)[:-1]
+    return sorted(v["vnet"] for v in vnets or [] if v.get("zone") == zone and not v["vnet"].startswith(start))
+
+
+def cluster_vxlan_rules(peers, vnets):
     addrs = ", ".join(sorted(peers))
     elements = f"\t\telements = {{ {addrs} }}\n" if addrs else ""
     return f"""# cim (the cluster role's tenants_node.yml): VXLAN (UDP {VXLAN_PORT}) is not encrypted, and other
@@ -127,14 +142,31 @@ table inet {TABLE} {{
 \t\tudp dport {VXLAN_PORT} counter drop
 \t}}
 }}
+# A tenant's VNet ({vnets}) is a bridge on every node, and the node is on it (its IPv6 link-local
+# address, and its others to who asks). This hook has what a bridge hands up to the node itself, for
+# it or for it to route, ARP and IPv6 too: none of it is taken. Frames from port to port (VM to VM,
+# to the router, over VXLAN) never pass here, bridge netfilter on or not. By name: a VNet made
+# after this is loaded is under it.
+table bridge {TABLE} {{
+}}
+delete table bridge {TABLE}
+table bridge {TABLE} {{
+\tchain input {{
+\t\ttype filter hook input priority 0; policy accept;
+\t\tmeta ibrname "{vnets}" counter drop
+\t}}
+}}
 """
 
 
-def cluster_vxlan_ok(nft_json, peers):
+def _loaded(nft_json):
     items = (nft_json or {}).get("nftables") or []
-    chains = [i["chain"] for i in items if "chain" in i]
-    sets = [i["set"] for i in items if "set" in i]
     rules = [[e for e in i["rule"].get("expr") or [] if "counter" not in e] for i in items if "rule" in i]
+    return [i["chain"] for i in items if "chain" in i], [i["set"] for i in items if "set" in i], rules
+
+
+def cluster_vxlan_ok(nft_json, peers):
+    chains, sets, rules = _loaded(nft_json)
     port = {"match": {"op": "==", "left": {"payload": {"protocol": "udp", "field": "dport"}}, "right": VXLAN_PORT}}
     src = {"match": {"op": "==", "left": {"payload": {"protocol": "ip", "field": "saddr"}}, "right": "@peers"}}
     return (len(chains) == 1 and chains[0].get("hook") == "input" and chains[0].get("type") == "filter"
@@ -142,7 +174,15 @@ def cluster_vxlan_ok(nft_json, peers):
             and rules == [[port, src, {"return": None}], [port, {"drop": None}]])
 
 
+def cluster_fence_ok(nft_json, vnets):
+    chains, _, rules = _loaded(nft_json)
+    return (len(chains) == 1 and chains[0].get("hook") == "input" and chains[0].get("type") == "filter"
+            and rules == [[{"match": {"op": "==", "left": {"meta": {"key": "ibrname"}}, "right": vnets}}, {"drop": None}]])
+
+
 class FilterModule:
     def filters(self):
         return {"cluster_tenants_plan": cluster_tenants_plan, "cluster_ctm_account": cluster_ctm_account,
-                "cluster_vxlan_rules": cluster_vxlan_rules, "cluster_vxlan_ok": cluster_vxlan_ok}
+                "cluster_tenants_vnets": cluster_tenants_vnets, "cluster_vnets_bare": cluster_vnets_bare,
+                "cluster_vxlan_rules": cluster_vxlan_rules, "cluster_vxlan_ok": cluster_vxlan_ok,
+                "cluster_fence_ok": cluster_fence_ok}

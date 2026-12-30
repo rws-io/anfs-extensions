@@ -3,6 +3,8 @@
 #     is not encrypted, and other machines are on that network. An nftables table of cim's own
 #     (/etc/cim/vxlan.nft), loaded at boot by cim-vxlan.service; Proxmox's firewall, on or off,
 #     is left as it is (a drop in one table holds whatever another accepts).
+#   - Nothing taken from a tenant's VNet for the node itself, nor routed by it: a bridge on every
+#     node, by its name (t43* for 10.43.0.0/16). A second table in that file (family bridge).
 #   - /etc/network/interfaces reads interfaces.d, where Proxmox writes SDN's (its manual asks for
 #     the line; an install over Debian may not have it).
 # Leaves cluster_node_lines ([[sign, what]]) for tenants.yml's plan. Changes nothing in a check run
@@ -14,8 +16,9 @@
   register: cluster_n_files
   failed_when: false
 
-- name: The table that is loaded
-  ansible.builtin.command: nft -j list table inet cim_vxlan
+- name: The tables that are loaded
+  ansible.builtin.command: nft -j list table {{ item }} cim_vxlan
+  loop: [inet, bridge]
   register: cluster_n_table
   changed_when: false
   failed_when: false
@@ -38,21 +41,23 @@
 
 - name: Against what it should be
   ansible.builtin.set_fact:
-    cluster_n_rules: "{{ cluster_n_peers | cluster_vxlan_rules }}"
+    cluster_n_rules: "{{ cluster_n_peers | cluster_vxlan_rules(cluster_n_vnets) }}"
     cluster_n_unit: "{{ cluster_n_unit_text }}"
     cluster_n_rules_ok: >-
-      {{ (cluster_n_files.results[0].content | default('') | b64decode) == (cluster_n_peers | cluster_vxlan_rules)
+      {{ (cluster_n_files.results[0].content | default('') | b64decode) == (cluster_n_peers | cluster_vxlan_rules(cluster_n_vnets))
          and (cluster_n_files.results[1].content | default('') | b64decode) == cluster_n_unit_text
          and cluster_n_enabled.stdout | trim == 'enabled'
-         and cluster_n_table.rc == 0 and (cluster_n_table.stdout | from_json | cluster_vxlan_ok(cluster_n_peers)) }}
+         and cluster_n_table.results[0].rc == 0 and (cluster_n_table.results[0].stdout | from_json | cluster_vxlan_ok(cluster_n_peers))
+         and cluster_n_table.results[1].rc == 0 and (cluster_n_table.results[1].stdout | from_json | cluster_fence_ok(cluster_n_vnets)) }}
     cluster_n_source_ok: "{{ (cluster_n_files.results[2].content | default('') | b64decode) is search('(?m)^\\s*source(-directory)?\\s+(/etc/network/)?interfaces\\.d(/\\*|/)?\\s*$') }}"
     cluster_n_missing: "{{ cluster_n_tools.results | rejectattr('rc', 'equalto', 0) | map(attribute='item') | map('split') | map('last') | list }}"
   vars:
     cluster_n_peers: "{{ cluster_declared.tenants.peers | dict2items | rejectattr('key', 'equalto', inventory_hostname) | map(attribute='value') | sort }}"
+    cluster_n_vnets: "{{ cluster_declared.tenants.range | cluster_tenants_vnets }}"
     cluster_n_unit_text: |
-      # cim (the cluster role's tenants_node.yml): the VXLAN rule, before the network is up
+      # cim (the cluster role's tenants_node.yml): the VXLAN rule and the tenants', before the network is up
       [Unit]
-      Description=cim: VXLAN (UDP 4789) from the cluster's nodes alone
+      Description=cim: VXLAN (UDP 4789) from the cluster's nodes alone, nothing from a tenant's VNet to this one
       DefaultDependencies=no
       After=local-fs.target
       Wants=network-pre.target
@@ -70,7 +75,7 @@
 - name: The node's lines of the plan
   ansible.builtin.set_fact:
     cluster_node_lines: >-
-      {{ ([] if cluster_n_rules_ok else [['~', inventory_hostname ~ ': UDP 4789 (VXLAN) from the other nodes alone (' ~ cluster_vxlan_file ~ ')']])
+      {{ ([] if cluster_n_rules_ok else [['~', inventory_hostname ~ ': UDP 4789 (VXLAN) from the other nodes alone, nothing from the tenants (' ~ (cluster_declared.tenants.range | cluster_tenants_vnets) ~ ') to the node (' ~ cluster_vxlan_file ~ ')']])
          + ([] if cluster_n_source_ok else [['~', inventory_hostname ~ ': ' ~ cluster_interfaces_file ~ ' reads interfaces.d (where SDN is written)']])
          + (cluster_n_missing | map('regex_replace', '^(.*)$', inventory_hostname ~ ': \\1 is not there, and a Proxmox VE node has it') | map('regex_replace', '^', '~\t') | map('split', '\t') | list) }}
 
@@ -126,5 +131,5 @@
   ansible.builtin.assert:
     that: cluster_node_lines | length == 0
     fail_msg: "not so: {{ cluster_node_lines | map(attribute=1) | join('; ') }} (cim cluster apply)"
-    success_msg: "{{ inventory_hostname }}: UDP 4789 (VXLAN) from the cluster's other nodes alone; interfaces reads SDN's"
+    success_msg: "{{ inventory_hostname }}: UDP 4789 (VXLAN) from the cluster's other nodes alone, nothing from a tenant's VNet to the node; interfaces reads SDN's"
   when: cluster_tenants_verify | default(false) | bool

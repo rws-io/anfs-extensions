@@ -11,7 +11,7 @@ cim_tenants_declared() {
 # What is wrong with cluster.yml's tenants, into REPLY ("" when nothing); each key optional:
 #   tenants: {zone: tenants, storage: local-zfs, images: nas-images, cpu: x86-64-v2-AES}
 cim_cluster_tenants_problem() {
-  local t k v all="$SITE_INV/group_vars/all.yml"
+  local t k v r all="$SITE_INV/group_vars/all.yml"
   REPLY=""
   t="$(yq '.tenants | tag' "$SITE_CLUSTER")"
   [[ "$t" != '!!null' ]] || return 0
@@ -31,8 +31,11 @@ cim_cluster_tenants_problem() {
       *) REPLY="tenants.$k: not a key cim knows (zone, storage, images, cpu)"; return 0 ;;
     esac
   done < <(yq -r '.tenants | keys | .[]' "$SITE_CLUSTER")
-  [[ -n "$(cim_yq .tenant_supernet "$all")" ]] \
-    || { REPLY="tenants: the site has no range for them (tenant_supernet in group_vars/all.yml)"; return 0; }
+  r="$(cim_yq .tenant_supernet "$all")"
+  [[ -n "$r" ]] || { REPLY="tenants: the site has no range for them (tenant_supernet in group_vars/all.yml)"; return 0; }
+  # its number is in the name of each of their networks, which the nodes' rule goes by (tenants_node.yml)
+  { [[ "$r" =~ ^10\.([1-9][0-9]{0,2})\.0\.0/16$ ]] && (( BASH_REMATCH[1] < 256 )); } \
+    || { REPLY="tenants: tenant_supernet $r is not 10.<1 to 255>.0.0/16: ctm numbers a site, and names its networks, by the second octet"; return 0; }
   (( $(yq '.tenant_mtu // 1450' "$all") + 50 <= $(yq '.lan_mtu // 1500' "$all") )) \
     || REPLY="tenants: tenant_mtu $(yq '.tenant_mtu // 1450' "$all") does not fit in lan_mtu $(yq '.lan_mtu // 1500' "$all"): VXLAN takes 50 bytes of it"
 }

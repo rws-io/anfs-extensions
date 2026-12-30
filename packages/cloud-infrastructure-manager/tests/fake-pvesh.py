@@ -13,7 +13,7 @@ state's "storage" (local made as a node has it, content iso,vztmpl,backup, when 
 
 The SDN zones and pools (tenants.yml): /cluster/sdn/zones, as configured or (--running 1) as
 applied, /cluster/sdn (set: applied), /nodes/<node>/sdn/zones (available once applied; $FAKE_PVESH_SDN_AWAY
-names a node it never is on), /pools. A storage's images (the truenas kind): /nodes/<node>/storage/
+names a node it never is on), /cluster/sdn/vnets (the state's "vnets"), /pools. A storage's images (the truenas kind): /nodes/<node>/storage/
 <id>/content and download-url.
 
 And a node's DNS (the resolvers role): /nodes/<node>/dns, get and set, as Proxmox does it from
@@ -138,6 +138,8 @@ def tenants(s, verb, path, opts):
     if verb == "get":
         if path == "/pools":
             out = pools
+        elif path == "/cluster/sdn/vnets":
+            out = s.get("vnets", [])
         elif path.startswith("/nodes/"):
             away = path.split("/")[2] == os.environ.get("FAKE_PVESH_SDN_AWAY")
             out = [{"zone": z["zone"], "status": "pending" if away else "available"} for z in applied]

@@ -303,6 +303,7 @@ the MTU 50 below `lan_mtu`, VXLAN's own bytes). `cim cluster apply` then makes, 
 | What | How |
 |---|---|
 | the nodes take VXLAN (UDP 4789) from each other alone | on every member an nftables table of cim's own (`/etc/cim/vxlan.nft`, loaded at boot by `cim-vxlan.service`): it is not encrypted, and the compute network has other machines. Proxmox's firewall is left as it is. It goes by source address: a machine on that network that forges a node's address gets by |
+| the nodes take nothing from a tenant's network, for themselves or to route | a tenant's VNet is a bridge on every node, and the node is on it. In the same file, a table of the bridge family: what the bridge hands up to the node is dropped (IPv4, IPv6, ARP); VM to VM, on one node or over VXLAN, never passes there. It goes by the VNet's name as ctm makes it, `t<the range's second octet>…`: `t43*` for `10.43.0.0/16`, so `tenant_supernet` is `10.<1 to 255>.0.0/16`. `cim cluster test` fails on a VNet of the zone with another name |
 | the zone | one SDN zone of type VXLAN over every member's compute address, then `pvesh set /cluster/sdn` (one apply for all of SDN: what else is pending in it goes too) |
 | ctm's pool and account | the pool `ctm`; `ctm@pve` and its token `ctm@pve!ctm`, privilege-separated, its secret in `secrets/cluster/ctm-api-token` (0600), never printed; a role per kind of thing, below |
 
@@ -326,7 +327,8 @@ comes after the cluster, so none yet is said and does not fail the cluster.
 
 A site that stops declaring `tenants:` keeps all of this: tenants run on it. By hand, once no
 VNet is left: `pvesh delete /cluster/sdn/zones/tenants`, `pvesh set /cluster/sdn`, `pveum user
-delete ctm@pve`, the pool, and on each node `cim-vxlan.service` and `nft delete table inet cim_vxlan`.
+delete ctm@pve`, the pool, and on each node `cim-vxlan.service` and `nft delete table`
+`inet cim_vxlan`, `bridge cim_vxlan`.
 
 **The backplane** is the machine cim runs on, a host like the others (`role: backplane`):
 configured here (`ansible_connection: local`, sudo when it needs it), never by ssh. A Raspberry

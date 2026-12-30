@@ -478,7 +478,7 @@ through the site's key: quorate, the cluster's name, every member in it and no o
 declared link up to every other member (corosync-cfgtool -s); with replication or ha declared,
 no replication job failing, every declared guest replicated, HA quorate with its manager
 active; with tenants declared, each item of cim cluster offer, that every node takes VXLAN from
-the others alone, and that ctm's token is refused every guest not its own. Recorded when the site declares a cluster." "${_site[@]}" \
+the others alone and nothing from a tenant's network, and that ctm's token is refused every guest not its own. Recorded when the site declares a cluster." "${_site[@]}" \
   --example "cim cluster test"
 
 cli_cmd "cluster offer" "What the site gives a tenant operator (ctm), as JSON

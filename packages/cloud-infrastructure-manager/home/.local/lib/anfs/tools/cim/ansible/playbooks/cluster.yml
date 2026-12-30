@@ -26,7 +26,7 @@
 #      proxmox-api-token, 0600), shown by Proxmox only when it is made; a check run compares only
 #      (_CIM_STATE/cluster/token.json)
 #   9. when cluster.yml declares tenants: on every member, VXLAN (UDP 4789) taken from the other
-#      nodes alone (tenants_node.yml); then on the same member the tenants' SDN zone (VXLAN), the
+#      nodes alone, nothing from a tenant's VNet to the node (tenants_node.yml); then on the same member the tenants' SDN zone (VXLAN), the
 #      pool ctm, ctm@pve with its roles and token (tenants.yml; its secret secrets/cluster/
 #      ctm-api-token); a check run compares only (_CIM_STATE/cluster/tenants.json, ctm-token.json)
 #  10. the site's checks (verify.yml): quorum, the members, the links up; replication healthy,
@@ -217,7 +217,7 @@
     cluster_declared: "{{ hostvars['localhost'].cluster_declared }}"
     cluster_plan: "{{ hostvars['localhost'].cluster_plan }}"
   tasks:
-    - name: VXLAN from the cluster's other nodes alone; interfaces reads SDN's
+    - name: VXLAN from the cluster's other nodes alone, nothing from a tenant's VNet to the node; interfaces reads SDN's
       ansible.builtin.include_role:
         name: cluster
         tasks_from: tenants_node

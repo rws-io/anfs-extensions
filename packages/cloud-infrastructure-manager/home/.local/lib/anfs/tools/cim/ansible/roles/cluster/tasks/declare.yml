@@ -46,11 +46,12 @@
     that:
       - cluster.tenants is mapping
       - cluster.tenants.zone | default('tenants', true) | string is match('^[A-Za-z][A-Za-z0-9]{1,7}$')
-      - cluster_t_all.tenant_supernet | default('', true) | string | length > 0
+      - cluster_t_all.tenant_supernet | default('', true) | string is match('^10\.([1-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-5])\.0\.0/16$')
       - cluster_t_all.tenant_mtu | default(1450) | int + 50 <= cluster_t_all.lan_mtu | default(1500) | int
     fail_msg: >-
       {{ cluster_file }}: tenants: {zone, storage, images, cpu}, each optional: the zone's name 2 to 8 letters
-      and digits; group_vars/all.yml with the tenants' range (tenant_supernet) and a tenant_mtu 50 below lan_mtu (VXLAN's own bytes)
+      and digits; group_vars/all.yml with the tenants' range (tenant_supernet: 10.<1 to 255>.0.0/16,
+      whose number their networks' names carry) and a tenant_mtu 50 below lan_mtu (VXLAN's own bytes)
     quiet: true
   vars:
     cluster_t_all: "{{ hostvars[cluster_members[0]] }}"
@@ -70,6 +71,7 @@
   vars:
     cluster_d_tenants:
       zone: "{{ cluster.tenants.zone | default('tenants', true) | string }}"
+      range: "{{ hostvars[cluster_members[0]].tenant_supernet | default('') }}"
       mtu: "{{ hostvars[cluster_members[0]].tenant_mtu | default(1450) | int }}"
       peers: "{{ dict(cluster_members | zip(cluster_members | map('extract', hostvars, 'target_ip'))) }}"
       storage: "{{ cluster.tenants.storage | default(hostvars[cluster_members[0]].guest_datastore | default('', true), true) | default('local-zfs', true) }}"
