@@ -88,7 +88,7 @@ variable "entry" {
     # The guests' side: one leg per network behind the router (a VXLAN vnet, a bridge), leg1
     # onward. Today written here; `cim network leg` (anfs-vkl9) will add to this same list.
     legs = optional(list(object({
-      name    = string # its VRRP instance and description
+      name    = string # whose it is: the tenant's
       bridge  = string # an SDN vnet, or a bridge
       vlan_id = optional(number)
       mtu     = optional(number) # default the site's tenant_mtu
@@ -102,7 +102,7 @@ variable "entry" {
     })), [])
 
     # The filter (nftables, inet filter): input and forward policy drop, as the image's. In:
-    # established, loopback, ICMP, ssh from the LAN, VRRP from the peer, node_exporter from the
+    # established, loopback, ICMP, ssh from the LAN, VRRP from the peer on the uplink alone, node_exporter from the
     # telemetry host, DNS from the legs (dnsmasq), WireGuard's port. Forward: established, DNAT'd
     # flows, nat.source out the uplink. Guest to guest across legs is dropped. A guest reaches the
     # internet alone: not the site's LAN nor any private range (Proxmox, the NAS, OpenBao are

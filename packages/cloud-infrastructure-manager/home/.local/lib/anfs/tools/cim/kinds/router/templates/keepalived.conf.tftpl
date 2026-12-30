@@ -1,35 +1,44 @@
+%{ if length(legs) == 0 ~}
 # Made by cim (${site}/${entry}, ${member}): VRRP for the pair, unicast to the peer. The
 # instances fail over together: the master holds every shared address.
+%{ else ~}
+# Made by cim (${site}/${entry}, ${member}): VRRP for the pair, unicast to the peer, on the uplink
+# alone: nothing is announced on a leg, nor heard there. The master holds every shared address,
+# the legs' too: added, announced (gratuitous ARP) and removed with this one instance.
+%{ endif ~}
 global_defs {
   router_id ${member}
   enable_script_security
 }
-%{ if length(instances) > 1 ~}
 
-vrrp_sync_group SITE {
-  group {
-%{ for i in instances ~}
-    ${i.name}
-%{ endfor ~}
-  }
-}
-%{ endif ~}
-%{ for i in instances ~}
-
-vrrp_instance ${i.name} {
+vrrp_instance LAN {
   state BACKUP
-  interface ${i.interface}
-  virtual_router_id ${i.vrid}
+  interface lan
+  virtual_router_id ${vrid}
   priority ${priority}
   advert_int 1
-  unicast_src_ip ${i.src}
+  unicast_src_ip ${src}
   unicast_peer {
-    ${i.peer}
+    ${peer}
   }
   virtual_ipaddress {
-%{ for a in i.addresses ~}
-    ${a} dev ${i.interface}
+%{ for a in addresses ~}
+    ${a} dev lan
 %{ endfor ~}
   }
-}
+%{ if length(legs) > 0 ~}
+  # Held as the others are, and left out of the announcement: it is the same whatever the legs, so
+  # members that differ by a leg (they are rebuilt one at a time) count the same addresses in it
+  virtual_ipaddress_excluded {
+%{ for l in legs ~}
+    ${l.address} dev ${l.interface}
 %{ endfor ~}
+  }
+  # A leg whose link is down hands over to the peer
+  track_interface {
+%{ for l in legs ~}
+    ${l.interface}
+%{ endfor ~}
+  }
+%{ endif ~}
+}

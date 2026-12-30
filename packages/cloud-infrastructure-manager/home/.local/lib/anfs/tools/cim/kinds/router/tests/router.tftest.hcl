@@ -121,8 +121,8 @@ run "pair" {
     error_message = "DNAT of an exposed address, and its flows forwarded"
   }
   assert {
-    condition     = strcontains(output.files.router1["/etc/nftables.conf"], "ip protocol 112 ip saddr { 172.31.1.42, 10.0.1.3 } accept")
-    error_message = "VRRP from the peer, on each interface"
+    condition     = strcontains(output.files.router1["/etc/nftables.conf"], "policy drop;\n    # VRRP is the uplink's: before the established flows, which a guest's forgery would pass for\n    iifname != \"lan\" ip protocol 112 drop\n    ct state invalid drop\n") && strcontains(output.files.router1["/etc/nftables.conf"], "    ip protocol 112 ip saddr { 172.31.1.42 } accept\n")
+    error_message = "VRRP from the peer on the uplink alone, dropped from a leg before anything is accepted"
   }
   assert {
     condition     = strcontains(output.files.router1["/etc/nftables.conf"], "iifname \"lan\" ip saddr 172.31.1.11 tcp dport 9100 accept")
@@ -141,6 +141,14 @@ run "pair" {
   assert {
     condition     = strcontains(output.files.router1["/etc/keepalived/keepalived.conf"], "unicast_peer {\n    172.31.1.42\n  }") && strcontains(output.files.router1["/etc/keepalived/keepalived.conf"], "virtual_router_id 40")
     error_message = "unicast VRRP to the peer, VRID the block's start"
+  }
+  assert {
+    condition     = length(regexall("vrrp_instance ", output.files.router1["/etc/keepalived/keepalived.conf"])) == 1 && length(regexall("(?m)^  interface lan$", output.files.router1["/etc/keepalived/keepalived.conf"])) == 1 && !strcontains(output.files.router1["/etc/keepalived/keepalived.conf"], "vrrp_sync_group") && !strcontains(output.files.router1["/etc/keepalived/keepalived.conf"], "10.0.1.3")
+    error_message = "one instance, on the uplink: no VRRP on a leg"
+  }
+  assert {
+    condition     = strcontains(output.files.router1["/etc/keepalived/keepalived.conf"], "  virtual_ipaddress_excluded {\n    10.0.1.1/24 dev leg1\n  }\n") && strcontains(output.files.router1["/etc/keepalived/keepalived.conf"], "  track_interface {\n    leg1\n  }\n")
+    error_message = "a leg's address is the instance's, out of its announcement; its link is tracked"
   }
   assert {
     condition     = strcontains(output.files.router1["/etc/keepalived/keepalived.conf"], "172.31.1.40/24 dev lan") && strcontains(output.files.router1["/etc/keepalived/keepalived.conf"], "172.31.1.150/24 dev lan") && strcontains(output.files.router1["/etc/keepalived/keepalived.conf"], "10.0.1.1/24 dev leg1")
@@ -191,6 +199,51 @@ run "pair" {
   assert {
     condition     = strcontains(output.files.router1["/etc/nftables.conf"], "iifname \"leg1\" ip saddr != { 10.0.1.0/24, 10.0.9.0/24 } drop")
     error_message = "a guest has a source of its leg: its network's, or its routes'"
+  }
+}
+
+# A pair without legs: its files as cim 0.17.1 made them (another text is another VM)
+run "pair_without_legs" {
+  command = plan
+  variables {
+    entry = {
+      name    = "edge"
+      kind    = "router"
+      image   = { file_id = "local:import/r.qcow2" }
+      members = { router1 = { node = "node1" }, router2 = { node = "node2" } }
+      nat     = { destination = [{ address = "172.31.1.150", to = "10.0.1.10", port = 443 }] }
+    }
+  }
+  assert {
+    condition     = output.files.router2["/etc/keepalived/keepalived.conf"] == <<-EOT
+      # Made by cim (sg/edge, router2): VRRP for the pair, unicast to the peer. The
+      # instances fail over together: the master holds every shared address.
+      global_defs {
+        router_id router2
+        enable_script_security
+      }
+
+      vrrp_instance LAN {
+        state BACKUP
+        interface lan
+        virtual_router_id 40
+        priority 100
+        advert_int 1
+        unicast_src_ip 172.31.1.42
+        unicast_peer {
+          172.31.1.41
+        }
+        virtual_ipaddress {
+          172.31.1.40/24 dev lan
+          172.31.1.150/24 dev lan
+        }
+      }
+    EOT
+    error_message = "keepalived.conf without legs is as it was"
+  }
+  assert {
+    condition     = strcontains(output.files.router1["/etc/nftables.conf"], "policy drop;\n    ct state invalid drop\n    ct state established,related accept\n    iif lo accept\n    meta l4proto icmp accept\n    meta l4proto ipv6-icmp accept\n    iifname \"lan\" tcp dport 22 accept\n    ip protocol 112 ip saddr { 172.31.1.42 } accept\n")
+    error_message = "the input rules without legs are as they were"
   }
 }
 

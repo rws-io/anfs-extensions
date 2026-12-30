@@ -101,7 +101,7 @@ locals {
     snat      = local.snat
     vip       = local.vip
     dnat      = local.s.nat.destination
-    peers     = local.pair ? concat([local.addr[local.peer[n][0]]], [for j, l in local.s.legs : local.leg_addr[local.peer[n][0]][j]]) : []
+    peers     = local.pair ? [local.addr[local.peer[n][0]]] : []
     telemetry = local.telemetry
     dnsmasq   = local.s.dnsmasq
     legs      = local.leg_ifs
@@ -119,24 +119,13 @@ locals {
     entry    = local.s.name
     member   = n
     priority = 200 - 100 * local.rank[n]
-    instances = concat(
-      [{
-        name      = "LAN"
-        interface = "lan"
-        vrid      = local.block[0]
-        src       = local.addr[n]
-        peer      = local.addr[local.peer[n][0]]
-        addresses = [for a in concat([local.vip], local.exposed) : "${a}/${local.bits}"]
-      }],
-      [for j, l in local.s.legs : {
-        name      = l.name
-        interface = local.leg_ifs[j]
-        vrid      = local.block[0] + j + 1
-        src       = local.leg_addr[n][j]
-        peer      = local.leg_addr[local.peer[n][0]][j]
-        addresses = ["${cidrhost(l.cidr, l.vip)}/${local.leg_bits[j]}"]
-      }],
-    )
+    vrid     = local.block[0]
+    src      = local.addr[n]
+    peer     = local.addr[local.peer[n][0]]
+    # one instance, on the uplink: a guest must not be able to speak VRRP to the pair. Without legs
+    # the file is as it was with an instance per leg (its text is the user-data, so the VM)
+    addresses = [for a in concat([local.vip], local.exposed) : "${a}/${local.bits}"]
+    legs      = [for j, l in local.s.legs : { interface = local.leg_ifs[j], address = "${cidrhost(l.cidr, l.vip)}/${local.leg_bits[j]}" }]
   }) if local.pair }
 
   files = { for n in local.names : n => merge(

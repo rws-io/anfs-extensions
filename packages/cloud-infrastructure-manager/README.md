@@ -50,7 +50,8 @@ guests' gateway. vyos's entry shape: `members`, `nat`, `legs`, plus `firewall`, 
 `wireguard`. Each member's config is rendered into cloud-init: a network-config naming the NICs by
 their fixed MACs (`lan`, the uplink on the compute network; `leg1`… the guests' side), and a
 user-data writing nftables.conf (input and forward policy drop, ssh from the LAN, SNAT of the
-tenant supernet to `.40`, DNAT of the exposed block), the pair's keepalived.conf (unicast VRRP),
+tenant supernet to `.40`, DNAT of the exposed block), the pair's keepalived.conf (unicast VRRP
+on the uplink alone: one instance holds every shared address, the legs' too),
 the members' upgrade timers two hours apart, and, with the site's telemetry, node_exporter (on the
 LAN address) and journal-upload, which pcm-telemetry then scrapes. A change rebuilds the VM. The
 image is `image.path` (a qcow2 on the site host, uploaded to each member's node through the API,

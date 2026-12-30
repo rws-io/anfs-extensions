@@ -25,6 +25,10 @@ table inet filter {
 %{ endif ~}
   chain input {
     type filter hook input priority filter; policy drop;
+%{ if length(peers) > 0 && (length(legs) > 0 || wg_port != null) ~}
+    # VRRP is the uplink's: before the established flows, which a guest's forgery would pass for
+    iifname != "lan" ip protocol 112 drop
+%{ endif ~}
     ct state invalid drop
     ct state established,related accept
     iif lo accept
