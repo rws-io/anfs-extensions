@@ -187,6 +187,7 @@ instances:
 Y
   "$CTM" -q apply acme -y
   cp "$F" "$T/was"; cp "$FAKE_PVE_STATE" "$T/cluster"
+  go instance remove acme db1 -n; [ "$status" -eq 0 ]; [[ "$output" == *plan* ]]; cmp "$F" "$T/was"
   go instance remove acme db1 --json
   [ "$status" -eq 0 ]
   [ "$(res)" = '{"tenant":"lab/acme","site":"lab","name":"db1","state":"removed","made":true}' ]

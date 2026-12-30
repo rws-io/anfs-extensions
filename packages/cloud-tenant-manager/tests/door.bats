@@ -36,6 +36,8 @@ P
 }
 # Usage: call <method> [<params, JSON>] [<id>]
 call() { say "{\"jsonrpc\":\"2.0\",\"id\":${3:-7},\"method\":\"$1\",\"params\":${2:-{\}}}"; }
+# The field at fault and its code: in the error's data, or in its message (anfs 0.52.0's)
+fault() { jl '(.error.data | select(has("field")) | .field + " " + .code) // (.error.message | from_json | .field + " " + .code)'; }
 code() { yq -p=json -oy '.error.code' <<< "${lines[${1:-0}]}"; }
 
 @test "rpc: ctm's commands are methods, their results typed" {
@@ -49,7 +51,7 @@ code() { yq -p=json -oy '.error.code' <<< "${lines[${1:-0}]}"; }
   rpc ctm.image.list '{"site": "lab"}' read
   [ "$(jl '.result[1].latest')" = debian-13 ]
   rpc ctm.instance.create '{"tenant": "acme", "name": "web2", "image": "debian-13", "cores": 9, "memory": "512M", "disk": "10G"}'
-  [ "$(jl '.error.message | from_json | .field')" = cores ]
+  [ "$(fault)" = "cores invalid" ]
   rpc ctm.instance.create '{"tenant": "acme", "name": "web2", "image": "debian-13", "cores": 1, "memory": "512M", "disk": "10G"}' read
   [ "$(jl .error.code)" = -32002 ]
   rpc ctm.instance.create '{"tenant": "acme", "name": "web2", "image": "debian-13", "cores": 1, "memory": "512M", "disk": "10G"}'
@@ -62,7 +64,7 @@ code() { yq -p=json -oy '.error.code' <<< "${lines[${1:-0}]}"; }
   rpc ctm.tenant.apply "{\"tenant\": \"acme\", \"plan\": \"$id\", \"yes\": true}"
   [ "$(jl '.result[] | select(has("summary")) | .summary')" = "lab/acme at lab: applied" ]
   rpc ctm.tenant.apply "{\"tenant\": \"acme\", \"plan\": \"$id\", \"yes\": true}"
-  [ "$(jl .error.code) $(jl '.error.message | from_json | .code')" = "75 stale" ]
+  [ "$(jl .error.code) $(fault)" = "75 plan stale" ]
   rpc ctm.tenant.destroy '{"tenant": "acme", "yes": true}'
   [ "$(jl .error.code)" = 77 ]
 }
@@ -82,7 +84,7 @@ code() { yq -p=json -oy '.error.code' <<< "${lines[${1:-0}]}"; }
   tenant acme 1
   door
   local m n=0
-  for m in ctm.tenant.destroy ctm.tenant.validate ctm.config.set ctm.config.list ctm.instance.remove ctm.door.down \
+  for m in ctm.tenant.destroy ctm.tenant.validate ctm.config.set ctm.config.list ctm.instance.destroy ctm.door.down \
     ctm.door.status ppm.package.list ppm.package.install pcm.container.exec anfs.call.create anfs.call.show anfs.rpc \
     ctm.tenant ctm.list ctm.__door "ctm.tenant.list " CTM.tenant.list ctm.tenant.list.x "ctm.tenant.list\\nctm.tenant.destroy" ""; do
     call "$m" '{"tenant": "acme", "yes": true}'
@@ -130,7 +132,7 @@ code() { yq -p=json -oy '.error.code' <<< "${lines[${1:-0}]}"; }
   [ "$(code)" = 1 ]
   [ "$(jl '.error.data.command | join(" ")')" = "ctm show -- --trace" ]
   call ctm.tenant.show '{"tenant":"nope"}'
-  [ "$(jl '.error.message | from_json | .field + " " + .code')" = "tenant unknown" ]
+  [ "$(fault)" = "tenant unknown" ]
 }
 
 @test "door: a new tenant's key is text; a file of the host's is not read" {
@@ -141,11 +143,11 @@ code() { yq -p=json -oy '.error.code' <<< "${lines[${1:-0}]}"; }
   [ ! -s "$T/asked" ]
   # nor by the text's own name
   call ctm.tenant.create "{\"tenant\":\"lab/acme\",\"site\":\"lab\",\"ssh_public_key\":\"$T/id.pub\"}"
-  [ "$(jl '.error.message | from_json | .code')" = invalid ]
+  [ "$(fault)" = "ssh_public_key invalid" ]
   [ ! -e "$ANFS_CTM_TENANTS_DIR/lab/acme" ]
   # a private one on one line gets no further than the door: anfs logs what it runs
   call ctm.tenant.create "{\"tenant\":\"lab/acme\",\"site\":\"lab\",\"ssh_public_key\":\"-----BEGIN OPENSSH PRIVATE KEY----- $SECRET\"}"
-  [ "$(jl '.error.message | from_json | .field + " " + .code')" = "ssh_public_key invalid" ]
+  [ "$(fault)" = "ssh_public_key invalid" ]
   [[ "$output" != *"$SECRET"* ]]
   [ ! -s "$T/asked" ]
   call ctm.tenant.create '{"tenant":"lab/acme","site":"lab","ssh_public_key":"ssh-ed25519 AAAATEXT app"}'
@@ -161,17 +163,68 @@ code() { yq -p=json -oy '.error.code' <<< "${lines[${1:-0}]}"; }
   for p in '' ',"plan":""' ',"plan":null'; do
     call ctm.tenant.apply "{\"tenant\":\"acme\",\"yes\":true$p}"
     [ "$(code)" = -32602 ]
-    [ "$(jl '.error.message | from_json | .field + " " + .code')" = "plan required" ]
+    [ "$(fault)" = "plan required" ]
   done
   [ ! -s "$T/asked" ]
   [ ! -s "$FAKE_TOFU_LOG" ]
 }
 
+@test "door: an instance down, up, restarted and removed; what cannot be has its code" {
+  tenant acme 1
+  local F="$ANFS_CTM_TENANTS_DIR/lab/acme/lab.yml"
+  door
+  call ctm.instance.down '{"tenant":"acme","name":"web1"}'
+  [ "$(fault)" = "name pending" ]
+  "$CTM" -q apply acme -y
+  call ctm.instance.down '{"tenant":"acme","name":"web1"}'
+  [ "$(jl '.result[] | select(has("result")) | .result | .status + " " + .state + " " + (.acted | tag)')" = "stopped stopped !!bool" ]
+  call ctm.instance.restart '{"tenant":"acme","name":"web1"}'
+  [ "$(fault)" = "name stopped" ]
+  call ctm.instance.up '{"tenant":"acme","name":"web1","streaming":true}'
+  [ "$(tail -n 1 <<< "$output" | yq -p=json .result.exit)" = 0 ]
+  call ctm.instance.restart '{"tenant":"acme","name":"web1"}'
+  [ "$(jl '.result[] | select(has("result")) | .result.status')" = running ]
+  pve_set '.vms["4300101"].deaf = true'
+  call ctm.instance.down '{"tenant":"acme","name":"web1"}'
+  [ "$(fault)" = "name unresponsive" ]
+  # a value is of its type
+  call ctm.instance.down '{"tenant":"acme","name":"web1","force":"yes"}'
+  [ "$(code)" = -32602 ]
+  [ "$(pve '.vms["4300101"].status')" = running ]
+  call ctm.instance.down '{"tenant":"acme","name":"web1","force":true}'
+  [ "$(pve '.vms["4300101"].status')" = stopped ]
+  call ctm.instance.remove '{"tenant":"acme","name":"web1"}'
+  [ "$(jl '.result[] | select(has("result")) | .result | .name + " " + .state + " " + (.made | tostring)')" = "web1 removed true" ]
+  [ "$(cat "$F")" = "instances: {}" ]
+  call ctm.instance.list '{"tenant":"acme"}'
+  [ "$(jl '.result[0] | .name + " " + .status + " " + .state')" = "web1 stopped removed" ]
+}
+
+@test "door: a tenant's quota and keys, their values typed" {
+  tenant acme 1
+  local F="$ANFS_CTM_TENANTS_DIR/lab/acme/tenant.yml" k="ssh-ed25519 AAAATWO app"
+  door
+  call ctm.tenant.update "{\"tenant\":\"acme\",\"ssh_public_key\":[\"$k\",\"-----BEGIN OPENSSH PRIVATE KEY----- $SECRET\"]}"
+  [ "$(fault)" = "ssh_public_key invalid" ]
+  [[ "$output" != *"$SECRET"* ]]
+  [ ! -s "$T/asked" ]
+  call ctm.tenant.update "{\"tenant\":\"acme\",\"cores\":4,\"memory\":\"2G\",\"ssh_public_key\":[\"$k\",\"ssh-ed25519 AAAAONE op\"]}"
+  [ "$(jl '.result[] | select(has("result")) | .result | (.cores | tostring) + " " + .memory + " " + (.ssh_keys | tostring) + " " + (.apply | tostring)')" = "4 2G 2 true" ]
+  [ "$(yq -o=json -I=0 '[.quota.cores, .ssh_keys[0]]' "$F")" = "[4,\"$k\"]" ]
+  call ctm.tenant.update '{"tenant":"acme","site":"lab","memory":"256M"}'
+  [ "$(fault)" = "memory invalid" ]
+  [[ "$output" == *"over the quota at lab"* ]]
+  call ctm.tenant.show '{"tenant":"acme"}'
+  [ "$(jl '.result | (.own_quota | tag) + " " + (.ssh_keys | length | tostring)')" = "!!bool 2" ]
+}
+
 @test "door: discover has the door's methods alone, with their schemas; version, and no other tool's" {
   door
   call rpc.discover
-  [ "$(jl '.result.methods | map(.name) | sort | join(" ")')" = "anfs.version.show ctm.image.list ctm.instance.create ctm.instance.list ctm.instance.show ctm.tenant.apply ctm.tenant.create ctm.tenant.list ctm.tenant.plan ctm.tenant.show ctm.tenant.test rpc.discover" ]
-  [ "$(jl '.result.methods[] | select(.name == "ctm.instance.create") | .params | map(.name) | join(" ")')" = "site image cores memory disk yes tenant name streaming" ]
+  [ "$(jl '.result.methods | map(.name) | sort | join(" ")')" = "anfs.version.show ctm.image.list ctm.instance.create ctm.instance.down ctm.instance.list ctm.instance.remove ctm.instance.restart ctm.instance.show ctm.instance.up ctm.tenant.apply ctm.tenant.create ctm.tenant.list ctm.tenant.plan ctm.tenant.show ctm.tenant.test ctm.tenant.update rpc.discover" ]
+  [ "$(jl '.result.methods[] | select(.name == "ctm.instance.create") | .params | map(.name) | map(select(. != "rpc_timeout")) | join(" ")')" = "site image cores memory disk yes tenant name streaming" ]
+  [ "$(jl '.result.methods[] | select(.name == "ctm.instance.down") | .params[] | select(.name == "force") | .schema.type')" = boolean ]
+  [ "$(jl '.result.methods[] | select(.name == "ctm.tenant.update") | .params[] | select(.name == "ssh_public_key") | .schema.type')" = array ]
   [ "$(jl '.result.methods[] | select(.name == "ctm.tenant.apply") | .params[] | select(.name == "plan") | .["x-anfs-option"]')" = --plan ]
   [ "$(jl '.result["x-anfs-tools"] | keys | join(" ")')" = ctm ]
   [ "$(jl '.result.components.schemas | has("Messages")')" = true ]
@@ -291,7 +344,7 @@ S
   grep -q '^KillMode=process$' "$unit"
   run "$CTM" door status --json
   [ "$status" -eq 0 ]
-  [ "$(yq -p=json -oy '.status + " " + .socket + " " + (.methods | length | tostring)' <<< "$output")" = "running $(SOCK) 10" ]
+  [ "$(yq -p=json -oy '.status + " " + .socket + " " + (.methods | length | tostring)' <<< "$output")" = "running $(SOCK) 15" ]
   # the package's removal closes it; a reinstall does not
   _ANFS_LIB_DIR="$ANFS_LIB" bash -c 'keep_tracker=true; . "$1"; post_remove' _ "$PKG/install.sh"
   [ -e "$unit" ]

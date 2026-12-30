@@ -166,7 +166,8 @@ cli_cmd "instance remove" "Take an instance out of the tenant's file
 
 Out of <env>/<tenant>/<site>.yml, everything else in it as it was. Nothing in the cluster: it
 runs on until ctm apply, which destroys it and its disk; ctm plan says so first. Until then ctm
-instance list has it, its state removed." \
+instance list has it, its state removed." --changes \
+  --opt "-n --dry-run: Say what would be done; change nothing" \
   "${_tenant[@]}" --arg "name: The instance" "${_site[@]}" \
   --example "ctm instance rm acme web1"
 cli_cmd "instance down" "Shut an instance down, and keep it so
@@ -274,8 +275,8 @@ ctm door up opens a socket, $XDG_RUNTIME_DIR/anfs/sockets/ctm.sock, that takes
 the toolkit API's requests (anfs rpc: JSON-RPC 2.0, one a line) for these and
 refuses every other, with nothing run:
 
-  ctm.tenant.list, show, create, plan, apply, test
-  ctm.instance.list, show, create
+  ctm.tenant.list, show, create, update, plan, apply, test
+  ctm.instance.list, show, create, remove, down, up, restart
   ctm.image.list
   rpc.discover, anfs.version.show    what a client asks first; ctm's part alone
 
@@ -293,9 +294,22 @@ A plan and what follows it, as a program does them:
                                            code locked: another ctm works on it,
                                            ask again
 
-A failure's message is {error, field, code} where a field is at fault. A new
-tenant's key is ssh_public_key, its text: ssh_key, a file of this host's, is
-not taken here. An apply without a plan's id is refused. Nothing lists the sites a tenant can be made at.
+Where a field is at fault a failure has its name and a code: field and code
+in the error's data, or, of anfs 0.52.0, in its message as JSON {error, field,
+code}. The door's own refusals have both. A new tenant's key is
+ssh_public_key, its text: ssh_key, a file of this host's, is not taken here.
+An apply without a plan's id is refused. Nothing lists the sites a tenant can
+be made at.
+
+An update's ssh_public_key is a list, all the keys there are to be.
+
+down, up and restart answer once the instance is so, or could not be: 90
+seconds for a guest to shut down, so ask for them streaming. Their failures
+have field name and code pending (not made yet), removed (out of the file),
+unknown (no such instance), stopped (restart: it does not run), unresponsive
+(it did not react: down with force: true cuts its power), refused (by Proxmox),
+unconfirmed (what came of it is not known) and unwritten (done, and the file
+not written).
 
 An apply goes on when its caller goes away: ctm.tenant.show then says
 applying, and at its end ok or failed.
@@ -731,9 +745,9 @@ _instance_held() {
 }
 
 cmd_instance_remove() {
-  local name="$2" want text a b at made=true
+  local name="$2" want text a b at made=true what="its VM and its disk are there until ctm apply"
   _instance_held "$@"
-  [[ -n "${VM[$name]:-}" ]] || made=false
+  [[ -n "${VM[$name]:-}" ]] || made=false what="it was never made"
   want="$(yq -p=json -o=json -I=0 'del(.instances[strenv(N)])' <<< "$DOC")"
   # its own lines and no other: yq would take the comments beside them too
   text=""
@@ -745,12 +759,16 @@ cmd_instance_remove() {
     text="$(sed -E "$at$a,${b}d" "$FILE")"
   fi
   [[ -n "$text" && "$(yq -o=json -I=0 '.' <<< "$text" 2>/dev/null)" == "$want" ]] || text="$(yq 'del(.instances[strenv(N)])' "$FILE")"
-  ctm_file_put "$FILE" "$text" "$want" "take $name out" || anfs_die "$(anfs_display "$FILE") could not be written"
-  if $made; then anfs_item "$name" removed "from $REF's file at $SITE; it and its disk are there until ctm apply"
-  else anfs_item "$name" removed "from $REF's file at $SITE; it was never made"
+  if anfs_dry_run; then
+    ctm_file_says "$FILE" "$text" "$want" "take $name out"
+    anfs_change "$name" remove plan "out of $REF's file at $SITE; $what"
+    anfs_changes_end "$REF at $SITE: $name"
+    return
   fi
+  ctm_file_put "$FILE" "$text" "$want" "take $name out" || anfs_die "$(anfs_display "$FILE") could not be written"
+  anfs_change "$name" remove done "out of $REF's file at $SITE; $what"
   anfs_result tenant "$REF" site "$SITE" name "$name" state removed made? "$made"
-  anfs_next "ctm plan $REF"
+  anfs_changes_end "$REF at $SITE: $name is out of its file" "ctm plan $REF"
 }
 
 # A guest shut down, started or restarted, then its file. The guest comes first: the file says a

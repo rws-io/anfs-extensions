@@ -29,12 +29,18 @@ ALLOWED = {
     "ctm.tenant.list": ("read", 60),
     "ctm.tenant.show": ("read", 60),
     "ctm.tenant.create": ("write", 60),
+    "ctm.tenant.update": ("write", 60),
     "ctm.tenant.plan": ("write", 900),
     "ctm.tenant.apply": ("write", 7200),
     "ctm.tenant.test": ("write", 300),
     "ctm.instance.list": ("read", 60),
     "ctm.instance.show": ("read", 60),
     "ctm.instance.create": ("write", 60),
+    "ctm.instance.remove": ("write", 60),
+    # a guest has 90 seconds to shut down, and Proxmox some more to say so
+    "ctm.instance.down": ("write", 300),
+    "ctm.instance.up": ("write", 300),
+    "ctm.instance.restart": ("write", 300),
     "ctm.image.list": ("read", 60),
 }
 # what a method takes on the command line and not here: a file of this host's to read
@@ -50,9 +56,11 @@ SEND = 30  # seconds a caller may leave its answer unread
 
 
 class No(Exception):
-    def __init__(self, code, why, at=None):
-        super().__init__(why)
-        self.code, self.at = code, at
+    def __init__(self, code, why, at=None, field=None):
+        """field: (its name, a word for what is wrong with it), where one is at fault: as anfs 0.52.0 says
+        a tool's (the message JSON), and as those after it do (the error's data)."""
+        super().__init__(json.dumps({"error": why, "field": field[0], "code": field[1]}) if field else why)
+        self.code, self.at, self.data = code, at, {"field": field[0], "code": field[1]} if field else None
 
 
 def once(pairs):
@@ -98,16 +106,12 @@ def request(line):
         if not all(map(plain, v if isinstance(v, list) else [v])):
             raise No(-32602, f"param {json.dumps(k)}: a plain value, or a list of them, without control characters", at)
     if method == "ctm.tenant.apply" and not params.get("plan"):
-        raise No(-32602, field("plan", "required", "an apply here is of a plan someone was shown: give its id (ctm.tenant.plan)"), at)
+        raise No(-32602, "an apply here is of a plan someone was shown: give its id (ctm.tenant.plan)", at, ("plan", "required"))
     key = params.get("ssh_public_key")
-    if method == "ctm.tenant.create" and key is not None and not (isinstance(key, str) and KEY.match(key)):
-        raise No(-32602, field("ssh_public_key", "invalid", "that is not a public key (the .pub file's one line)"), at)
+    # one, or for an update a list of them
+    if key is not None and not all(isinstance(k, str) and KEY.match(k) for k in (key if isinstance(key, list) else [key])):
+        raise No(-32602, "that is not a public key (the .pub file's one line)", at, ("ssh_public_key", "invalid"))
     return at, method, params
-
-
-def field(name, code, why):
-    """A message as ctm's own are where a field is at fault."""
-    return json.dumps({"error": why, "field": name, "code": code})
 
 
 def own(method, result):
@@ -135,8 +139,8 @@ class Caller:
             except OSError:
                 self.gone = True
 
-    def error(self, at, code, why):
-        self.send({"jsonrpc": "2.0", "id": at, "error": {"code": code, "message": why}})
+    def error(self, at, code, why, data=None):
+        self.send({"jsonrpc": "2.0", "id": at, "error": {"code": code, "message": why, **({"data": data} if data else {})}})
 
     def serve(self):
         """Each line a call of its own; the connection ends when its caller has, and every call."""
@@ -157,7 +161,7 @@ class Caller:
                 try:
                     asked = request(line)
                 except No as e:
-                    self.error(e.at, e.code, str(e))
+                    self.error(e.at, e.code, str(e), e.data)
                     continue
                 if asked is None:
                     continue

@@ -10,6 +10,9 @@ command of cim's, `cim cluster offer`: nothing else of cim's is read.
     ctm plan acme        # the quota, the site's offer, OpenTofu's plan, its id; changes nothing
     ctm apply acme       # the same plan, a question, then that plan
     ctm instance list acme; ctm instance show acme web1
+    ctm instance down acme web1; ctm instance up acme web1; ctm instance restart acme web1
+    ctm instance remove acme web1    # out of the file; the next apply destroys it
+    ctm update acme --cores 4 --memory 4G
     ctm test acme        # what runs, against the files and the quota
     ctm destroy acme     # all of it, for good; its name is typed to confirm
     ctm list; ctm show acme; ctm validate
@@ -50,7 +53,42 @@ included, is refused, and nothing is written.
 
 `ctm instance list` has a status for each: `running` or `stopped`, asked of Proxmox then with
 ctm's token; `pending`, in the file and not made (or not there any more); `unknown`, when the
-cluster could not be asked, and a warning says why.
+cluster could not be asked, and a warning says why. Beside it is its state, what the file says:
+`running`, `stopped`, or `removed`: out of the file, and there until an apply.
+
+`ctm instance remove` takes an instance's own lines out of the file, no comment beside them, and
+does nothing in the cluster: `ctm plan` says its disk is lost, and `ctm apply` destroys it. Its
+name is not given to a new one before that.
+
+`ctm update` changes the quota and the keys in the files. A quota below what they use is refused.
+With `--site` it is that site's own quota, written whole; to go back to `tenant.yml`'s, take the
+site's out by hand. The keys given are all there are to be. A quota waits for no apply. New keys
+reach instances that exist with the next one: the provider makes their cloud-init drive again,
+**cuts their power** (it asks nothing of a guest without an agent) and starts them; a stopped one
+stays so. No disk is lost. Inside, it is cloud-init's: it takes the drive for a new instance's, so
+it adds the new keys and makes new host keys, and it takes no old key out: do that inside.
+
+## Shut down, started
+
+`ctm instance down` presses the guest's power button (ACPI), by Proxmox's API and ctm's token, and
+waits 90 seconds. The images have no guest agent, so nothing else can be asked. A guest that does
+not react runs on, and the command fails and says so; `--force` cuts the power. Once it is off the
+site's file says so (`web1: {.., state: stopped}`), and Proxmox is told not to start it with its
+node, so the next `ctm apply` has nothing to do and leaves it down. `up` is the reverse, and what an
+instance is when no state is written. A stopped one counts in the quota.
+
+**The guest comes first, then the file.** The file changes only when Proxmox says the guest is as
+asked. When Proxmox refuses, or the guest does not react, the file is as it was and so is the
+guest. When the answer is lost ctm looks at the guest once more; when that fails too it says that
+the outcome is not known, and the file is as it was. A ctm killed in between, or a guest that goes
+down after the 90 seconds, leaves the file saying `running`: `ctm instance list` shows the status
+and the state side by side, `ctm test` fails on it, `ctm plan` says it is started, and an apply
+starts it. Nothing is written that was not seen.
+
+`state: stopped` written by hand is the next apply's to do, and it does it by cutting the power, as
+the plan says.
+
+Only a VM in the tenant's own pool, with an ID of its own number, is touched (`sh/own.py`'s rule).
 
 ## A plan's id
 
@@ -117,8 +155,8 @@ Every command of ctm's is a method of the toolkit API on this host (`anfs rpc`:
 `ctm.instance.list`). For a program, such as a web app, there is a door in front of it: a socket
 that takes these and refuses everything else, with nothing run.
 
-    ctm.tenant.list, show, create, plan, apply, test
-    ctm.instance.list, show, create
+    ctm.tenant.list, show, create, update, plan, apply, test
+    ctm.instance.list, show, create, remove, down, up, restart
     ctm.image.list
     rpc.discover, anfs.version.show      what an SDK asks first; ctm's part alone
 
@@ -140,11 +178,13 @@ which values a method takes is ctm's declaration. 16 calls run at once; the next
 
 `tests/linux/run` in the bench (its head has the podman line), never on macOS: `bats`, `tofu`,
 `validate`. `tests/ctm.bats` uses stand-ins for cim, OpenTofu and Proxmox's API.
+`tests/power.bats` is an instance shut down, started and taken out.
 `tests/provider.bats` runs the real OpenTofu and provider against the stand-in API, which refuses
 what ctm's rights, as documented, do not allow; it needs the network. `tests/app.bats` is what a
 program needs of ctm, `tests/door.bats` the door, with core's own `anfs rpc` behind it. The bench needs a newer yq than its 4.52.4 (4.55.1 works): core's
 kinds register does not read with it, and then `-h` and `validate` end without a word.
 
-Only a cluster proves the rest: the provider with the real token, an instance's live status, the
+Only a cluster proves the rest: the provider with the real token, an instance's live status, that an
+image reacts to its power button, what cloud-init does with new keys, the
 door under the host's systemd, and tenants kept apart (`ctm help
 isolation`: ctm's token cannot run anything inside a guest, so those drills are by hand).
