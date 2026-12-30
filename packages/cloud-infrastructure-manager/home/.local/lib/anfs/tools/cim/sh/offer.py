@@ -1,0 +1,229 @@
+"""What a site gives a tenant operator (cim cluster offer), and the checks of it (cim cluster
+test): cluster.yml's tenants: against the cluster's API, read from here with cim's token, and with
+ctm's where the right is ctm's to prove. The standard library only. Changes nothing.
+
+  offer.py offer|test < request.json
+
+The request (sh/offer.sh): {site, endpoint, insecure, members, token_file, ctm_token_file, zone,
+range, mtu, cpu, storage, images, lan, vxlan: {ok, why}}. The tokens are read from their files,
+here, and are never in an argument, the output or an error.
+
+offer prints the offer, one JSON object. Every item has ok, and why when it is not:
+  api         endpoint, insecure (its certificate is not checked)
+  account     token_id, token_file (0600, on this host), pool: ctm's VMs are made in it, or in a
+              pool below it (ctm/<tenant>)
+  zone        id, type vxlan, nodes
+  range       cidr: the tenants' addresses are out of it
+  mtu         bytes, for the tenants' VMs
+  cpu         type: one every node has, so that a VM starts on any of them
+  images      storage (every node reads it), images: [{name, volid}], for a disk's import_from
+  storage     id: the VMs' disks
+  vxlan       port: the nodes take it from each other alone (as the cluster's last test found)
+  front_door, s3   offered: false until cim has them
+and ok: every item that is offered is ok. test prints a line per item instead; it fails (1) on
+what the cluster layer makes. The images are the NAS's, a service that comes after the cluster:
+said, and its own test's to fail.
+"""
+import ipaddress
+import json
+import ssl
+import sys
+import urllib.error
+import urllib.request
+
+POOL = "ctm"
+# qemu-server's CPUConfig.pm: each type's flags, as /proc/cpuinfo names them
+V2 = {"popcnt", "pni", "sse4_1", "sse4_2", "ssse3"}
+V2_AES = V2 | {"aes"}
+V3 = V2_AES | {"avx", "avx2", "bmi1", "bmi2", "f16c", "fma", "abm", "movbe", "xsave"}
+V4 = V3 | {"avx512f", "avx512bw", "avx512cd", "avx512dq", "avx512vl"}
+CPUS = {"x86-64-v2": V2, "x86-64-v2-AES": V2_AES, "x86-64-v3": V3, "x86-64-v4": V4}
+# what the cluster layer makes: cim cluster test fails on these alone
+CLUSTER = ("api", "account", "zone", "range", "mtu", "cpu", "storage")
+
+
+class No(Exception):
+    """An answer that is not one: the reason, a person's words; code, the API's (0: no answer)."""
+
+    def __init__(self, why, code=0):
+        super().__init__(why)
+        self.code = code
+
+
+class Api:
+    def __init__(self, endpoint, insecure, token_file, who):
+        self.base = endpoint.rstrip("/") + "/api2/json"
+        self.ctx = ssl.create_default_context()
+        if insecure:
+            self.ctx.check_hostname = False
+            self.ctx.verify_mode = ssl.CERT_NONE
+        self.who = who
+        try:
+            with open(token_file) as f:
+                self.token = f.readline().strip()
+        except OSError:
+            self.token = ""
+
+    def get(self, path):
+        if not self.token:
+            raise No(f"cim keeps no token for {self.who} (cim cluster apply makes it)")
+        req = urllib.request.Request(self.base + path, headers={"Authorization": f"PVEAPIToken={self.token}"})
+        try:
+            with urllib.request.urlopen(req, timeout=10, context=self.ctx) as r:
+                return json.load(r).get("data")
+        except urllib.error.HTTPError as e:
+            raise No(f"GET {path} as {self.who}: {e.code}", e.code) from None
+        except (OSError, ValueError) as e:
+            raise No(f"{self.base} does not answer ({getattr(e, 'reason', None) or type(e).__name__})") from None
+
+
+def item(check, **facts):
+    """An item of the offer: its facts, then ok and why, from check() (more facts, or No)."""
+    try:
+        facts.update(check() or {})
+        return {**facts, "ok": True}
+    except No as e:
+        return {**facts, "ok": False, "why": str(e)}
+
+
+def words(v):
+    if isinstance(v, str):
+        v = v.replace(";", ",").replace(" ", ",").split(",")
+    return sorted(str(x) for x in v or [] if str(x))
+
+
+def offer(r):
+    cim = Api(r["endpoint"], r["insecure"], r["token_file"], "cim@pve!cim")
+    ctm = Api(r["endpoint"], r["insecure"], r["ctm_token_file"], "ctm@pve!ctm")
+    members, zone = r["members"], r["zone"]
+
+    def api():
+        ctm.get("/version")
+
+    def account():
+        """ctm's token has its pool, and is refused every VM that is not in it."""
+        perms = ctm.get("/access/permissions") or {}
+        if not (perms.get(f"/pool/{POOL}") or {}).get("VM.Allocate"):
+            raise No(f"ctm's token cannot make a VM in the pool {POOL} (cim cluster apply)")
+        seen = {v.get("vmid") for v in ctm.get("/cluster/resources?type=vm") or []}
+        others = [v for v in cim.get("/cluster/resources?type=vm") or []
+                  if v.get("type", "qemu") in ("qemu", "lxc")
+                  and str(v.get("pool") or "").split("/")[0] != POOL]
+        for v in others:
+            what = f"{v.get('type', 'qemu')} {v['vmid']} ({v.get('name', '')}), which is not in its pool"
+            if v["vmid"] in seen:
+                raise No(f"ctm's token is shown {what}")
+            try:
+                ctm.get(f"/nodes/{v['node']}/{v.get('type', 'qemu')}/{v['vmid']}/config")
+            except No as e:
+                if e.code == 403:
+                    continue
+                raise No(f"whether ctm's token reads {what}, is not known: {e}") from None
+            raise No(f"ctm's token reads {what}")
+        return {"refused": len(others)}
+
+    def running():
+        z = next((z for z in cim.get("/cluster/sdn/zones?running=1") or [] if z.get("zone") == zone), None)
+        if z is None:
+            raise No(f"no zone {zone} is applied in the cluster (cim cluster apply)")
+        return z
+
+    def zone_():
+        z = running()
+        if z.get("type") != "vxlan":
+            raise No(f"zone {zone} is of type {z.get('type')}, not vxlan")
+        away = [m for m in members
+                if not any(x.get("zone") == zone and x.get("status") == "available"
+                           for x in cim.get(f"/nodes/{m}/sdn/zones") or [])]
+        if away:
+            raise No(f"zone {zone} is not available on {', '.join(away)}")
+
+    def range_():
+        try:
+            net = ipaddress.ip_network(r["range"])
+        except ValueError:
+            raise No(f"tenant_supernet {r['range'] or '(none)'} is not a network (group_vars/all.yml)") from None
+        for lan in r["lan"]:
+            if net.overlaps(ipaddress.ip_network(lan, strict=False)):
+                raise No(f"tenant_supernet {net} overlaps the site's own {lan}")
+
+    def mtu():
+        have = running().get("mtu")
+        if str(have) != str(r["mtu"]):
+            raise No(f"zone {zone} has mtu {have or 'unset'}, not {r['mtu']}")
+
+    def cpu():
+        for m in members:
+            flags = set(((cim.get(f"/nodes/{m}/status") or {}).get("cpuinfo") or {}).get("flags", "").split())
+            lacks = sorted(CPUS[r["cpu"]] - flags)
+            if lacks:
+                raise No(f"{m}'s processor is no {r['cpu']}: it lacks {', '.join(lacks)}")
+
+    def store(sid, content):
+        for m in members:
+            s = cim.get(f"/nodes/{m}/storage/{sid}/status") or {}
+            if not int(s.get("active") or 0):
+                raise No(f"storage {sid} is not active on {m}")
+            if content not in words(s.get("content")):
+                raise No(f"storage {sid} does not hold {content} (it holds {', '.join(words(s.get('content'))) or 'nothing'})")
+
+    def images():
+        store(r["images"], "import")
+        vols = cim.get(f"/nodes/{members[0]}/storage/{r['images']}/content?content=import") or []
+        have = sorted(v["volid"] for v in vols)
+        if not have:
+            raise No(f"storage {r['images']} holds no image (services.yml: the share's images)")
+        return {"images": [{"name": v.rsplit("/", 1)[-1].rsplit(".", 1)[0], "volid": v} for v in have]}
+
+    out = {
+        "site": r["site"],
+        "api": item(api, endpoint=r["endpoint"], insecure=r["insecure"]),
+        "account": item(account, token_id="ctm@pve!ctm", token_file=r["ctm_token_file"], pool=POOL),
+        "zone": item(zone_, id=zone, type="vxlan", nodes=members),
+        "range": item(range_, cidr=r["range"]),
+        "mtu": item(mtu, bytes=r["mtu"]),
+        "cpu": item(cpu, type=r["cpu"]),
+        "images": (item(images, storage=r["images"], images=[]) if r["images"]
+                   else {"offered": False, "ok": False, "why": "cluster.yml's tenants names no images storage"}),
+        "storage": item(lambda: store(r["storage"], "images"), id=r["storage"]),
+        "vxlan": {"port": 4789, **r["vxlan"]},
+        "front_door": {"offered": False, "ok": False, "why": "cim has no front door yet"},
+        "s3": {"offered": False, "ok": False, "why": "cim has no S3 endpoint yet"},
+    }
+    out["ok"] = all(v["ok"] for v in out.values() if isinstance(v, dict) and v.get("offered", True))
+    return out
+
+
+SAYS = {
+    "api": "the API takes ctm's token at {endpoint}",
+    "account": "ctm's token has the pool {pool}, and is refused the {refused} other guests",
+    "zone": "the tenants' zone {id} is available on every node",
+    "range": "the tenants' range {cidr} is clear of the site's networks",
+    "mtu": "the tenants' mtu is {bytes}",
+    "cpu": "every node has the CPU type {type}",
+    "images": "every node reads the images on {storage}",
+    "storage": "every node has {id} for the tenants' disks",
+}
+
+
+def test(out):
+    failed = False
+    for name, says in SAYS.items():
+        v = out[name]
+        if v["ok"]:
+            print(f"  ok: {says.format(**v)}")
+        elif name in CLUSTER:
+            print(f"  not ok: the offer's {name}: {v['why']}")
+            failed = True
+        else:
+            print(f"  not yet: the offer's {name}: {v['why']} (a service's: not the cluster's to fail)")
+    for name in ("front_door", "s3"):
+        print(f"  not offered: {name}: {out[name]['why']}")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    made = offer(json.load(sys.stdin))
+    if sys.argv[1] == "test":
+        sys.exit(test(made))
+    print(json.dumps(made, indent=2))

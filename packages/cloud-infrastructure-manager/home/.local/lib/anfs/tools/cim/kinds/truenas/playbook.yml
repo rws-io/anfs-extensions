@@ -17,6 +17,9 @@
 #     shares:                      # default: backups (content backup) and iso (content iso)
 #       backups: {content: [backup]}
 #       iso: {content: [iso]}
+#       # disk images every node reads, for VMs' disks (import_from): downloaded once, by name. What
+#       # a name holds is never replaced or removed: a newer image is a new name
+#       images: {content: [import], images: {debian-13-20261217: {url: https://..., checksum: "sha512:..."}}}
 #       # not a Proxmox storage: open to the site host, every user mapped to its writer (made)
 #       snapshots: {storage: false, networks: [10.41.0.1/32], mapall: {uid: 1000, gid: 1000, name: node2-snap}}
 #
@@ -25,7 +28,9 @@
 #    and NFS share per share (open to storage_cidr alone), the NFS
 #    service; a check run looks only, verify says what is not so
 # 2. the cluster (its first member, cluster.yml's): each share a Proxmox NFS storage, <entry>-<share>
-#    (pvesm add nfs; storage.cfg is the cluster's, so once); verify: active on every member
+#    (pvesm add nfs; storage.cfg is the cluster's, so once); verify: active on every member;
+#    then each image a share names and its storage does not hold (Proxmox's download-url, on that
+#    member; its checksum checked by Proxmox)
 # 3. what was found (plan.json) and, after an apply, what it publishes (outputs.json)
 
 - name: The NAS, through its API
@@ -86,6 +91,7 @@
     nas: "{{ hostvars['localhost'].nas }}"
     nas_mode: "{{ hostvars['localhost'].nas_run_mode }}"
     nas_members: "{{ hostvars['localhost'].nas_members }}"
+    storage_images: "{{ nas.storages | selectattr('images', 'defined') | selectattr('images') | list }}"
   tasks:
     - name: The cluster's storage
       ansible.builtin.command: pvesh get /storage --output-format json
@@ -118,6 +124,42 @@
       loop_control: {label: "{{ item.id }}"}
       when: nas_mode == 'apply'
 
+    - name: The images each storage holds, of those whose share names some
+      ansible.builtin.command: pvesh get /nodes/{{ inventory_hostname }}/storage/{{ item.id }}/content --content import --output-format json
+      loop: "{{ storage_images }}"
+      loop_control: {label: "{{ item.id }}"}
+      register: pve_images
+      changed_when: false
+      check_mode: false
+      # a plan's, or a verify's, whose storage is not there yet: every image is to be downloaded
+      failed_when: pve_images.rc != 0 and nas_mode == 'apply'
+
+    - name: Against the images the shares name
+      ansible.builtin.set_fact:
+        images_plan: "{{ storage_images | pve_images_plan(images_have) }}"
+      vars:
+        images_have: >-
+          {{ dict(pve_images.results | map(attribute='item.id')
+                  | zip(pve_images.results | map(attribute='stdout', default='[]') | map('default', '[]', true) | map('from_json'))) }}
+
+    - name: Download each image (download-url; Proxmox checks its checksum)
+      ansible.builtin.command:
+        argv: [pvesh, create, "/nodes/{{ inventory_hostname }}/storage/{{ item.storage }}/download-url", --content, import,
+               --filename, "{{ item.file }}", --url, "{{ item.url }}", --checksum-algorithm, "{{ item.algorithm }}", --checksum, "{{ item.checksum }}"]
+      loop: "{{ images_plan.add }}"
+      loop_control: {label: "{{ item.storage }} {{ item.file }}"}
+      register: pve_download
+      when: nas_mode == 'apply'
+
+    - name: The images each storage holds, after the downloads
+      ansible.builtin.command: pvesh get /nodes/{{ inventory_hostname }}/storage/{{ item.storage }}/content --content import --output-format json
+      loop: "{{ images_plan.add }}"
+      loop_control: {label: "{{ item.storage }} {{ item.file }}"}
+      register: pve_images_after
+      changed_when: false
+      failed_when: pve_images_after.rc != 0 or ('import/' ~ item.file) not in pve_images_after.stdout
+      when: nas_mode == 'apply'
+
     - name: Each storage on each member
       ansible.builtin.command: pvesh get /nodes/{{ item.0 }}/storage/{{ item.1.id }}/status --output-format json
       loop: "{{ nas_members | product(nas.storages) | list }}"
@@ -131,7 +173,7 @@
     - name: Note what is wrong
       ansible.builtin.set_fact:
         storage_problems: >-
-          {{ (storage_plan.lines | map(attribute=1) | list)
+          {{ (storage_plan.lines | map(attribute=1) | list) + (images_plan.lines | map(attribute=1) | list)
              + (storage_inactive | map('first') | zip(storage_inactive | map('last') | map(attribute='id'))
                 | map('join', ': storage ') | map('regex_replace', '$', ' is not active (pvesm status)') | list) }}
       vars:
@@ -157,7 +199,7 @@
       ansible.builtin.copy:
         dest: "{{ entry_dir }}/plan.json"
         content: >-
-          {{ {'lines': nas.lines + hostvars[cim_storage_via].storage_plan.lines, 'notes': nas.notes | default([])} | to_nice_json }}
+          {{ {'lines': nas.lines + hostvars[cim_storage_via].storage_plan.lines + hostvars[cim_storage_via].images_plan.lines, 'notes': nas.notes | default([])} | to_nice_json }}
         mode: "0644"
       check_mode: false
       changed_when: false

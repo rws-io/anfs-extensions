@@ -26,3 +26,19 @@ cluster_local_storage: local
 cluster_local_content: [snippets, import]
 # Where the play leaves what it found to do for that storage (storage.yml), beside guests.json
 cluster_storage_file: "{{ lookup('ansible.builtin.env', '_CIM_FOUND') | default(lookup('ansible.builtin.env', '_CIM_STATE') ~ '/cluster', true) }}/storage.json"
+# Whose account token.yml makes: {user, token, what, strict, grants} (the apitoken filter); empty: cim's own
+cluster_token_account: {}
+cluster_token_user: "{{ cluster_token_account.user | default('cim@pve') }}"
+cluster_token_name: "{{ cluster_token_account.token | default('cim') }}"
+# A site ready for tenants (cluster.yml's tenants:). Where the play leaves what it found to do for
+# the zone, the pool and the nodes' VXLAN rule (tenants.yml), and for ctm's account
+cluster_tenants_file: "{{ cluster_storage_file | dirname }}/tenants.json"
+cluster_ctm_token_plan_file: "{{ cluster_storage_file | dirname }}/ctm-token.json"
+# Where cim keeps ctm's token's secret, on the site host (0600), beside its own: the offer names it
+cluster_ctm_token_file: "{{ (lookup('ansible.builtin.env', '_CIM_STATE') ~ '/secrets/cluster/ctm-api-token') if lookup('ansible.builtin.env', '_CIM_STATE') | length > 0 else '' }}"
+# On each member: the VXLAN rule, the unit that loads it at boot, and the file SDN's is read through
+cluster_vxlan_file: /etc/cim/vxlan.nft
+cluster_vxlan_unit: /etc/systemd/system/cim-vxlan.service
+cluster_interfaces_file: /etc/network/interfaces
+# How long the zone has to be available on every member after an apply of SDN: tries, 2 s apart
+cluster_sdn_wait_tries: 60

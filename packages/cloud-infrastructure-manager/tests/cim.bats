@@ -4046,6 +4046,18 @@ observed() {
   run "${argv[@]}" --check -e ansible_connection=local -e ansible_become=false -e "ansible_python_interpreter=$(command -v python3)" -v
   [ "$status" -eq 0 ] || { echo "$output"; false; }
   [[ "$output" == *"172.31.2.41"*"172.31.1.41"* ]]
+  # tenants: none declared above; declared, the zone's peers are the members' compute addresses
+  # (whatever the links), and a site with no range for them is refused
+  flat
+  [[ "$FLAT" == *"tenants: null"* && "$FLAT" != *"peers:"* ]] || { echo "$output"; false; }
+  printf 'name: sg\nmembers: [node2, node3]\nlinks: [storage]\ntenants: {}\n' > "$SITES/sg/cluster.yml"
+  run "${argv[@]}" --check -e ansible_connection=local -e ansible_become=false -e "ansible_python_interpreter=$(command -v python3)"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"the tenants' range"* ]]
+  run "${argv[@]}" --check -e tenant_supernet=10.0.0.0/16 -e ansible_connection=local -e ansible_become=false -e "ansible_python_interpreter=$(command -v python3)" -v
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  flat
+  [[ "$FLAT" == *"tenants: images: '' mtu: 1450 peers: node2: 172.31.1.41 node3: 172.31.1.14 storage: local-zfs zone: tenants"* ]] || { echo "$output"; false; }
   printf 'name: sg\nmembers: [node2]\nlinks: [ring]\n' > "$SITES/sg/cluster.yml"
   run "${argv[@]}" --check
   [ "$status" -ne 0 ]
@@ -6733,7 +6745,7 @@ while True:
   printf '{"name": "lab", "hosts": {"nas1": "127.0.0.1"}, "storage": {"cidr": "10.41.0.0/24"}, "telemetry": {"kind": "pcm-telemetry", "address": "10.40.0.1", "graphite_port": 2003}}\n' > "$ENTRY/site.json"
   truenas_run plan
   [ "$status" -eq 0 ] || { echo "$output $stderr"; kill "$FAKE_PID"; false; }
-  [ "$(yq -p=json -r '.lines[-1] | .[0] + " " + .[1]' <<< "$output")" = "+ reporting: Graphite exporter cim to 10.40.0.1:2003 (the site's telemetry)" ]
+  [ "$(yq -p=json -oy -r '.lines[-1] | .[0] + " " + .[1]' <<< "$output")" = "+ reporting: Graphite exporter cim to 10.40.0.1:2003 (the site's telemetry)" ]
   truenas_run apply
   [ "$status" -eq 0 ] || { echo "$output $stderr"; kill "$FAKE_PID"; false; }
   [ "$(yq -p=json -o=json -I0 '.exporters[0] | [.name, .enabled, .attributes.exporter_type, .attributes.destination_ip, .attributes.destination_port, .attributes.namespace]' "$FAKE/state.json")" = '["cim",true,"GRAPHITE","10.40.0.1",2003,"nas"]' ]
@@ -7184,6 +7196,442 @@ print([l for l in r["lines"] if l[0] == "~"][0][1])'
   [ "$(cat "$f")" = "cim@pve!cim=$(yq -p=json -r '.secrets["cim@pve!cim"]' "$FAKE_PVEUM_STATE")" ]
   [ "$(cat "$f")" != "cim@pve!cim=$secret" ]
   [ "$(yq -p=json -r '[.acls[] | select(.type == "token")] | length' "$FAKE_PVEUM_STATE")" -eq 1 ]
+}
+
+# --- A site ready for tenants (cluster.yml's tenants:) ------------------------------------------
+
+tenants_py() {
+  run python3 -B -c "
+import sys, json
+sys.path.insert(0, '$CIM_LIB/ansible/roles/cluster/filter_plugins')
+import tenants as t, apitoken as k
+D = {'zone': 'tenants', 'mtu': 1450, 'peers': {'pve1': '10.0.0.11', 'pve2': '10.0.0.12'}, 'storage': 'local-zfs', 'images': 'nas-images'}
+Z = {'zone': 'tenants', 'type': 'vxlan', 'peers': '10.0.0.12,10.0.0.11', 'mtu': 1450}
+P = [{'poolid': 'ctm'}]
+ADMIN = {'roleid': 'Administrator', 'privs': ','.join(t.VMS + t.SDN + k.PRIVS)}
+def made(acc):
+    r = k.cluster_token([], [ADMIN], [], [], False, acc)
+    roles = [ADMIN] + [{'roleid': c[3], 'privs': c[5]} for c in r['pre'] if c[1:3] == ['role', 'add']]
+    acls = [{'path': c[3], 'type': 'user' if c[4] == '--users' else 'token', 'ugid': c[5], 'roleid': c[7], 'propagate': int(c[9])}
+            for c in r['pre'] + r['post'] if c[1:3] == ['acl', 'modify']]
+    return r, roles, acls
+$1"
+}
+
+@test "the tenants filter: the VXLAN zone over every member, the pool; as declared no change; a difference set, one not applied applied; another type refused" {
+  tenants_py 'r = t.cluster_tenants_plan(D, [], [], [])
+print(json.dumps([" ".join(l) for l in r["lines"]]))
+print(" ".join(r["zone"][0]), r["apply"], " ".join(r["pool"][0]))
+r = t.cluster_tenants_plan(D, [Z], [Z], P)
+print(r["lines"], r["notes"], r["zone"], r["apply"], r["pool"])
+r = t.cluster_tenants_plan(D, [Z], [], P)
+print(r["lines"], r["zone"], r["apply"])
+r = t.cluster_tenants_plan(D, [dict(Z, peers="10.0.0.11", nodes="pve1", mtu=1400)], [Z], P)
+print(r["lines"][0][1]); print(" ".join(r["zone"][0]), r["apply"])
+r = t.cluster_tenants_plan(D, [dict(Z, type="simple")], [], P)
+print(r["differs"][0], r["zone"], r["apply"])'
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [ "${lines[0]}" = '["+ sdn zone tenants: vxlan over pve1, pve2, mtu 1450", "+ pool ctm: ctm'"'"'s VMs (a pool per tenant below it)"]' ]
+  [ "${lines[1]}" = "pvesh create /cluster/sdn/zones --type vxlan --zone tenants --peers 10.0.0.11,10.0.0.12 --mtu 1450 True pvesh create /pools --poolid ctm --comment cim" ]
+  [ "${lines[2]}" = "[] [] [] False []" ]
+  [[ "${lines[3]}" == *"declared, not applied on the nodes"*" [] True" ]]
+  [ "${lines[4]}" = "sdn zone tenants: peers 10.0.0.11 -> 10.0.0.11, 10.0.0.12; mtu 1400 -> 1450; on pve1 alone -> every node" ]
+  [ "${lines[5]}" = "pvesh set /cluster/sdn/zones/tenants --peers 10.0.0.11,10.0.0.12 --mtu 1450 --delete nodes True" ]
+  [[ "${lines[6]}" == "sdn zone tenants is of type simple, not vxlan: cim leaves it"*" [] False" ]]
+}
+
+@test "ctm's account: each role on its own path, nothing on / or /vms; applying SDN's right not propagated; as made no change; a right it has beside them is taken away" {
+  tenants_py 'r, roles, acls = made(t.cluster_ctm_account(D))
+for a in sorted((a["path"], a["roleid"], a["propagate"]) for a in acls if a["type"] == "token"): print(*a)
+print(len([a for a in acls if a["type"] == "user"]), r["create"], r["remove"])
+privs = {p for x in roles[1:] for p in k.privs_of(x)}
+print([p for p in sorted(privs) if p.split(".")[0] in ("User", "Sys", "Permissions", "Realm", "Group") or p in ("Datastore.Allocate", "Datastore.AllocateTemplate", "VM.Clone", "VM.Migrate")])
+print([a["path"] for a in acls if a["path"] == "/" or a["path"].startswith("/vms") or a["path"] == "/sdn/zones"])'
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [ "${lines[0]}" = "/pool/ctm ctm-vms 1" ]
+  [ "${lines[1]}" = "/sdn ctm-sdn 0" ]
+  [ "${lines[2]}" = "/sdn/zones/tenants ctm-sdn 1" ]
+  [ "${lines[3]}" = "/storage/local-zfs ctm-storage 1" ]
+  [ "${lines[4]}" = "/storage/nas-images ctm-images 1" ]
+  [ "${lines[5]}" = "5 True False" ]
+  [ "${lines[6]}" = "[]" ]
+  [ "${lines[7]}" = "[]" ]
+  tenants_py 'acc = t.cluster_ctm_account(D); r, roles, acls = made(acc)
+U, T = [{"userid": "ctm@pve"}], [{"tokenid": "ctm", "privsep": 1}]
+print(k.cluster_token(U, roles, acls, T, True, acc)["lines"])
+r = k.cluster_token([{"userid": "ctm@pve", "groups": "admins"}], roles, acls + [{"path": "/", "type": "user", "ugid": "ctm@pve", "roleid": "PVEAuditor", "propagate": 1}], T, True, acc)
+print(json.dumps([" ".join(l) for l in r["lines"]])); print(json.dumps(r["pre"]))
+wide = [dict(a, propagate=1) for a in acls]
+print([l[1] for l in k.cluster_token(U, roles, wide, T, True, acc)["lines"]])
+print(len(k.cluster_token([{"userid": "cim@pve"}], [ADMIN], [{"path": "/x", "type": "user", "ugid": "cim@pve", "roleid": "PVEAuditor"}], [], False)["pre"]))'
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [ "${lines[0]}" = "[]" ]
+  [ "${lines[1]}" = '["- user ctm@pve: out of its groups (admins), whose rights it had", "- acl / ctm@pve: role PVEAuditor, not one cim gives it"]' ]
+  [ "${lines[2]}" = '[["pveum", "user", "modify", "ctm@pve", "--groups", ""], ["pveum", "acl", "delete", "/", "--users", "ctm@pve", "--roles", "PVEAuditor"]]' ]
+  # /sdn propagated would be every zone: put back
+  [ "${lines[3]}" = "['acl /sdn ctm@pve: role ctm-sdn', 'acl /sdn ctm@pve!ctm: role ctm-sdn']" ]
+  # cim's own account is not strict: its role and ACL alone
+  [ "${lines[4]}" = 2 ]
+}
+
+@test "the nodes' VXLAN rule: UDP 4789 from the other nodes alone, in a table of cim's; the one loaded read back (nft -j), a rule gone or a peer more is not it" {
+  tenants_py 'print(t.cluster_vxlan_rules(["10.9.0.3", "10.9.0.2"]))
+port = {"match": {"op": "==", "left": {"payload": {"protocol": "udp", "field": "dport"}}, "right": 4789}}
+J = {"nftables": [{"metainfo": {}}, {"table": {"family": "inet", "name": "cim_vxlan"}},
+  {"chain": {"name": "input", "type": "filter", "hook": "input", "prio": -10, "policy": "accept"}},
+  {"set": {"name": "peers", "type": "ipv4_addr", "elem": ["10.9.0.2", "10.9.0.3"]}},
+  {"rule": {"expr": [port, {"match": {"op": "==", "left": {"payload": {"protocol": "ip", "field": "saddr"}}, "right": "@peers"}}, {"return": None}]}},
+  {"rule": {"expr": [port, {"counter": {"packets": 7, "bytes": 9}}, {"drop": None}]}}]}
+P2 = ["10.9.0.3", "10.9.0.2"]
+print("OK", t.cluster_vxlan_ok(J, P2), t.cluster_vxlan_ok(J, P2 + ["10.9.0.4"]), t.cluster_vxlan_ok({"nftables": J["nftables"][:-1]}, P2), t.cluster_vxlan_ok({}, P2))'
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [[ "$output" == *"elements = { 10.9.0.2, 10.9.0.3 }"* ]]
+  [[ "$output" == *$'udp dport 4789 ip saddr @peers return\n\t\tudp dport 4789 counter drop'* ]]
+  # made again as one transaction: never a moment without it, never twice
+  [[ "$output" == *$'}\ndelete table inet cim_vxlan\ntable inet cim_vxlan {'* ]]
+  [ "$(grep '^OK' <<< "$output")" = "OK True False False False" ]
+}
+
+# The cluster role's tenants tasks as this machine, pve1 of pve1 and pve2, against the fake pvesh,
+# pveum, nft and systemctl: ARGV is the run
+tenants_play() {
+  local venv ans="$CIM_LIB/ansible" b="$BATS_TEST_TMPDIR/bin"
+  test_venv
+  venv="$REPLY"
+  [[ -x "$venv/bin/ansible-playbook" ]] || skip "no cim venv at $venv (cim setup, or CIM_TEST_VENV)"
+  N="$BATS_TEST_TMPDIR/node"
+  mkdir -p "$b" "$BATS_TEST_TMPDIR/state/cluster" "$N"
+  ln -sf "$BATS_TEST_DIRNAME/fake-pvesh.py" "$b/pvesh"
+  ln -sf "$BATS_TEST_DIRNAME/fake-pveum.py" "$b/pveum"
+  # nft: the table that is loaded, as JSON, from the file the unit loaded; ifreload: there
+  cat > "$b/nft" <<'SH'
+#!/usr/bin/env python3
+import json, os, re, sys
+f = os.environ["NODE"] + "/loaded"
+if not os.path.exists(f):
+    sys.exit(1)
+el = re.search(r"elements = \{ (.*?) \}", open(f).read()).group(1).split(", ")
+port = {"match": {"op": "==", "left": {"payload": {"protocol": "udp", "field": "dport"}}, "right": 4789}}
+src = {"match": {"op": "==", "left": {"payload": {"protocol": "ip", "field": "saddr"}}, "right": "@peers"}}
+print(json.dumps({"nftables": [{"chain": {"type": "filter", "hook": "input"}}, {"set": {"name": "peers", "elem": el}},
+                               {"rule": {"expr": [port, src, {"return": None}]}}, {"rule": {"expr": [port, {"counter": {}}, {"drop": None}]}}]}))
+SH
+  cat > "$b/systemctl" <<'SH'
+#!/usr/bin/env bash
+case "$1" in
+  is-enabled) if [ -e "$NODE/enabled" ]; then echo enabled; else echo disabled; exit 1; fi ;;
+  enable) echo "$*" >> "$NODE/calls"; touch "$NODE/enabled" ;;
+  restart) echo "$*" >> "$NODE/calls"; cp "$NODE/vxlan.nft" "$NODE/loaded" ;;
+esac
+SH
+  printf '#!/bin/sh\n' > "$b/ifreload"
+  chmod +x "$b"/nft "$b"/systemctl "$b"/ifreload
+  printf 'auto lo\niface lo inet loopback\n' > "$N/interfaces"
+  cat > "$BATS_TEST_TMPDIR/p.yml" <<YML
+- hosts: cim_cluster
+  gather_facts: false
+  vars:
+    cluster_declared: {members: [pve1, pve2], tenants: {zone: tenants, mtu: 1450, storage: local-zfs, images: nas-images, peers: {pve1: 10.0.0.11, pve2: 10.0.0.12}}}
+    cluster_vxlan_file: $N/vxlan.nft
+    cluster_vxlan_unit: $N/cim-vxlan.service
+    cluster_interfaces_file: $N/interfaces
+    cluster_sdn_wait_tries: 1
+  tasks:
+    - ansible.builtin.include_role: {name: cluster, tasks_from: tenants_node}
+    - ansible.builtin.include_role: {name: cluster, tasks_from: tenants}
+YML
+  printf '[cim_cluster]\npve1\n' > "$BATS_TEST_TMPDIR/inv"
+  export ANSIBLE_CONFIG="$ans/ansible.cfg" ANSIBLE_COLLECTIONS_PATH="$TEST_COLLECTIONS" ANSIBLE_ROLES_PATH="$ans/roles" PYTHONDONTWRITEBYTECODE=1 PYTHONWARNINGS=ignore
+  export FAKE_PVESH_STATE="$BATS_TEST_TMPDIR/pvesh.json" FAKE_PVEUM_STATE="$BATS_TEST_TMPDIR/pveum.json" NODE="$N" _CIM_STATE="$BATS_TEST_TMPDIR/state" PATH="$b:$PATH"
+  ARGV=("$venv/bin/ansible-playbook" -i "$BATS_TEST_TMPDIR/inv" -e ansible_connection=local -e "ansible_python_interpreter=$venv/bin/python" "$BATS_TEST_TMPDIR/p.yml")
+}
+
+@test "the cluster's tenants tasks run: a check run plans and changes nothing; made; the second plan changes nothing; verify passes, then fails on what is undone" {
+  local s f secret
+  tenants_play
+  s="$_CIM_STATE/cluster" f="$_CIM_STATE/secrets/cluster/ctm-api-token"
+  run "${ARGV[@]}" --check </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [ "$(yq -p=json -oy -r '.lines[] | .[0] + " " + .[1]' "$s/tenants.json")" = "~ pve1: UDP 4789 (VXLAN) from the other nodes alone ($N/vxlan.nft)
+~ pve1: $N/interfaces reads interfaces.d (where SDN is written)
++ sdn zone tenants: vxlan over pve1, pve2, mtu 1450
++ pool ctm: ctm's VMs (a pool per tenant below it)" ]
+  [ "$(yq -p=json -oy -r '.lines[-1] | .[0] + " " + .[1]' "$s/ctm-token.json")" = "+ api token ctm@pve!ctm" ]
+  [ ! -e "$N/vxlan.nft" ] && [ ! -e "$N/calls" ] && [ ! -e "$f" ]
+  ! grep -q '^set\|^create' "$FAKE_PVESH_STATE.calls"
+  ! grep -q 'add\|modify\|delete' "$FAKE_PVEUM_STATE.calls"
+  # verify fails before it is made
+  run "${ARGV[@]}" -e cluster_tenants_verify=true </dev/null
+  [ "$status" -ne 0 ]
+  # made
+  run "${ARGV[@]}" </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  grep -q 'elements = { 10.0.0.12 }' "$N/loaded"
+  [ "$(tail -n1 "$N/interfaces")" = "source /etc/network/interfaces.d/*" ]
+  [ "$(grep -c '^set /cluster/sdn$\|^set /cluster/sdn ' "$FAKE_PVESH_STATE.calls")" -eq 1 ]
+  [ "$(yq -p=json -o=json -I0 '.zones_applied' "$FAKE_PVESH_STATE")" = '[{"type":"vxlan","zone":"tenants","peers":"10.0.0.11,10.0.0.12","mtu":"1450"}]' ]
+  secret="$(yq -p=json -r '.secrets["ctm@pve!ctm"]' "$FAKE_PVEUM_STATE")"
+  [ "$(cat "$f")" = "ctm@pve!ctm=$secret" ]
+  [ "$(file_mode "$f")" = 600 ]
+  [[ "$output" != *"$secret"* ]]
+  # cim's own token file is not touched
+  [ ! -e "$_CIM_STATE/secrets/cluster/proxmox-api-token" ]
+  # the second plan, and the second apply: nothing
+  : > "$FAKE_PVESH_STATE.calls"; : > "$FAKE_PVEUM_STATE.calls"; : > "$N/calls"
+  run "${ARGV[@]}" --check </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [ "$(yq -p=json -o=json -I0 '.lines' "$s/tenants.json")$(yq -p=json -o=json -I0 '.lines' "$s/ctm-token.json")" = '[][]' ]
+  run "${ARGV[@]}" </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [[ "$output" == *"changed=0"* ]]
+  ! grep -q '^set\|^create' "$FAKE_PVESH_STATE.calls"
+  ! grep -q 'add\|modify\|delete' "$FAKE_PVEUM_STATE.calls"
+  [ ! -s "$N/calls" ]
+  run "${ARGV[@]}" -e cluster_tenants_verify=true </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [[ "$output" == *"ctm's account (ctm@pve!ctm) are as declared"* ]]
+  # the zone not up on a member; a wider right given by hand; the rule not loaded: each fails it
+  FAKE_PVESH_SDN_AWAY=pve2 run "${ARGV[@]}" -e cluster_tenants_verify=true </dev/null
+  [ "$status" -ne 0 ]
+  flat
+  [[ "$FLAT" == *"zone tenants is not available on pve2"* ]]
+  pveum acl modify / --users ctm@pve --roles Administrator
+  run "${ARGV[@]}" -e cluster_tenants_verify=true </dev/null
+  [ "$status" -ne 0 ]
+  flat
+  [[ "$FLAT" == *"acl / ctm@pve: role Administrator, not one cim gives it"* ]]
+  run "${ARGV[@]}" </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  ! yq -p=json -r '.acls[].roleid' "$FAKE_PVEUM_STATE" | grep -q Administrator
+  rm "$N/loaded"
+  run "${ARGV[@]}" -e cluster_tenants_verify=true </dev/null
+  [ "$status" -ne 0 ]
+  flat
+  [[ "$FLAT" == *"not so: pve1: UDP 4789 (VXLAN)"* ]]
+}
+
+@test "the cluster's play: tenants after cim's token, before the checks; every member's rule, then one member; skipped where cluster.yml declares none" {
+  local p="$CIM_LIB/ansible/playbooks/cluster.yml" v="$CIM_LIB/ansible/playbooks/verify.yml" r="$CIM_LIB/ansible/roles/cluster/tasks" f
+  [ "$(yq '[.[-3:][].tasks[0]["ansible.builtin.include_role"].tasks_from] | join(" ")' "$p")" = "tenants_node tenants " ]
+  [ "$(yq '.[-3].tasks[0].when[0]' "$p")" = "cluster_declared.tenants is mapping" ]
+  [ "$(yq '.[-2].tasks[0].when | join(";")' "$p")" = "inventory_hostname == cluster_plan.via;cluster_declared.tenants is mapping;not ansible_check_mode or cluster_plan.state in ['matches', 'join']" ]
+  [ "$(yq '[.[-1].tasks[] | select(.["ansible.builtin.include_role"].tasks_from | test("^tenants")) | select(.vars.cluster_tenants_verify == true) | select(.when | contains(["cluster_declared.tenants is mapping"]))] | length' "$v")" -eq 2 ]
+  # every task that changes a thing: not in a check run, nor a verify
+  for f in tenants tenants_node; do
+    [ "$(yq '[explode(.) | .[] | select(.["ansible.builtin.command"] or .["ansible.builtin.file"] or .["ansible.builtin.copy"] or .["ansible.builtin.lineinfile"]) | select(.changed_when != false) | select([.when] | flatten | contains(["not ansible_check_mode", "not (cluster_tenants_verify | default(false) | bool)"]) | not)] | length' "$r/$f.yml")" -eq 0 ]
+  done
+}
+
+# rws_site with tenants declared
+tenants_site() {
+  rws_site
+  printf 'tenant_supernet: 10.0.0.0/16\ntenant_mtu: 1450\n' >> "$SITES/sg/inventory/group_vars/all.yml"
+  printf 'tenants: {images: nas-images, cpu: x86-64-v3}\n' >> "$SITES/sg/cluster.yml"
+  ok_record hosts node2
+  ok_record hosts node3
+}
+
+@test "cluster.yml's tenants is checked first: a map of what cim knows, the site's range, an mtu that fits; a site with none has the fingerprint it had" {
+  local fp all v
+  rws_site
+  all="$SITES/sg/inventory/group_vars/all.yml"
+  lib 'cim_site sg; cim_cluster_fp'
+  fp="$output"
+  printf 'tenant_supernet: 10.0.0.0/16\n' >> "$all"
+  lib 'cim_site sg; cim_cluster_fp'
+  [ "$output" = "$fp" ]
+  cp "$SITES/sg/cluster.yml" "$BATS_TEST_TMPDIR/c.yml"
+  while IFS='|' read -r v why; do
+    { cat "$BATS_TEST_TMPDIR/c.yml"; printf 'tenants: %s\n' "$v"; } > "$SITES/sg/cluster.yml"
+    lib 'cim_site sg; cim_cluster_problem; echo "[$REPLY]"'
+    [[ "$output" == *"$why"* ]] || { echo "$v: $output"; false; }
+  done <<'CASES'
+true|tenants: a map
+{zone: my-tenants}|tenants.zone: my-tenants is not a zone's name
+{zone: tenantzone}|tenants.zone: tenantzone is not a zone's name
+{cpu: host}|tenants.cpu: host is not x86-64-v2
+{images: "a b"}|tenants.images: a b is not a Proxmox storage's name
+{image: x}|tenants.image: not a key cim knows
+{}|[]
+{zone: t1, storage: local-zfs, images: nas-images, cpu: x86-64-v2-AES}|[]
+CASES
+  # its mtu and range are in the fingerprint once tenants are declared
+  lib 'cim_site sg; cim_cluster_fp'
+  fp="$output"
+  printf 'tenant_mtu: 1400\n' >> "$all"
+  lib 'cim_site sg; cim_cluster_fp'
+  [ "$output" != "$fp" ]
+  sed -i 's/tenant_mtu: 1400/tenant_mtu: 1500/' "$all"
+  lib 'cim_site sg; cim_cluster_problem; echo "[$REPLY]"'
+  [[ "$output" == *"tenant_mtu 1500 does not fit in lan_mtu 1500"* ]]
+  sed -i '/tenant_/d' "$all"
+  lib 'cim_site sg; cim_cluster_problem; echo "[$REPLY]"'
+  [[ "$output" == *"the site has no range for them"* ]]
+}
+
+@test "cluster plan: the tenants' lines from the check run (tenants.json, ctm-token.json); a right taken from ctm is a - line apply asks for" {
+  local b="$XDG_DATA_HOME/anfs/tools/cim/venv/bin/ansible-playbook"
+  tenants_site
+  observed '{"state": "matches", "name": "rws-lab", "create": false, "join": [], "via": "node2", "differences": []}'
+  sed -i 's|^echo "PLAY RECAP stub"$|[[ " $* " != *" --check "* ]] \|\| cp "$HOME"/found/* "$_CIM_FOUND/"\n&|' "$b"
+  mkdir -p "$HOME/found"
+  echo '{"lines": [["+", "sdn zone tenants: vxlan over node2, node3, mtu 1450"]], "notes": ["applying SDN applies whatever else is pending in it"]}' > "$HOME/found/tenants.json"
+  echo '{"lines": [["-", "acl / ctm@pve: role PVEAuditor, not one cim gives it"]], "notes": []}' > "$HOME/found/ctm-token.json"
+  run "$CIM" cluster plan
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  plan_lines
+  [ "${#PL[@]}" -eq 2 ]
+  [[ "${PL[0]}" == "+ cluster"*"sdn zone tenants: vxlan over node2, node3, mtu 1450" ]]
+  [[ "$output" == *"1 to create, 0 to change, 1 to destroy"*  && "$output" == *"whatever else is pending"* ]]
+  run "$CIM" cluster apply
+  [ "$status" -eq 64 ] || { echo "$status $output"; false; }
+  # the next plan starts from nothing
+  rm "$HOME"/found/*; touch "$HOME/found/none"
+  run "$CIM" cluster plan
+  [[ "$output" != *"sdn zone"* && "$output" != *PVEAuditor* ]]
+}
+
+# tenants_site, its API the fake one (tests/fake-pve-api.py), answering as a cluster that is as
+# declared: $API is what it answers
+offer_site() {
+  tenants_site
+  API="$BATS_TEST_TMPDIR/api.json"
+  python3 - "$API" <<'PY'
+import json, sys
+flags = "fpu aes popcnt pni sse4_1 sse4_2 ssse3 avx avx2 bmi1 bmi2 f16c fma abm movbe xsave"
+cim = {"/version": {}, "/cluster/sdn/zones?running=1": [{"zone": "tenants", "type": "vxlan", "mtu": 1450}],
+       "/cluster/resources?type=vm": [{"vmid": 100, "name": "router1", "node": "node2", "type": "qemu"},
+                                      {"vmid": 900, "name": "t1-web", "node": "node3", "type": "qemu", "pool": "ctm/t1"}],
+       "/nodes/node2/storage/nas-images/content?content=import": [{"volid": "nas-images:import/debian-13.qcow2"}]}
+for n in ("node2", "node3"):
+    cim[f"/nodes/{n}/sdn/zones"] = [{"zone": "tenants", "status": "available"}]
+    cim[f"/nodes/{n}/status"] = {"cpuinfo": {"flags": flags}}
+    cim[f"/nodes/{n}/storage/local-zfs/status"] = {"active": 1, "content": "images,rootdir"}
+    cim[f"/nodes/{n}/storage/nas-images/status"] = {"active": 1, "content": "import"}
+ctm = {"/version": {}, "/access/permissions": {"/pool/ctm": {"VM.Allocate": 1}},
+       "/cluster/resources?type=vm": [{"vmid": 900}], "/nodes/node3/qemu/900/config": {}}
+json.dump({"cim@pve!cim=s3cret": cim, "ctm@pve!ctm=t0ken": ctm}, open(sys.argv[1], "w"))
+PY
+  python3 -B "$BATS_TEST_DIRNAME/fake-pve-api.py" "$API" "$BATS_TEST_TMPDIR/port" 3>&- &
+  FAKE_PID=$!
+  for _ in $(seq 50); do [ -s "$BATS_TEST_TMPDIR/port" ] && break; sleep 0.1; done
+  printf 'proxmox: {endpoint: "http://127.0.0.1:%s/"}\n' "$(cat "$BATS_TEST_TMPDIR/port")" >> "$SITES/sg/site.yml"
+  (umask 077; echo 'ctm@pve!ctm=t0ken' > "$(STATE_SG)/secrets/cluster/ctm-api-token")
+  ok_record cluster cluster
+}
+
+@test "cluster offer: one JSON object naming every item, each ok or why not; no token in it; a site without tenants offers nothing" {
+  offer_site
+  run --separate-stderr "$CIM" cluster offer
+  [ "$status" -eq 0 ] || { echo "$output $stderr"; false; }
+  o() { yq -p=json -o=json -I0 "$1" <<< "$output"; }
+  [ "$(o 'keys')" = '["site","api","account","zone","range","mtu","cpu","images","storage","vxlan","front_door","s3","ok"]' ]
+  [ "$(o '[.ok, .api.ok, .account.ok, .zone.ok, .range.ok, .mtu.ok, .cpu.ok, .images.ok, .storage.ok, .vxlan.ok]')" = '[true,true,true,true,true,true,true,true,true,true]' ] || { echo "$output"; false; }
+  [ "$(o '[.api.endpoint, .zone.id, .range.cidr, .mtu.bytes, .cpu.type, .storage.id, .account.pool]')" = "[\"http://127.0.0.1:$(cat "$BATS_TEST_TMPDIR/port")\",\"tenants\",\"10.0.0.0/16\",1450,\"x86-64-v3\",\"local-zfs\",\"ctm\"]" ]
+  [ "$(o '.images.images')" = '[{"name":"debian-13","volid":"nas-images:import/debian-13.qcow2"}]' ]
+  [ "$(o '[.account.token_id, .account.token_file, .account.refused]')" = "[\"ctm@pve!ctm\",\"$(STATE_SG)/secrets/cluster/ctm-api-token\",1]" ]
+  [ "$(o '[.front_door.offered, .front_door.ok, .s3.offered, .s3.ok]')" = '[false,false,false,false]' ]
+  [[ "$output$stderr" != *t0ken* && "$output$stderr" != *s3cret* ]]
+  # what is not so says why, and the whole is not ok
+  yq -i -p=json -o=json '.["cim@pve!cim=s3cret"]["/nodes/node3/status"].cpuinfo.flags = "aes popcnt pni sse4_1 sse4_2 ssse3 avx" | .["cim@pve!cim=s3cret"]["/nodes/node3/sdn/zones"] = []' "$API"
+  run --separate-stderr "$CIM" cluster offer
+  [ "$status" -eq 0 ]
+  [ "$(o '[.ok, .cpu.ok, .zone.ok, .mtu.ok]')" = '[false,false,false,true]' ]
+  [[ "$(o '.cpu.why')" == *"node3's processor is no x86-64-v3: it lacks abm, avx2,"* ]]
+  [[ "$(o '.zone.why')" == *"not available on node3"* ]]
+  # changed since its last apply: whether the nodes' rule is loaded is not known
+  sed -i 's/cpu: x86-64-v3/cpu: x86-64-v2-AES/' "$SITES/sg/cluster.yml"
+  run --separate-stderr "$CIM" cluster offer
+  [ "$(o '[.vxlan.ok, .cpu.ok]')" = '[false,true]' ]
+  # the API not answering: every item says so, still JSON
+  kill "$FAKE_PID"; wait "$FAKE_PID" 2>/dev/null || true
+  run --separate-stderr "$CIM" cluster offer
+  [ "$status" -eq 0 ]
+  [ "$(o '[.api.ok, .storage.ok, .range.ok]')" = '[false,false,true]' ]
+  sed -i '/^tenants:/d' "$SITES/sg/cluster.yml"
+  run "$CIM" cluster offer
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"sg offers nothing to tenants"* ]]
+}
+
+@test "cluster test: each item of the offer; ctm's token reading a VM of cim's fails it, refused passes; the images are the NAS's, said and not failed" {
+  offer_site
+  run "$CIM" cluster test
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  for w in "the API takes ctm's token" "refused the 1 other guests" "zone tenants is available on every node" "range 10.0.0.0/16 is clear" "mtu is 1450" \
+    "CPU type x86-64-v3" "images on nas-images" "local-zfs for the tenants' disks"; do
+    grep -q "ok: .*$w" <<< "$output" || { echo "$w: $output"; false; }
+  done
+  [[ "$output" == *"not offered: front_door"* && "$output" == *"not offered: s3"* ]]
+  # it reads the router's VM: failed, and recorded so
+  yq -i -p=json -o=json '.["ctm@pve!ctm=t0ken"]["/nodes/node2/qemu/100/config"] = {}' "$API"
+  run "$CIM" cluster test
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"not ok: the offer's account: ctm's token reads qemu 100 (router1), which is not in its pool"* ]]
+  run "$CIM" status
+  [[ "$output" == *failed* ]]
+  # or is only shown it
+  yq -i -p=json -o=json 'del(.["ctm@pve!ctm=t0ken"]["/nodes/node2/qemu/100/config"]) | .["ctm@pve!ctm=t0ken"]["/cluster/resources?type=vm"] += [{"vmid": 100}]' "$API"
+  run "$CIM" cluster test
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"ctm's token is shown qemu 100 (router1)"* ]]
+  # no image yet: the services come after the cluster, so the cluster is ok
+  yq -i -p=json -o=json '.["ctm@pve!ctm=t0ken"]["/cluster/resources?type=vm"] = [] | .["cim@pve!cim=s3cret"]["/nodes/node2/storage/nas-images/content?content=import"] = []' "$API"
+  run "$CIM" cluster test
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [[ "$output" == *"not yet: the offer's images: storage nas-images holds no image"* ]]
+}
+
+@test "the truenas kind's images: a share's named with a checksum, downloaded once into its storage; refused without one, or on a share that is not import" {
+  run python3 -B -c "
+import sys, json
+sys.path[:0] = ['$CIM_LIB/kinds/truenas', '$CIM_LIB/kinds/truenas/filter_plugins']
+from truenas import images, Fail
+from pve_storage import pve_images_plan as p
+S = {'debian-13': {'url': 'https://x.test/d.qcow2', 'checksum': 'sha512:' + 'a' * 128}, 'noble': {'url': 'https://x.test/n.img', 'checksum': 'sha256:' + 'B' * 64}}
+W = [{'id': 'nas-images', 'images': images('nas', 'images', S, ['import'])}, {'id': 'nas-iso', 'images': []}]
+print([i['file'] for i in W[0]['images']])
+print(json.dumps(p(W, {})['lines']))
+print(p(W, {'nas-images': [{'volid': 'nas-images:import/debian-13.qcow2'}, {'volid': 'nas-images:import/noble.qcow2'}, {'volid': 'nas-images:import/old.qcow2'}]}))
+for spec, c in ((S, ['iso']), ({'d': {'url': 'https://x.test/d.qcow2'}}, ['import']), ({'d': {'url': 'https://x.test/d.iso', 'checksum': 'sha256:' + 'a' * 64}}, ['import']), ({'../d': {}}, ['import'])):
+    try: images('nas', 'images', spec, c); print('taken')
+    except Fail as e: print(e)"
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [ "${lines[0]}" = "['debian-13.qcow2', 'noble.qcow2']" ]
+  [ "${lines[1]}" = '[["+", "image nas-images:import/debian-13.qcow2: from https://x.test/d.qcow2"], ["+", "image nas-images:import/noble.qcow2: from https://x.test/n.img"]]' ]
+  [ "${lines[2]}" = "{'add': [], 'lines': []}" ]
+  [[ "${lines[3]}" == *"images need content: [import]"* ]]
+  [[ "${lines[4]}" == *"d: checksum: sha512:"* ]]
+  [[ "${lines[5]}" == *"is not a disk image Proxmox imports"* ]]
+  [[ "${lines[6]}" == *"is not a file's name"* ]]
+}
+
+@test "the truenas play's images: listed and downloaded through fake pvesh, once; then no change; a check run downloads nothing" {
+  local venv p="$BATS_TEST_TMPDIR/p.yml"
+  test_venv
+  venv="$REPLY"
+  [[ -x "$venv/bin/ansible-playbook" ]] || skip "no cim venv at $venv (cim setup, or CIM_TEST_VENV)"
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  ln -s "$BATS_TEST_DIRNAME/fake-pvesh.py" "$BATS_TEST_TMPDIR/bin/pvesh"
+  export FAKE_PVESH_STATE="$BATS_TEST_TMPDIR/pvesh.json" PATH="$BATS_TEST_TMPDIR/bin:$PATH" PYTHONDONTWRITEBYTECODE=1 PYTHONWARNINGS=ignore
+  export ANSIBLE_CONFIG="$CIM_LIB/ansible/ansible.cfg" ANSIBLE_COLLECTIONS_PATH="$TEST_COLLECTIONS" ANSIBLE_FILTER_PLUGINS="$CIM_LIB/kinds/truenas/filter_plugins"
+  # the play's own image tasks and its storage_images, as this machine
+  yq '[.[1] | {"hosts": "localhost", "gather_facts": false, "vars": {"storage_images": .vars.storage_images},
+    "tasks": [.tasks[] | select(.name | test("[Ii]mage"))]}]' "$CIM_LIB/kinds/truenas/playbook.yml" > "$p"
+  [ "$(yq '.[0].tasks | length' "$p")" -eq 4 ]
+  jq -n --arg c "$(printf 'a%.0s' $(seq 128))" '{nas: {storages: [{id: "nas-iso", images: []}, {id: "nas-images", images: [{file: "debian-13.qcow2", url: "https://x.test/d.qcow2", algorithm: "sha512", checksum: $c}]}]}}' > "$BATS_TEST_TMPDIR/v.json"
+  local -a argv=("$venv/bin/ansible-playbook" -i localhost, -e ansible_connection=local -e "ansible_python_interpreter=$venv/bin/python" -e "@$BATS_TEST_TMPDIR/v.json" "$p")
+  run "${argv[@]}" -e nas_mode=plan --check </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  ! grep -q '^create' "$FAKE_PVESH_STATE.calls"
+  run "${argv[@]}" -e nas_mode=apply </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [ "$(grep -c '^create /nodes/localhost/storage/nas-images/download-url' "$FAKE_PVESH_STATE.calls")" -eq 1 ]
+  : > "$FAKE_PVESH_STATE.calls"
+  run "${argv[@]}" -e nas_mode=apply </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [[ "$output" == *"changed=0"* ]]
+  ! grep -q '^create' "$FAKE_PVESH_STATE.calls"
 }
 
 @test "apply and destroy are the host's (real infrastructure): every one declared --host (anfs-dvzsb)" {

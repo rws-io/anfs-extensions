@@ -1,0 +1,130 @@
+# On each member, when cluster.yml declares tenants: what the tenants' zone (tenants.yml) stands on.
+#   - VXLAN (UDP 4789) taken from the cluster's other nodes alone, by their compute addresses: it
+#     is not encrypted, and other machines are on that network. An nftables table of cim's own
+#     (/etc/cim/vxlan.nft), loaded at boot by cim-vxlan.service; Proxmox's firewall, on or off,
+#     is left as it is (a drop in one table holds whatever another accepts).
+#   - /etc/network/interfaces reads interfaces.d, where Proxmox writes SDN's (its manual asks for
+#     the line; an install over Debian may not have it).
+# Leaves cluster_node_lines ([[sign, what]]) for tenants.yml's plan. Changes nothing in a check run
+# or a verify; cluster_tenants_verify: true fails on what is not so.
+- name: The rule's file, the unit, interfaces
+  ansible.builtin.slurp:
+    src: "{{ item }}"
+  loop: ["{{ cluster_vxlan_file }}", "{{ cluster_vxlan_unit }}", "{{ cluster_interfaces_file }}"]
+  register: cluster_n_files
+  failed_when: false
+
+- name: The table that is loaded
+  ansible.builtin.command: nft -j list table inet cim_vxlan
+  register: cluster_n_table
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Whether the unit is enabled
+  ansible.builtin.command: systemctl is-enabled {{ cluster_vxlan_unit | basename }}
+  register: cluster_n_enabled
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: nftables and ifupdown2 are there (Proxmox VE's own)
+  ansible.builtin.command: "{{ item }}"
+  loop: [which nft, which ifreload]
+  register: cluster_n_tools
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Against what it should be
+  ansible.builtin.set_fact:
+    cluster_n_rules: "{{ cluster_n_peers | cluster_vxlan_rules }}"
+    cluster_n_unit: "{{ cluster_n_unit_text }}"
+    cluster_n_rules_ok: >-
+      {{ (cluster_n_files.results[0].content | default('') | b64decode) == (cluster_n_peers | cluster_vxlan_rules)
+         and (cluster_n_files.results[1].content | default('') | b64decode) == cluster_n_unit_text
+         and cluster_n_enabled.stdout | trim == 'enabled'
+         and cluster_n_table.rc == 0 and (cluster_n_table.stdout | from_json | cluster_vxlan_ok(cluster_n_peers)) }}
+    cluster_n_source_ok: "{{ (cluster_n_files.results[2].content | default('') | b64decode) is search('(?m)^\\s*source(-directory)?\\s+(/etc/network/)?interfaces\\.d(/\\*|/)?\\s*$') }}"
+    cluster_n_missing: "{{ cluster_n_tools.results | rejectattr('rc', 'equalto', 0) | map(attribute='item') | map('split') | map('last') | list }}"
+  vars:
+    cluster_n_peers: "{{ cluster_declared.tenants.peers | dict2items | rejectattr('key', 'equalto', inventory_hostname) | map(attribute='value') | sort }}"
+    cluster_n_unit_text: |
+      # cim (the cluster role's tenants_node.yml): the VXLAN rule, before the network is up
+      [Unit]
+      Description=cim: VXLAN (UDP 4789) from the cluster's nodes alone
+      DefaultDependencies=no
+      After=local-fs.target
+      Wants=network-pre.target
+      Before=network-pre.target shutdown.target
+      Conflicts=shutdown.target
+
+      [Service]
+      Type=oneshot
+      RemainAfterExit=yes
+      ExecStart=/usr/sbin/nft -f {{ cluster_vxlan_file }}
+
+      [Install]
+      WantedBy=sysinit.target
+
+- name: The node's lines of the plan
+  ansible.builtin.set_fact:
+    cluster_node_lines: >-
+      {{ ([] if cluster_n_rules_ok else [['~', inventory_hostname ~ ': UDP 4789 (VXLAN) from the other nodes alone (' ~ cluster_vxlan_file ~ ')']])
+         + ([] if cluster_n_source_ok else [['~', inventory_hostname ~ ': ' ~ cluster_interfaces_file ~ ' reads interfaces.d (where SDN is written)']])
+         + (cluster_n_missing | map('regex_replace', '^(.*)$', inventory_hostname ~ ': \\1 is not there, and a Proxmox VE node has it') | map('regex_replace', '^', '~\t') | map('split', '\t') | list) }}
+
+- name: A node has nftables and ifupdown2
+  ansible.builtin.assert:
+    that: cluster_n_missing | length == 0
+    fail_msg: "{{ inventory_hostname }} has no {{ cluster_n_missing | join(', ') }}: SDN needs ifupdown2, the VXLAN rule nftables (apt install ifupdown2 nftables)"
+    quiet: true
+  when:
+    - not ansible_check_mode
+    - not (cluster_tenants_verify | default(false) | bool)
+
+- name: The rule's directory
+  ansible.builtin.file:
+    path: "{{ cluster_vxlan_file | dirname }}"
+    state: directory
+    mode: "0755"
+  when: &change
+    - not ansible_check_mode
+    - not (cluster_tenants_verify | default(false) | bool)
+    - not cluster_n_rules_ok
+
+- name: The rule, and the unit that loads it at boot
+  ansible.builtin.copy:
+    dest: "{{ item.dest }}"
+    content: "{{ item.content }}"
+    mode: "0644"
+  loop:
+    - {dest: "{{ cluster_vxlan_file }}", content: "{{ cluster_n_rules }}"}
+    - {dest: "{{ cluster_vxlan_unit }}", content: "{{ cluster_n_unit }}"}
+  loop_control: {label: "{{ item.dest }}"}
+  when: *change
+
+- name: Loaded, and at boot (systemctl)
+  ansible.builtin.command: "{{ item }}"
+  loop:
+    - systemctl daemon-reload
+    - systemctl enable {{ cluster_vxlan_unit | basename }}
+    - systemctl restart {{ cluster_vxlan_unit | basename }}
+  when: *change
+
+- name: interfaces reads interfaces.d
+  ansible.builtin.lineinfile:
+    path: "{{ cluster_interfaces_file }}"
+    line: source /etc/network/interfaces.d/*
+    insertafter: EOF
+  when:
+    - not ansible_check_mode
+    - not (cluster_tenants_verify | default(false) | bool)
+    - not cluster_n_source_ok
+
+- name: It is so
+  ansible.builtin.assert:
+    that: cluster_node_lines | length == 0
+    fail_msg: "not so: {{ cluster_node_lines | map(attribute=1) | join('; ') }} (cim cluster apply)"
+    success_msg: "{{ inventory_hostname }}: UDP 4789 (VXLAN) from the cluster's other nodes alone; interfaces reads SDN's"
+  when: cluster_tenants_verify | default(false) | bool

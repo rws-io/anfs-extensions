@@ -1,0 +1,42 @@
+# On one member of the cluster: an account cim makes (cluster_token_account; none is cim's own), its
+# user, roles, ACLs and token, against what they should be (the apitoken filter): cluster_token_plan.
+# Reads only. token.yml makes it so; tenants.yml's verify fails on what is not.
+- name: Where cim keeps the token's secret
+  ansible.builtin.stat:
+    path: "{{ cluster_token_file }}"
+  register: cluster_k_file
+  delegate_to: localhost
+  become: false
+  check_mode: false
+
+- name: The users
+  ansible.builtin.command: pveum user list --output-format json
+  register: cluster_k_users
+  changed_when: false
+  check_mode: false
+
+- name: The roles
+  ansible.builtin.command: pveum role list --output-format json
+  register: cluster_k_roles
+  changed_when: false
+  check_mode: false
+
+- name: The ACLs
+  ansible.builtin.command: pveum acl list --output-format json
+  register: cluster_k_acls
+  changed_when: false
+  check_mode: false
+
+- name: The user's tokens
+  ansible.builtin.command: pveum user token list {{ cluster_token_user }} --output-format json
+  register: cluster_k_tokens
+  changed_when: false
+  check_mode: false
+  when: cluster_k_users.stdout | from_json | selectattr('userid', 'equalto', cluster_token_user) | list | length > 0
+
+- name: Against what it should be
+  ansible.builtin.set_fact:
+    cluster_token_plan: >-
+      {{ cluster_k_users.stdout | from_json | cluster_token(cluster_k_roles.stdout | from_json,
+           cluster_k_acls.stdout | from_json, cluster_k_tokens.stdout | default('[]', true) | from_json,
+           cluster_k_file.stat.exists and cluster_k_file.stat.size > 0, cluster_token_account) }}

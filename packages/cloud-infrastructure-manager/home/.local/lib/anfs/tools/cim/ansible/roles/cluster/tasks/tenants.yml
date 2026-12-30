@@ -1,0 +1,133 @@
+# On one member of the running cluster (the plan's via), when cluster.yml declares tenants: what a
+# tenant operator (ctm) gets of the cluster (the tenants filter's header has the rights and why):
+#   - the tenants' zone: one SDN zone of type VXLAN over every member's compute address, the
+#     site's tenant_mtu; then SDN applied (pvesh set /cluster/sdn: all of SDN's, there is one)
+#   - the pool ctm, for its VMs
+#   - ctm@pve, its roles and its token ctm@pve!ctm (token.yml, with ctm's account), its secret kept
+#     on the site host (secrets/cluster/ctm-api-token, 0600)
+# Read, compared, left for cim cluster plan (tenants.json with each member's lines of
+# tenants_node.yml, ctm-token.json); then, not in a check run or a verify, made. A site that stops
+# declaring tenants keeps them: what tenants run on is not taken away by an edit (README).
+- name: The SDN zones, as configured
+  ansible.builtin.command: pvesh get /cluster/sdn/zones --output-format json
+  register: cluster_t_zones
+  changed_when: false
+  check_mode: false
+
+- name: The SDN zones, as applied
+  ansible.builtin.command: pvesh get /cluster/sdn/zones --running 1 --output-format json
+  register: cluster_t_running
+  changed_when: false
+  check_mode: false
+
+- name: The pools
+  ansible.builtin.command: pvesh get /pools --output-format json
+  register: cluster_t_pools
+  changed_when: false
+  check_mode: false
+
+- name: Against what cluster.yml declares
+  ansible.builtin.set_fact:
+    cluster_tenants_plan: >-
+      {{ cluster_declared.tenants | cluster_tenants_plan(cluster_t_zones.stdout | from_json,
+           cluster_t_running.stdout | from_json, cluster_t_pools.stdout | from_json) }}
+
+- name: Leave it for cim cluster plan
+  ansible.builtin.copy:
+    dest: "{{ cluster_tenants_file }}"
+    content: >-
+      {{ {'lines': (groups['cim_cluster'] | default([inventory_hostname]) | map('extract', hostvars) | map(attribute='cluster_node_lines', default=[]) | flatten(levels=1))
+                   + cluster_tenants_plan.lines, 'notes': cluster_tenants_plan.notes} | to_nice_json }}
+    mode: "0644"
+  delegate_to: localhost
+  become: false
+  check_mode: false
+  changed_when: false
+  when:
+    - lookup('ansible.builtin.env', '_CIM_STATE') | length > 0
+    - not (cluster_tenants_verify | default(false) | bool)
+
+- name: Say it
+  ansible.builtin.debug:
+    msg: "{{ (cluster_tenants_plan.lines | map('join', ' ') | list + cluster_tenants_plan.notes) or ['the tenants\\' zone and pool are as declared'] }}"
+
+- name: Refuse a zone of that name that is something else
+  ansible.builtin.assert:
+    that: cluster_tenants_plan.differs | length == 0
+    fail_msg: "{{ cluster_tenants_plan.differs | join('; ') }}"
+    quiet: true
+  when: not ansible_check_mode
+
+- name: The zone, the pool (pvesh)
+  ansible.builtin.command:
+    argv: "{{ item }}"
+  loop: "{{ cluster_tenants_plan.zone + cluster_tenants_plan.pool }}"
+  loop_control: {label: "{{ item[:3] | join(' ') }}"}
+  when:
+    - not ansible_check_mode
+    - not (cluster_tenants_verify | default(false) | bool)
+
+- name: SDN, applied on every node (pvesh set /cluster/sdn)
+  ansible.builtin.command: pvesh set /cluster/sdn
+  when:
+    - not ansible_check_mode
+    - not (cluster_tenants_verify | default(false) | bool)
+    - cluster_tenants_plan.apply
+
+- name: ctm's account and token
+  ansible.builtin.include_tasks: token.yml
+  vars: &ctm
+    cluster_token_account: "{{ cluster_declared.tenants | cluster_ctm_account }}"
+    cluster_token_file: "{{ cluster_ctm_token_file }}"
+    cluster_token_plan_file: "{{ cluster_ctm_token_plan_file }}"
+  when:
+    - cluster_ctm_token_file | length > 0
+    - not (cluster_tenants_verify | default(false) | bool)
+
+- name: The zone on each member
+  ansible.builtin.command: pvesh get /nodes/{{ item }}/sdn/zones --output-format json
+  loop: "{{ cluster_declared.members }}"
+  register: cluster_t_nodes
+  changed_when: false
+  until: >-
+    cluster_t_nodes.rc == 0 and (cluster_t_nodes.stdout | from_json | selectattr('zone', 'equalto', cluster_declared.tenants.zone)
+      | selectattr('status', 'equalto', 'available') | list | length == 1)
+  retries: "{{ 1 if cluster_tenants_verify | default(false) | bool else cluster_sdn_wait_tries }}"
+  delay: 2
+  failed_when: false
+  when: not ansible_check_mode
+
+- name: It is available on every member
+  ansible.builtin.assert:
+    that: cluster_t_away | length == 0
+    fail_msg: >-
+      the tenants' zone {{ cluster_declared.tenants.zone }} is not available on {{ cluster_t_away | join(', ') }}
+      (pvesh get /nodes/<node>/sdn/zones; the node's task log says what its network reload did)
+    success_msg: "the tenants' zone {{ cluster_declared.tenants.zone }} is available on {{ cluster_declared.members | join(', ') }}"
+  vars:
+    cluster_t_away: >-
+      {%- set away = [] -%}
+      {%- for r in cluster_t_nodes.results -%}
+      {%- if r.rc != 0 or (r.stdout | from_json | selectattr('zone', 'equalto', cluster_declared.tenants.zone)
+                           | selectattr('status', 'equalto', 'available') | list | length) != 1 -%}
+      {%- set _ = away.append(r.item) -%}
+      {%- endif -%}
+      {%- endfor -%}
+      {{ away }}
+  when: not ansible_check_mode
+
+- name: ctm's account, against what it should be
+  ansible.builtin.include_tasks: token_read.yml
+  vars: *ctm
+  when:
+    - cluster_ctm_token_file | length > 0
+    - cluster_tenants_verify | default(false) | bool
+
+- name: The zone, the pool and ctm's rights are as declared
+  ansible.builtin.assert:
+    that: cluster_t_problems | length == 0
+    fail_msg: "not as declared: {{ cluster_t_problems | join('; ') }} (cim cluster apply)"
+    success_msg: "the tenants' zone, pool and ctm's account (ctm@pve!ctm) are as declared"
+  vars:
+    cluster_t_problems: "{{ cluster_tenants_plan.problems + (cluster_token_plan.problems if cluster_ctm_token_file | length > 0 else []) }}"
+  when: cluster_tenants_verify | default(false) | bool

@@ -8,6 +8,7 @@
 #                                  content differs is set; one with another type, server or export
 #                                  is a difference cim does not touch (pvesm cannot change those:
 #                                  remove it by hand, then apply)
+#   pve_images_plan(want, have)    the images each storage of want names, against what it holds
 
 
 def _content(v):
@@ -40,6 +41,19 @@ def pve_storage_plan(want, have):
     return out
 
 
+def pve_images_plan(want, have):
+    """The images the shares name, against what their storages hold (have: {storage id: pvesh's
+    list of its content import}): {add: [{storage, file, url, algorithm, checksum}], lines}."""
+    out = {"add": [], "lines": []}
+    for w in want or []:
+        held = {str(v.get("volid", "")).rsplit("/", 1)[-1] for v in (have or {}).get(w["id"]) or []}
+        for i in w.get("images") or []:
+            if i["file"] not in held:
+                out["add"].append(dict(i, storage=w["id"]))
+                out["lines"].append(["+", "image %s:import/%s: from %s" % (w["id"], i["file"], i["url"])])
+    return out
+
+
 class FilterModule:
     def filters(self):
-        return {"pve_storage_plan": pve_storage_plan}
+        return {"pve_storage_plan": pve_storage_plan, "pve_images_plan": pve_images_plan}

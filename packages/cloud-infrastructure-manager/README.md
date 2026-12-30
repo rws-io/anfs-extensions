@@ -23,7 +23,7 @@ unless `ANFS_CIM_SSH_PRIVATE_KEY`), so the site's repo never holds a private key
 |---|---|---|
 | `site.yml` | the site: its name, cim's version, its environment (lab, staging, production), discovery's max age, the tofu backend, the API endpoint | |
 | `inventory/hosts.yml`, `group_vars/` | the metal, and the site's facts (the IP plan) | `hosts` (`cim host`) |
-| `cluster.yml` | its name, members, corosync links (the site's networks), qdevice, the guests' replication and HA | `cluster` (`cim cluster`) |
+| `cluster.yml` | its name, members, corosync links (the site's networks), qdevice, the guests' replication and HA, what tenants get (`tenants:`) | `cluster` (`cim cluster`) |
 | `network.yml` | one entry per top-level key, naming its kind (`router: {kind: router, ...}`) | `network` (`cim network`) |
 | `services.yml` | the same, for the services (`telemetry: {kind: pcm-telemetry, host: node2}`, `openbao: {kind: pcm-openbao, ...}`, `dns: {kind: pcm-dnsmasq, ...}`, `pxe: {kind: pcm-netboot, ...}`, `nas: {kind: truenas, ...}`) | `services` (`cim service`) |
 | `ssh/authorized_keys` | the public keys the site's hosts allow | |
@@ -155,6 +155,7 @@ else the only site in `ANFS_CIM_SITES_DIR`. Every list and `cim status` name it 
 | `cim host list\|show\|log\|ssh\|update` | the enrolled |
 | `cim host plan\|apply\|test [HOST…]` | the hosts layer: the hosts named, else every host |
 | `cim cluster show\|plan\|apply\|test` | the cluster |
+| `cim cluster offer` | what the site gives a tenant operator (ctm), as JSON, each item with its `ok` |
 | `cim network list\|show\|plan\|apply\|test\|destroy [ENTRY…]` | network.yml's entries |
 | `cim service list\|show\|plan\|apply\|test\|destroy [ENTRY…]` | services.yml's entries |
 | `cim media list\|add\|rm\|apply\|test\|attach\|detach` | the boot media |
@@ -190,7 +191,7 @@ What each layer runs:
 | Layer | plan | apply | test |
 |---|---|---|---|
 | hosts | `site.yml --check --diff -l H` (approximate) | `site.yml -l H` | `host-verify.yml -l H` |
-| cluster | `cluster.yml --check --diff`: the cluster that runs on the members against `cluster.yml` (else the members against the last apply's), the guests', the telemetry's and cim's API token's lines | `cluster.yml` | `verify.yml` (with members: on each, through the key), and cim's API token authenticates |
+| cluster | `cluster.yml --check --diff`: the cluster that runs on the members against `cluster.yml` (else the members against the last apply's), the guests', the telemetry's and cim's API token's lines | `cluster.yml` | `verify.yml` (with members: on each, through the key), and cim's API token authenticates; with tenants declared, each item of the offer |
 | network, services | the entry's run directory in cim's cache, `tofu plan -out` (kept there) | that plan while fresh, applied there, else a new one in its run directory; an entry of several members, one member at a time (below) | the kind's `verify.sh`, if any |
 | a kind that is a playbook (truenas, pcm-telemetry, pcm-openbao, pcm-dnsmasq, pcm-netboot) | its `playbook.yml --check --diff`: the lines it leaves (`plan.json`) | its run | its run with `cim_verify=true` |
 
@@ -283,6 +284,49 @@ no member's replication job failing (`pvesh get /nodes/<m>/replication`), every 
 replicated, HA quorate with an active manager and no dead local manager. A guest made after the
 cluster's apply (a network or service entry's VM) is replicated by the next `cim cluster apply`;
 the test fails until then.
+
+**A site ready for tenants** (rws-0tni): what a tenant operator, ctm, needs of the cluster before
+it can put a tenant on it. A site declares it in `cluster.yml`; one that does not is as it was:
+
+```yaml
+tenants:                 # {} takes every default
+  zone: tenants          # the SDN zone's name: 2 to 8 letters and digits
+  storage: local-zfs     # the tenants' disks; default all.yml's guest_datastore, else local-zfs
+  images: nas-images     # the storage with the images on offer (the truenas kind's); default none
+  cpu: x86-64-v2-AES     # the CPU type every node has: x86-64-v2, x86-64-v2-AES, x86-64-v3, x86-64-v4
+```
+
+The tenants' range and MTU are the site's (`tenant_supernet`, `tenant_mtu` in `group_vars/all.yml`;
+the MTU 50 below `lan_mtu`, VXLAN's own bytes). `cim cluster apply` then makes, each a line of
+`cim cluster plan` first:
+
+| What | How |
+|---|---|
+| the nodes take VXLAN (UDP 4789) from each other alone | on every member an nftables table of cim's own (`/etc/cim/vxlan.nft`, loaded at boot by `cim-vxlan.service`): it is not encrypted, and the compute network has other machines. Proxmox's firewall is left as it is. It goes by source address: a machine on that network that forges a node's address gets by |
+| the zone | one SDN zone of type VXLAN over every member's compute address, then `pvesh set /cluster/sdn` (one apply for all of SDN: what else is pending in it goes too) |
+| ctm's pool and account | the pool `ctm`; `ctm@pve` and its token `ctm@pve!ctm`, privilege-separated, its secret in `secrets/cluster/ctm-api-token` (0600), never printed; a role per kind of thing, below |
+
+| Role | On | What for |
+|---|---|---|
+| `ctm-vms` | `/pool/ctm`, and the pools below it | its VMs, a pool per tenant (`ctm/<tenant>`): `VM.Allocate`, `VM.Audit`, `VM.Config.*`, `VM.PowerMgmt`, `VM.GuestAgent.Audit`, `Pool.Allocate`, `Pool.Audit` |
+| `ctm-sdn` | the zone, and `/sdn` itself, not propagated | its VNets (`SDN.Allocate`, `SDN.Audit`, `SDN.Use`). Proxmox checks an apply of SDN on `/sdn` and nowhere narrower; not propagated, it gives nothing on another zone |
+| `ctm-storage` | the storage | `Datastore.AllocateSpace` |
+| `ctm-images` | the images' storage | `Datastore.Audit` |
+
+Nothing on `/`, `/vms` or a node: a guest outside its pool is refused, cim's among them. The
+account has these rights and no others: one given by hand (an ACL, a group) is a `-` line, taken
+away. Not among them: snippets (`Datastore.Allocate` on `local`, where cim's own are).
+
+**The offer**, `cim cluster offer`, is what ctm reads, and all it reads of cim's: `api`, `account`
+(its token's id and file), `zone`, `range`, `mtu`, `cpu`, `images`, `storage`, `vxlan`, `front_door`,
+`s3`, each with `ok` and, when it is not, `why`; `ok` for the whole. The front door and the S3
+endpoint are `offered: false` until cim has them. `cim cluster test` checks each, trying ctm's token
+on every guest that is not its own (each must be refused); the images are the NAS's, a service that
+comes after the cluster, so none yet is said and does not fail the cluster.
+
+A site that stops declaring `tenants:` keeps all of this: tenants run on it. By hand, once no
+VNet is left: `pvesh delete /cluster/sdn/zones/tenants`, `pvesh set /cluster/sdn`, `pveum user
+delete ctm@pve`, the pool, and on each node `cim-vxlan.service` and `nft delete table inet cim_vxlan`.
 
 **The backplane** is the machine cim runs on, a host like the others (`role: backplane`):
 configured here (`ansible_connection: local`, sudo when it needs it), never by ssh. A Raspberry

@@ -57,6 +57,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import socket
 import ssl
 import struct
@@ -268,6 +269,7 @@ def declared(entry, site):
         out.append({"name": share, "dataset": f"{pool['name']}/{share}", "path": f"/mnt/{pool['name']}/{share}",
                     "networks": sorted(str(n) for n in nets), "content": sorted(content),
                     "storage": f"{name}-{share}" if is_storage else None,
+                    "images": images(name, share, spec.get("images"), content),
                     "mapall": mapall(name, share, spec.get("mapall"), is_storage)})
     sa = str(entry.get("storage_address") or "")
     prefix = storage.split("/")[1] if "/" in storage else "24"
@@ -301,6 +303,34 @@ def host_facts(entry, site):
     except ValueError:
         return {}
     return h if isinstance(h, dict) else {}
+
+
+def images(name, share, spec, content):
+    """A share's disk images, [{file, url, algorithm, checksum}]: downloaded once into its Proxmox
+    storage (content import), for a VM's disk to be made from (import_from). By name: what a name
+    holds is never replaced, so a newer image is a new name."""
+    if spec is None:
+        return []
+    where = f"{name}: share {share}: images"
+    if "import" not in content:
+        raise Fail(f"{where}: the share's content is {', '.join(content) or 'not a Proxmox storage'}: images need content: [import]")
+    if not isinstance(spec, dict):
+        raise Fail(f"{where}: a map of <name>: {{url: <https://...>, checksum: <sha512|sha256>:<hex>}}")
+    out = []
+    for image, i in spec.items():
+        i = i if isinstance(i, dict) else {}
+        url, (algorithm, _, checksum) = str(i.get("url") or ""), str(i.get("checksum") or "").lower().partition(":")
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", str(image)):
+            raise Fail(f"{where}: {image} is not a file's name (letters, digits, . _ and -)")
+        if not re.fullmatch(r"https?://\S+", url):
+            raise Fail(f"{where}: {image}: url: the image's address (http or https)")
+        if len(checksum) != {"sha256": 64, "sha512": 128}.get(algorithm) or not re.fullmatch(r"[0-9a-f]+", checksum):
+            raise Fail(f"{where}: {image}: checksum: sha512:<128 hex digits> or sha256:<64>, as its publisher gives it")
+        ext = url.split("?")[0].rsplit(".", 1)[-1].lower()
+        if ext not in ("qcow2", "raw", "vmdk", "img"):
+            raise Fail(f"{where}: {image}: {url} is not a disk image Proxmox imports (.qcow2, .raw, .vmdk; .img is taken as qcow2)")
+        out.append({"file": f"{image}.{'qcow2' if ext == 'img' else ext}", "url": url, "algorithm": algorithm, "checksum": checksum})
+    return out
 
 
 def mapall(name, share, spec, is_storage):
@@ -722,7 +752,8 @@ class Run:
     def storages(self):
         d = self.d
         server = d["storage_address"] or d["address"]
-        return [{"id": s["storage"], "server": server, "export": s["path"], "content": s["content"]}
+        return [{"id": s["storage"], "server": server, "export": s["path"], "content": s["content"],
+                 **({"images": s["images"]} if s["images"] else {})}
                 for s in d["shares"] if s["storage"]]
 
     def go(self):

@@ -4,45 +4,9 @@
 # token's secret is printed by Proxmox once, when it is made: it goes straight to the site host's
 # cluster_token_file (0600, its directory 0700), never to the output or a log. A token cim keeps no
 # secret for (a restore) is deleted and made again: a - line in the plan, so apply asks.
-- name: Where cim keeps the token's secret
-  ansible.builtin.stat:
-    path: "{{ cluster_token_file }}"
-  register: cluster_k_file
-  delegate_to: localhost
-  become: false
-  check_mode: false
-
-- name: The users
-  ansible.builtin.command: pveum user list --output-format json
-  register: cluster_k_users
-  changed_when: false
-  check_mode: false
-
-- name: The roles
-  ansible.builtin.command: pveum role list --output-format json
-  register: cluster_k_roles
-  changed_when: false
-  check_mode: false
-
-- name: The ACLs
-  ansible.builtin.command: pveum acl list --output-format json
-  register: cluster_k_acls
-  changed_when: false
-  check_mode: false
-
-- name: cim's user's tokens
-  ansible.builtin.command: pveum user token list cim@pve --output-format json
-  register: cluster_k_tokens
-  changed_when: false
-  check_mode: false
-  when: cluster_k_users.stdout | from_json | selectattr('userid', 'equalto', 'cim@pve') | list | length > 0
-
-- name: Against what cim needs
-  ansible.builtin.set_fact:
-    cluster_token_plan: >-
-      {{ cluster_k_users.stdout | from_json | cluster_token(cluster_k_roles.stdout | from_json,
-           cluster_k_acls.stdout | from_json, cluster_k_tokens.stdout | default('[]', true) | from_json,
-           cluster_k_file.stat.exists and cluster_k_file.stat.size > 0) }}
+# tenants.yml includes it for ctm's too (cluster_token_account, with files of its own).
+- name: The account, against what it should be
+  ansible.builtin.include_tasks: token_read.yml
 
 - name: Leave it for cim cluster plan
   ansible.builtin.copy:
@@ -57,7 +21,7 @@
 
 - name: Say it
   ansible.builtin.debug:
-    msg: "{{ (cluster_token_plan.lines | map('join', ' ') | list + cluster_token_plan.notes) or ['cim\\'s API token is as it should be'] }}"
+    msg: "{{ (cluster_token_plan.lines | map('join', ' ') | list + cluster_token_plan.notes) or [cluster_token_user ~ '!' ~ cluster_token_name ~ ': the API token is as it should be'] }}"
 
 - name: The user, the role, the user's ACL (pveum)
   ansible.builtin.command:
@@ -67,7 +31,7 @@
   when: not ansible_check_mode
 
 - name: The token cim keeps no secret for, deleted
-  ansible.builtin.command: pveum user token remove cim@pve cim
+  ansible.builtin.command: pveum user token remove {{ cluster_token_user }} {{ cluster_token_name }}
   when:
     - not ansible_check_mode
     - cluster_token_plan.remove
@@ -85,7 +49,7 @@
     - cluster_token_plan.create
 
 - name: The token, made (its secret is shown once)
-  ansible.builtin.command: pveum user token add cim@pve cim --privsep 1 --comment cim --output-format json
+  ansible.builtin.command: pveum user token add {{ cluster_token_user }} {{ cluster_token_name }} --privsep 1 --comment cim --output-format json
   register: cluster_k_made
   no_log: true
   when:

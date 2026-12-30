@@ -8,7 +8,8 @@
 # link up to every other member (corosync-cfgtool -s); with replication or ha declared, each
 # member's replication jobs not failing, every declared guest replicated, HA running; Proxmox's
 # metric server and notification webhook as the site's telemetry declares them; Proxmox's local
-# storage allowing the content cim's kinds put on it (snippets, import) (cim's API token
+# storage allowing the content cim's kinds put on it (snippets, import); with tenants declared,
+# VXLAN from the nodes alone, the zone on every member, ctm's rights those cim gives (cim's API token
 # authenticating is checked by cim itself, after this play: sh/cluster.sh). A check run (cim cluster plan) skips the
 # members' checks: a cluster to be created is not there yet. To come: NAS storage on every node,
 # jumbo frames on the storage network, the KVMs and the boot media.
@@ -97,4 +98,25 @@
         cluster_storage_verify: true
       when:
         - not ansible_check_mode
+        - inventory_hostname == cluster_declared.members[0]
+
+    - name: Each member ready for the tenants' zone (VXLAN from the nodes alone)
+      ansible.builtin.include_role:
+        name: cluster
+        tasks_from: tenants_node
+      vars:
+        cluster_tenants_verify: true
+      when:
+        - not ansible_check_mode
+        - cluster_declared.tenants is mapping
+
+    - name: The tenants' zone, pool and ctm's account, as cluster.yml's tenants declare them
+      ansible.builtin.include_role:
+        name: cluster
+        tasks_from: tenants
+      vars:
+        cluster_tenants_verify: true
+      when:
+        - not ansible_check_mode
+        - cluster_declared.tenants is mapping
         - inventory_hostname == cluster_declared.members[0]

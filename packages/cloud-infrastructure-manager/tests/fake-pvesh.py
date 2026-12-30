@@ -11,6 +11,11 @@ and an OpenTelemetry metric server's create and set test the connection, a disab
 A storage's definition (the cluster role's storage.yml): /storage/<id>, get and set, in the
 state's "storage" (local made as a node has it, content iso,vztmpl,backup, when missing).
 
+The SDN zones and pools (tenants.yml): /cluster/sdn/zones, as configured or (--running 1) as
+applied, /cluster/sdn (set: applied), /nodes/<node>/sdn/zones (available once applied; $FAKE_PVESH_SDN_AWAY
+names a node it never is on), /pools. A storage's images (the truenas kind): /nodes/<node>/storage/
+<id>/content and download-url.
+
 And a node's DNS (the resolvers role): /nodes/<node>/dns, get and set, as Proxmox does it from
 and to resolv.conf, here $FAKE_PVESH_RESOLV (search, nameserver lines; set rewrites it whole).
 """
@@ -63,6 +68,10 @@ def main(argv):
     if path.startswith("/nodes/") and path.endswith("/dns"):
         return node_dns(verb, opts)
     s = load()
+    if path.startswith("/cluster/sdn") or path == "/pools" or "/sdn/zones" in path:
+        return tenants(s, verb, path, opts)
+    if path.startswith("/nodes/") and "/storage/" in path:
+        return node_storage(s, verb, path.split("/")[4], path.split("/")[5], opts)
     if path.startswith("/storage/"):
         return storage(s, verb, path[len("/storage/"):], opts)
     coll = next((c for c in COLLECTIONS if path == c or path.startswith(c + "/")), None)
@@ -119,6 +128,49 @@ def storage(s, verb, sid, opts):
     if verb != "set":
         return 2
     have.update(opts)
+    with open(STATE, "w") as f:
+        json.dump(s, f, indent=1)
+    return 0
+
+
+def tenants(s, verb, path, opts):
+    zones, applied, pools = (s.setdefault(k, []) for k in ("zones", "zones_applied", "pools"))
+    if verb == "get":
+        if path == "/pools":
+            out = pools
+        elif path.startswith("/nodes/"):
+            away = path.split("/")[2] == os.environ.get("FAKE_PVESH_SDN_AWAY")
+            out = [{"zone": z["zone"], "status": "pending" if away else "available"} for z in applied]
+        else:
+            out = applied if opts.get("running") else zones
+        print(json.dumps(out))
+        return 0
+    if verb == "create":
+        items, key = (pools, "poolid") if path == "/pools" else (zones, "zone")
+        if any(x[key] == opts[key] for x in items):
+            print(f"{opts[key]} already exists", file=sys.stderr)
+            return 255
+        items.append(opts)
+    elif path == "/cluster/sdn":
+        s["zones_applied"] = json.loads(json.dumps(zones))
+    else:
+        z = next(x for x in zones if x["zone"] == path.rsplit("/", 1)[1])
+        for k in opts.pop("delete", "").split(","):
+            z.pop(k, None)
+        z.update(opts)
+    with open(STATE, "w") as f:
+        json.dump(s, f, indent=1)
+    return 0
+
+
+def node_storage(s, verb, sid, what, opts):
+    images = s.setdefault("images", {}).setdefault(sid, [])
+    if verb == "get" and what == "content":
+        print(json.dumps([{"volid": f"{sid}:import/{i}", "content": "import"} for i in images]))
+        return 0
+    if verb != "create" or what != "download-url" or len(opts["checksum"]) != 128:
+        return 2
+    images.append(opts["filename"])
     with open(STATE, "w") as f:
         json.dump(s, f, indent=1)
     return 0

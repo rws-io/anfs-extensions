@@ -37,6 +37,22 @@ nas:
 | NFS | bound to `storage_address`, started at boot, running (`service.control START`, else `service.start`) | |
 | the cluster's storage | through the first member in `cluster.yml`: `pvesm add nfs <entry>-<share> --server <storage_address> --export /mnt/<pool>/<share> --content <content>` (storage.cfg is the cluster's) | `content` set when it differs; a storage of that name that is another type, server or export is refused (pvesm cannot change those) |
 
+**Disk images** (`images:` on a share whose content is `import`): what VMs' disks are made from
+(`import_from`), readable from every node, which a template on one node's local ZFS is not.
+
+```yaml
+    images:
+      content: [import]
+      images:
+        debian-13-20261217:
+          url: https://cloud.debian.org/images/cloud/trixie/20261217-2695/debian-13-genericcloud-amd64-20261217-2695.qcow2
+          checksum: "sha512:<128 hex digits>"   # or sha256:, as its publisher gives it
+```
+
+Each is downloaded once, by the first member, into `<entry>-<share>:import/<name>.qcow2` (Proxmox's
+download-url, which checks the checksum). `.qcow2`, `.raw` and `.vmdk`; an `.img` is taken as qcow2.
+What a name holds is never replaced, so a newer image is a new name; one no longer declared is kept.
+
 **A share that is not a Proxmox storage** (`storage: false`): no `pvesm add`, no `content`. The
 hosts layer mounts it (hosts.yml's `nfs_mounts: {/mnt/nas/snapshots: nas/snapshots}`, cim's
 `roles/nfs_mounts`: NFSv4, rpcbind masked), e.g. pcm-openbao's snapshots on the site host. Its

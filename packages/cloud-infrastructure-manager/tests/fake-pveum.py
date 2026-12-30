@@ -5,10 +5,10 @@ privileges are what the cluster knows). Each call is a line in $FAKE_PVEUM_STATE
 secret never is). The standard library only. As Proxmox: a token's secret is printed once, by
 token add; a token removed takes its ACLs with it; a role's privileges must be ones it knows.
 
-  pveum user list|add <userid> [--comment C]
+  pveum user list|add|modify <userid> [--comment C] [--groups G]
   pveum user token list|add|remove <userid> [<tokenid>] [--privsep 0|1] [--comment C]
   pveum role list|add|modify [<roleid>] [--privs A,B]
-  pveum acl list|modify <path> (--users U | --tokens T) --roles R [--propagate 0|1]
+  pveum acl list|modify|delete <path> (--users U | --tokens T) --roles R [--propagate 0|1]
   (each with --output-format json, ignored: the output is JSON)
 """
 import json
@@ -65,6 +65,8 @@ def main(argv):
         if any(u["userid"] == words[2] for u in s["users"]):
             return die(f"create user failed: user '{words[2]}' already exists")
         s["users"].append({"userid": words[2], **opts})
+    elif words[:2] == ["user", "modify"]:
+        next(u for u in s["users"] if u["userid"] == words[2]).update(opts)
     elif words[:2] == ["user", "token"]:
         verb, user = words[2], words[3]
         if not any(u["userid"] == user for u in s["users"]):
@@ -104,15 +106,19 @@ def main(argv):
             have["privs"] = ",".join(privs)
     elif words[:2] == ["acl", "list"]:
         out = s["acls"]
-    elif words[:2] == ["acl", "modify"]:
+    elif words[:2] in (["acl", "modify"], ["acl", "delete"]):
         kind, ugid = ("user", opts["users"]) if "users" in opts else ("token", opts["tokens"])
         if kind == "token":
             u, t = ugid.split("!")
             if not any(x["tokenid"] == t for x in s["tokens"].get(u, [])):
                 return die(f"no such token '{t}' for user '{u}'")
-        s["acls"] = [a for a in s["acls"] if not (a["path"] == words[2] and a["type"] == kind and a["ugid"] == ugid)]
-        s["acls"].append({"path": words[2], "type": kind, "ugid": ugid, "roleid": opts["roles"],
-                          "propagate": int(opts.get("propagate", 1))})
+        if not any(r["roleid"] == opts["roles"] for r in s["roles"]):
+            return die(f"role '{opts['roles']}' does not exist")
+        s["acls"] = [a for a in s["acls"] if not (a["path"] == words[2] and a["type"] == kind and a["ugid"] == ugid
+                                                  and a["roleid"] == opts["roles"])]
+        if words[1] == "modify":
+            s["acls"].append({"path": words[2], "type": kind, "ugid": ugid, "roleid": opts["roles"],
+                              "propagate": int(opts.get("propagate", 1))})
     else:
         return die(f"pveum {' '.join(words)}: not here", 2)
     with open(STATE, "w") as f:

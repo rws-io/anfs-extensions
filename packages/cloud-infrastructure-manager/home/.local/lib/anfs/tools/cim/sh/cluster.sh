@@ -57,6 +57,8 @@ cim_cluster_problem() {
   done < <(cim_cluster_links)
   (( n <= 8 )) || { REPLY="links: $n of them, corosync takes 8"; return 0; }
   cim_cluster_guests_problem
+  [[ -z "$REPLY" ]] || return 0
+  cim_cluster_tenants_problem
 }
 
 # What is wrong with cluster.yml's replication and ha, into REPLY ("" when nothing):
@@ -131,6 +133,15 @@ cim_cluster_token_plan_file() {
   printf '%s\n' "$(cim_cluster_found_dir)/token.json"
 }
 
+# What the last check run found to do for a site ready for tenants (the cluster role's tenants.yml):
+# the zone, the pool, the nodes' VXLAN rule, then ctm's account; {lines, notes} as guests.json's
+cim_cluster_tenants_file() {
+  printf '%s\n' "$(cim_cluster_found_dir)/tenants.json"
+}
+cim_cluster_ctm_token_plan_file() {
+  printf '%s\n' "$(cim_cluster_found_dir)/ctm-token.json"
+}
+
 # Where cim keeps its API token's secret (user@realm!name=secret), which the cluster layer makes
 # (token.yml) and the OpenTofu layers use when the environment has none (cim_tofu_require_token):
 # 0600, in the site's secrets (0700); recreated, never recovered, on a restore (anfs-j0v8)
@@ -179,11 +190,12 @@ cim_cluster_token_verify() {
 }
 
 # The guests' lines (cim_cluster_guests_file), the telemetry's (cim_cluster_telemetry_file), the
-# local storage's (cim_cluster_storage_file) and the API token's (cim_cluster_token_plan_file),
-# added to PLAN_LINES, the counts and PLAN_NOTES
+# local storage's (cim_cluster_storage_file), the API token's (cim_cluster_token_plan_file) and the
+# tenants' (cim_cluster_tenants_file, cim_cluster_ctm_token_plan_file), added to PLAN_LINES, the counts and PLAN_NOTES
 cim_cluster_plan_guests() {
   local f
-  for f in "$(cim_cluster_guests_file)" "$(cim_cluster_telemetry_file)" "$(cim_cluster_storage_file)" "$(cim_cluster_token_plan_file)"; do
+  for f in "$(cim_cluster_guests_file)" "$(cim_cluster_telemetry_file)" "$(cim_cluster_storage_file)" "$(cim_cluster_token_plan_file)" \
+    "$(cim_cluster_tenants_file)" "$(cim_cluster_ctm_token_plan_file)"; do
     cim_cluster_plan_file "$f"
   done
 }
@@ -257,6 +269,8 @@ cim_cluster_fp() {
       printf '%s %s\n' "$m" "$(cim_host_entry_fp "$m" 2>/dev/null)"
     done < <(cim_cluster_members)
     printf 'telemetry %s\n' "$(cim_telemetry_cluster_fp)"
+    # the zone's mtu and range, for a site that declares tenants (another's fingerprint is as it was)
+    ! cim_tenants_declared || printf 'tenants %s\n' "$(yq -o=json -I=0 '[.tenant_supernet, .tenant_mtu, .guest_datastore]' "$SITE_INV/group_vars/all.yml")"
   } | sha256sum | cut -c1-16
 }
 

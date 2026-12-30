@@ -134,7 +134,7 @@ cim_plan_cluster() {
   local a=$PLAN_ADD c=$PLAN_CHANGE d=$PLAN_DESTROY
   observed="$(cim_cluster_observed_file)"
   rm -f "$observed" "$(cim_cluster_guests_file)" "$(cim_cluster_telemetry_file)" "$(cim_cluster_storage_file)" \
-    "$(cim_cluster_token_plan_file)"
+    "$(cim_cluster_token_plan_file)" "$(cim_cluster_tenants_file)" "$(cim_cluster_ctm_token_plan_file)"
   if ${_CIM_PLAN_RUN:-true}; then
     log="$(cim_log_new plan-cluster)"
     _CIM_LOG="$log" _CIM_QUIET=true _CIM_CHECK=true cim_playbook cluster plan-cluster -e "cluster_file=$SITE_CLUSTER" || rc=$?
@@ -468,6 +468,8 @@ cim_test_layer() {
         cim_playbook verify verify-cluster -e "cluster_file=$SITE_CLUSTER" || r=$?
         # and cim's API token authenticates, from here, as the OpenTofu layers use it
         cim_cluster_token_verify || r=1
+        # and what the site offers a tenant operator, when it declares tenants
+        ! cim_tenants_declared || cim_offer_test || r=1
       else
         # read-only and here: no key needed, so it runs on a site not bootstrapped yet too
         cim_ansible_require
@@ -693,6 +695,23 @@ complete_entry() {
 cmd_cluster_plan() { cim_noun_plan cluster; }
 cmd_cluster_apply() { cim_noun_apply cluster; }
 cmd_cluster_test() { cim_noun_test cluster; }
+
+# The offer, on stdout. The nodes' VXLAN rule cannot be seen from the API: it is as the cluster's
+# last test or apply found it (its record).
+cmd_cluster_offer() {
+  local ok=true why=""
+  cim_require_yq
+  cim_site
+  cim_cluster_problem
+  [[ -z "$REPLY" ]] || anfs_die_next "$(cim_validate_site_cmd)" "$(anfs_display "$SITE_CLUSTER"): $REPLY"
+  cim_tenants_declared \
+    || anfs_die "$SITE_NAME offers nothing to tenants: $(anfs_display "$SITE_CLUSTER") declares none (tenants: {images: <storage>})"
+  cim_entry_stage cluster cluster
+  if [[ "$STATUS" != ok ]]; then
+    ok=false why="the cluster is $STATUS by its record: whether the nodes take VXLAN from each other alone is not known (cim cluster test)"
+  fi
+  cim_offer_request "$ok" "$why" | python3 -B "$ANFS_CIM_LIB_HOME/sh/offer.py" offer
+}
 
 cmd_network_list() { cim_entries_list network; }
 cmd_network_show() { cim_show_entry network "$1"; }

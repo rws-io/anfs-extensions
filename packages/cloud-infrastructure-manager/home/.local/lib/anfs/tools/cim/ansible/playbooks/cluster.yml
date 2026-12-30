@@ -25,12 +25,17 @@
 #      /), for the OpenTofu layers; its secret kept on the site host (secrets/cluster/
 #      proxmox-api-token, 0600), shown by Proxmox only when it is made; a check run compares only
 #      (_CIM_STATE/cluster/token.json)
-#   9. the site's checks (verify.yml): quorum, the members, the links up; replication healthy,
-#      HA running; the metric server and the webhook as declared; local allows snippets, import
+#   9. when cluster.yml declares tenants: on every member, VXLAN (UDP 4789) taken from the other
+#      nodes alone (tenants_node.yml); then on the same member the tenants' SDN zone (VXLAN), the
+#      pool ctm, ctm@pve with its roles and token (tenants.yml; its secret secrets/cluster/
+#      ctm-api-token); a check run compares only (_CIM_STATE/cluster/tenants.json, ctm-token.json)
+#  10. the site's checks (verify.yml): quorum, the members, the links up; replication healthy,
+#      HA running; the metric server and the webhook as declared; local allows snippets, import;
+#      what the tenants stand on, when declared
 #
 # The NAS is a service (services.yml, kind truenas): its pool, shares and the cluster's storage
-# from them. To come, in this order: Debian -> Proxmox on the members, the QDevice, SDN's
-# packages, the API token for ctm (backplane/docs/cim-plan.md §1, round 2).
+# from them. To come, in this order: Debian -> Proxmox on the members, the QDevice
+# (backplane/docs/cim-plan.md §1, round 2).
 
 - name: The cluster's prerequisites
   hosts: localhost
@@ -202,6 +207,39 @@
         - inventory_hostname == cluster_plan.via
         - lookup('ansible.builtin.env', '_CIM_STATE') | length > 0
         # a check run reads only from a cluster that runs (none yet: pveum has nothing to say)
+        - not ansible_check_mode or cluster_plan.state in ['matches', 'join']
+
+- name: Each member ready for the tenants' zone, when cluster.yml declares tenants
+  hosts: cim_cluster
+  become: true
+  gather_facts: false
+  vars:
+    cluster_declared: "{{ hostvars['localhost'].cluster_declared }}"
+    cluster_plan: "{{ hostvars['localhost'].cluster_plan }}"
+  tasks:
+    - name: VXLAN from the cluster's other nodes alone; interfaces reads SDN's
+      ansible.builtin.include_role:
+        name: cluster
+        tasks_from: tenants_node
+      when:
+        - cluster_declared.tenants is mapping
+        - not ansible_check_mode or cluster_plan.state in ['matches', 'join']
+
+- name: The tenants' zone, pool and ctm's account, through one member
+  hosts: cim_cluster
+  become: true
+  gather_facts: false
+  vars:
+    cluster_declared: "{{ hostvars['localhost'].cluster_declared }}"
+    cluster_plan: "{{ hostvars['localhost'].cluster_plan }}"
+  tasks:
+    - name: The VXLAN zone, the pool ctm, ctm@pve and its token, as cluster.yml's tenants declare them
+      ansible.builtin.include_role:
+        name: cluster
+        tasks_from: tenants
+      when:
+        - inventory_hostname == cluster_plan.via
+        - cluster_declared.tenants is mapping
         - not ansible_check_mode or cluster_plan.state in ['matches', 'join']
 
 - name: The site's checks

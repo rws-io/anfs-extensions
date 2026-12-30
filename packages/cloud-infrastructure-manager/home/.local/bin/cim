@@ -455,7 +455,7 @@ not in it, a ~ join line each; running as declared, no change (never applied: ap
 running otherwise (its name, its members, a link's addresses), a ~ line per difference, which
 apply refuses. Then, the cluster running, the guests' replication and HA (cluster.yml's
 replication and ha): + a job or an HA resource to make, ~ a schedule, - one of cim's no longer
-declared. Without a check run, the members against the last apply's. Says so when the hosts
+declared; and what its tenants: asks for (the zone, the pool, ctm's account, the nodes' VXLAN rule). Without a check run, the members against the last apply's. Says so when the hosts
 below are not all ok. Changes nothing: what the check run found, and its log, are in cim's
 cache, ~/.cache/anfs/tools/cim/sites/<site> (cim plan says more)." "${_site[@]}" \
 --example "cim cluster plan"
@@ -466,7 +466,8 @@ NEXT. The plan first unless -y; with no terminal, a plan with a - line is refuse
 -y. A cluster that runs already and matches cluster.yml is recorded as it is (adopted); one
 that differs is refused. None yet: pvecm create on the first member, then each other joins,
 one at a time. Then, through the first member, each replicated guest's jobs to every other
-member (pvesr) and its HA resource (ha-manager). Recorded with its members." --host \
+member (pvesr) and its HA resource (ha-manager). With tenants declared, the nodes' VXLAN rule,
+the tenants' zone, the pool ctm and ctm's account and token. Recorded with its members." --host \
   --opt "-y --yes: Do not ask" "${_site[@]}" \
   --example "cim cluster apply"
 cli_cmd "cluster test" "The site's checks, here and read-only: verify.yml
@@ -476,8 +477,19 @@ runs on a site not bootstrapped yet too); and when cluster.yml names members, on
 through the site's key: quorate, the cluster's name, every member in it and no other, each
 declared link up to every other member (corosync-cfgtool -s); with replication or ha declared,
 no replication job failing, every declared guest replicated, HA quorate with its manager
-active. Recorded when the site declares a cluster." "${_site[@]}" \
+active; with tenants declared, each item of cim cluster offer, that every node takes VXLAN from
+the others alone, and that ctm's token is refused every guest not its own. Recorded when the site declares a cluster." "${_site[@]}" \
   --example "cim cluster test"
+
+cli_cmd "cluster offer" "What the site gives a tenant operator (ctm), as JSON
+
+For a site whose cluster.yml declares tenants. One JSON object, read now from the cluster's API:
+api, account (ctm's token's id and file, never the token; its pool), zone, range, mtu, cpu,
+images, storage, vxlan, front_door, s3; each with ok, and why when it is not (offered: false for
+what cim does not have yet), and ok for the whole: every item offered is ok. It exits 0 whatever
+they say: the reader decides. Changes nothing." "${_site[@]}" \
+  --example "cim cluster offer" \
+  --example "cim cluster offer | jq .cpu.type"
 
 cli_group network "The network: network.yml's entries, standing on the cluster
 

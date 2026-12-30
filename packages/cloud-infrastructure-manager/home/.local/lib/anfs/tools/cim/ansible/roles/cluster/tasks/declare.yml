@@ -41,6 +41,21 @@
     quiet: true
   loop: "{{ cluster_members }}"
 
+- name: What a site ready for tenants needs, when cluster.yml declares them
+  ansible.builtin.assert:
+    that:
+      - cluster.tenants is mapping
+      - cluster.tenants.zone | default('tenants', true) | string is match('^[A-Za-z][A-Za-z0-9]{1,7}$')
+      - cluster_t_all.tenant_supernet | default('', true) | string | length > 0
+      - cluster_t_all.tenant_mtu | default(1450) | int + 50 <= cluster_t_all.lan_mtu | default(1500) | int
+    fail_msg: >-
+      {{ cluster_file }}: tenants: {zone, storage, images, cpu}, each optional: the zone's name 2 to 8 letters
+      and digits; group_vars/all.yml with the tenants' range (tenant_supernet) and a tenant_mtu 50 below lan_mtu (VXLAN's own bytes)
+    quiet: true
+  vars:
+    cluster_t_all: "{{ hostvars[cluster_members[0]] }}"
+  when: (cluster.tenants | default(none)) is not none
+
 - name: The cluster declared
   ansible.builtin.set_fact:
     cluster_declared:
@@ -50,6 +65,15 @@
       addrs: "{{ cluster_addrs }}"
       replication: "{{ cluster.replication | default(none) }}"
       ha: "{{ cluster.ha | default(false) | bool }}"
+      # none when it declares none (tenants.yml, tenants_node.yml): peers is each member's compute address
+      tenants: "{{ cluster_d_tenants if (cluster.tenants | default(none)) is mapping else none }}"
+  vars:
+    cluster_d_tenants:
+      zone: "{{ cluster.tenants.zone | default('tenants', true) | string }}"
+      mtu: "{{ hostvars[cluster_members[0]].tenant_mtu | default(1450) | int }}"
+      peers: "{{ dict(cluster_members | zip(cluster_members | map('extract', hostvars, 'target_ip'))) }}"
+      storage: "{{ cluster.tenants.storage | default(hostvars[cluster_members[0]].guest_datastore | default('', true), true) | default('local-zfs', true) }}"
+      images: "{{ cluster.tenants.images | default('', true) }}"
 
 - name: The members, for the plays after this one
   ansible.builtin.add_host:

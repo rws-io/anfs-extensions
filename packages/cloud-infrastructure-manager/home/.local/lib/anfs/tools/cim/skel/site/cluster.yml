@@ -17,6 +17,10 @@
 #            Omit it to have none: the jobs cim made are then taken away (a - plan line)
 #   ha       true: HA (ha-manager) for every replicated guest, restarted on another member from
 #            its last replica when its node is lost (the writes since that replica are lost)
+#   tenants  a site ready for a tenant operator (ctm): {zone: tenants, storage: local-zfs,
+#            images: <the images' storage, e.g. nas-images>, cpu: x86-64-v2-AES}, each optional
+#            ({} for the defaults): their VXLAN zone, ctm's pool, account and token, VXLAN taken
+#            from the nodes alone; cim cluster offer says what they get. Omit it to have none
 #
 # The NAS is a service (services.yml, kind truenas): its pool, its shares, the cluster's storage.
 # E.g. replication: {schedule: "*/5"} and ha: true
