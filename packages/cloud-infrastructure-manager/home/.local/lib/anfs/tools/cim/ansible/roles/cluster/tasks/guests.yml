@@ -21,11 +21,27 @@
   changed_when: false
   check_mode: false
 
+- name: The HA rules
+  ansible.builtin.command: pvesh get /cluster/ha/rules --output-format json
+  register: cluster_g_rules
+  changed_when: false
+  check_mode: false
+
+- name: How the jobs do, on each member (one that is down says nothing)
+  ansible.builtin.command: pvesh get /nodes/{{ item }}/replication --output-format json
+  loop: "{{ cluster_declared.members }}"
+  register: cluster_g_status
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
 - name: Against cluster.yml
   ansible.builtin.set_fact:
     cluster_guests_plan: >-
       {{ cluster_declared | cluster_guests(cluster_g_resources.stdout | from_json, cluster_g_jobs.stdout | from_json,
-                                           cluster_g_ha.stdout | from_json) }}
+                                           cluster_g_ha.stdout | from_json, cluster_g_rules.stdout | from_json,
+                                           cluster_g_status.results | selectattr('rc', 'equalto', 0) | map(attribute='stdout')
+                                           | map('from_json') | flatten) }}
 
 - name: Leave it for cim cluster plan
   ansible.builtin.copy:
@@ -41,6 +57,12 @@
 - name: Say it
   ansible.builtin.debug:
     msg: "{{ (cluster_guests_plan.lines | map('join', ' ') | list + cluster_guests_plan.notes) or ['the guests are replicated as declared'] }}"
+
+- name: Take away the HA rules cim made that are no longer declared, or not as declared
+  ansible.builtin.command:
+    argv: [pvesh, delete, "/cluster/ha/rules/{{ item }}"]
+  loop: "{{ cluster_guests_plan.rule_remove }}"
+  when: not ansible_check_mode
 
 - name: Take away HA what cim made and no longer declares
   ansible.builtin.command:
@@ -70,8 +92,71 @@
   loop_control: {label: "{{ item.id }}"}
   when: not ansible_check_mode
 
+# A guest rebuilt under the same VM ID leaves its old disks on the others, and its new jobs cannot
+# copy over them: seen at a job's first try (Proxmox's scheduler, every minute)
+- name: The new jobs' first try
+  ansible.builtin.command: pvesh get /nodes/{{ item }}/replication --output-format json
+  loop: "{{ cluster_declared.members }}"
+  register: cluster_g_tried
+  changed_when: false
+  failed_when: false
+  until: >-
+    cluster_g_tried.rc != 0 or
+    (cluster_g_tried.stdout | from_json | selectattr('id', 'in', cluster_guests_plan.create | map(attribute='id') | list)
+     | rejectattr('last_try', 'defined') | list
+     + cluster_g_tried.stdout | from_json | selectattr('id', 'in', cluster_guests_plan.create | map(attribute='id') | list)
+     | selectattr('last_try', 'defined') | selectattr('last_try', 'equalto', 0) | rejectattr('pid', 'defined') | list) | length == 0
+  retries: 24
+  delay: 5
+  when: not ansible_check_mode and cluster_guests_plan.create | length > 0
+
+- name: The jobs as they are now
+  ansible.builtin.command: pvesh get /cluster/replication --output-format json
+  register: cluster_g_jobs_now
+  changed_when: false
+  check_mode: false
+
+- name: Those that cannot copy, over the disks of a guest since rebuilt
+  ansible.builtin.set_fact:
+    cluster_g_stale: >-
+      {{ cluster_g_jobs_now.stdout | from_json | cluster_guests_stale(
+           (cluster_g_tried if cluster_g_tried.results | default([]) | selectattr('rc', 'defined') | list | length > 0 else cluster_g_status).results
+           | selectattr('rc', 'equalto', 0) | map(attribute='stdout') | map('from_json') | flatten) }}
+
+- name: Take those jobs away, the old copies with them
+  ansible.builtin.command:
+    argv: [pvesh, delete, "/cluster/replication/{{ item.id }}"]
+  loop: "{{ cluster_g_stale }}"
+  loop_control: {label: "{{ item.id }} to {{ item.target }}"}
+  when: not ansible_check_mode
+
+- name: Gone (Proxmox's scheduler does it, every minute)
+  ansible.builtin.command: pvesh get /cluster/replication --output-format json
+  register: cluster_g_gone
+  changed_when: false
+  until: cluster_g_gone.stdout | from_json | map(attribute='id') | intersect(cluster_g_stale | map(attribute='id') | list) | length == 0
+  retries: 36
+  delay: 5
+  when: not ansible_check_mode and cluster_g_stale | length > 0
+
+- name: Make them again
+  ansible.builtin.command:
+    argv: "{{ ['pvesh', 'create', '/cluster/replication', '--id', item.id, '--type', 'local', '--target', item.target,
+               '--schedule', item.schedule, '--comment', 'cim'] + (['--rate', item.rate | string] if item.rate is not none else []) }}"
+  loop: "{{ cluster_g_stale }}"
+  loop_control: {label: "{{ item.id }} to {{ item.target }}"}
+  when: not ansible_check_mode
+
 - name: HA for each replicated guest
   ansible.builtin.command:
     argv: [pvesh, create, /cluster/ha/resources, --sid, "{{ item }}", --state, started, --comment, cim]
   loop: "{{ cluster_guests_plan.ha_add }}"
+  when: not ansible_check_mode
+
+- name: The guests never on one node
+  ansible.builtin.command:
+    argv: [pvesh, create, /cluster/ha/rules, --rule, "{{ item.rule }}", --type, resource-affinity, --affinity, negative,
+           --resources, "{{ item.resources }}", --comment, cim]
+  loop: "{{ cluster_guests_plan.rule_add }}"
+  loop_control: {label: "{{ item.rule }}: {{ item.resources }}"}
   when: not ansible_check_mode

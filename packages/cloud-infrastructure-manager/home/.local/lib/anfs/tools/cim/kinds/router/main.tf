@@ -319,7 +319,7 @@ module "member" {
   vm_id          = local.vm_id[each.key]
   description    = "${local.s.description}. Managed by cim (${var.site.name}/${local.s.name}): rebuilt, never edited"
   # cim (the module's) is what the cluster layer replicates and puts under HA
-  tags   = ["router", local.s.name]
+  tags   = concat(["router", local.s.name], local.pair ? ["cim-apart-${local.s.name}"] : []) # a pair: never both on one node
   cores  = local.s.cores
   memory = local.s.memory
   image  = local.image[each.key]

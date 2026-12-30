@@ -4116,6 +4116,31 @@ $1"
   [ "$output" = "[101] ['vm 100 (vyos1) is on pve1, not a member of the cluster: not replicated']" ]
 }
 
+@test "the guests filter: a pair is never on one node: a rule for its mark, made, kept, corrected, taken away" {
+  local two='A = [dict(R[0], tags="cim;router;cim-apart-router"), dict(R[1], tags="cim;router;cim-apart-router")]; want = {"rule": "cim-apart-router", "type": "resource-affinity", "affinity": "negative", "resources": "vm:101,vm:100", "comment": "cim"}
+def f(res, rules, **d):
+    p = g.cluster_guests(dict(D, **d), res, [], [], rules); return p["rule_add"], p["rule_remove"], [" ".join(l) for l in p["lines"] if "rule" in l[1]]
+'
+  guests_py "${two}print(f(A, []))"
+  [ "$output" = "([{'rule': 'cim-apart-router', 'resources': 'vm:100,vm:101'}], [], ['+ ha rule cim-apart-router: vm:100 and vm:101 never on one node'])" ] || { echo "$output"; false; }
+  guests_py "${two}print(f(A, [want]), f(A, [dict(want, resources={'vm:100': 1, 'vm:101': 1})]))"
+  [ "$output" = "([], [], []) ([], [], [])" ] || { echo "$output"; false; }
+  guests_py "${two}print(f(A, [dict(want, affinity='positive')])[:2], f(A, [dict(want, disable=1)])[1])"
+  [ "$output" = "([{'rule': 'cim-apart-router', 'resources': 'vm:100,vm:101'}], ['cim-apart-router']) ['cim-apart-router']" ] || { echo "$output"; false; }
+  # one left, or no HA: cim's rule goes; a rule made by hand stays
+  guests_py "${two}print(f(A[:1], [want])[:2], f(A, [want], ha=False)[:2], f(R, [dict(want, rule='mine', comment='')])[:2])"
+  [ "$output" = "([], ['cim-apart-router']) ([], ['cim-apart-router']) ([], [])" ] || { echo "$output"; false; }
+}
+
+@test "the guests filter: a job over the disks of a guest since rebuilt is made again; only cim's, only for that" {
+  local st='J2 = J + [{"id": "100-1", "guest": 100, "target": "pve3", "schedule": "*/5", "comment": "cim"}]; bad = "No common base snapshot on volume(s) local-zfs:vm-100-disk-0"
+'
+  guests_py "${st}print([(j['id'], j['target'], j['schedule']) for j in g.cluster_guests_stale(J2, [{'id': '100-1', 'error': bad}, {'id': '100-0', 'error': 'no route to host'}, {'id': '101-0', 'error': bad}])], g.cluster_guests_stale(J2, []))"
+  [ "$output" = "[('100-1', 'pve3', '*/5')] []" ] || { echo "$output"; false; }
+  guests_py "${st}p = g.cluster_guests(D, R, J2, H, [], [{'id': '100-1', 'error': bad}]); print([' '.join(l) for l in p['lines'] if 'made again' in l[1]], p['remove'])"
+  [ "$output" = "['~ replication 100-1 (guest 100 to pve3): made again, pve3 has the disks of a guest since rebuilt'] ['102-0']" ] || { echo "$output"; false; }
+}
+
 @test "the guests filter's verify: nothing left to do, no failed job, HA quorate with an active manager" {
   guests_py 'p = g.cluster_guests(D, R, J + [{"id": "100-1", "guest": 100, "target": "pve3", "comment": "cim"}, {"id": "101-1", "guest": 101, "target": "pve1", "comment": "cim"}], H + [{"sid": "vm:101"}])
 p["lines"] = [l for l in p["lines"] if l[0] != "~" and l[0] != "-"]
@@ -4140,7 +4165,7 @@ print("\n".join(g.cluster_guests_verify(dict(p, lines=[["+", "replicate x"]]), {
   [ "$(yq '.[5].tasks[0].when[1]' "$p")" = "not ansible_check_mode or cluster_plan.state in ['matches', 'join']" ]
   # every task that changes a thing is pvesh create, set or delete, and never in a check run
   [ "$(yq '[.[] | select(.["ansible.builtin.command"].argv) | select(.when != "not ansible_check_mode")] | length' "$r/guests.yml")" -eq 0 ]
-  [ "$(yq '[.[] | select(.["ansible.builtin.command"].argv)] | length' "$r/guests.yml")" -eq 5 ]
+  [ "$(yq '[.[] | select(.["ansible.builtin.command"].argv)] | length' "$r/guests.yml")" -eq 9 ]
   # only what cim made is changed: the comment it writes, the filter's MARK
   grep -q -- "'--comment', 'cim'" "$r/guests.yml" && grep -q -- '--comment, cim' "$r/guests.yml"
   grep -qx 'MARK = "cim"' "$CIM_LIB/ansible/roles/cluster/filter_plugins/guests.py"

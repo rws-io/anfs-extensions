@@ -18,6 +18,7 @@
         - pvesh get /cluster/replication --output-format json
         - pvesh get /cluster/ha/resources --output-format json
         - pvesh get /cluster/ha/status/current --output-format json
+        - pvesh get /cluster/ha/rules --output-format json
       register: cluster_gv_reads
       changed_when: false
       check_mode: false
@@ -27,7 +28,8 @@
         cluster_gv_problems: >-
           {{ (cluster_declared | cluster_guests(cluster_gv_reads.results[0].stdout | from_json,
                                                 cluster_gv_reads.results[1].stdout | from_json,
-                                                cluster_gv_reads.results[2].stdout | from_json))
+                                                cluster_gv_reads.results[2].stdout | from_json,
+                                                cluster_gv_reads.results[4].stdout | from_json))
              | cluster_guests_verify(dict(ansible_play_hosts | zip(ansible_play_hosts | map('extract', hostvars, ['cluster_gv_repl', 'stdout'])
                                                                      | map('from_json'))),
                                      cluster_gv_reads.results[3].stdout | from_json, cluster_declared.ha | bool) }}
