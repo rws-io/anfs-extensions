@@ -24,7 +24,7 @@ In `ANFS_CTM_TENANTS_DIR` (infra's `tenants/`: `ctm config set ANFS_CTM_TENANTS_
 name: acme
 number: 1                  # 1 to 254: its own for good, the same at every site
 sites: [lab]
-quota: {instances: 2, cores: 2, memory: 1G, disk: 20G}   # over all its sites
+quota: {instances: 2, cores: 2, memory: 1G, disk: 20G}   # at each of its sites
 ssh_keys: ["ssh-ed25519 AAAA... op"]
 ```
 
@@ -32,7 +32,12 @@ ssh_keys: ["ssh-ed25519 AAAA... op"]
 # lab/acme/lab.yml
 instances:
   web1: {image: debian-13, cores: 1, memory: 512M, disk: 10G}
+quota: {instances: 4, cores: 8, memory: 8G, disk: 80G}   # optional: this site's own
 ```
+
+The quota holds at each site by itself: instances at one do not count at another. A site's own
+`quota:` takes the place of `tenant.yml`'s there, all four of its numbers. Over it is refused with
+the site's name and the numbers, before any site is asked.
 
 An instance is numbers, not a size's name. `image` is one the site offers, or its name without the
 date: the newest then. A newer image later rebuilds nothing; another name in the file rebuilds the

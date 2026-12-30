@@ -2,7 +2,7 @@
 # ctm — Cloud Tenant Manager: what a cluster's tenants have on it
 #
 # A tenant is a directory, <env>/<tenant>/ in ANFS_CTM_TENANTS_DIR: tenant.yml (its number, quota,
-# sites, keys) and a <site>.yml for each site it is at (its instances). ctm checks them, the quota
+# sites, keys) and a <site>.yml for each site it is at (its instances; a quota of its own there, or tenant.yml's). ctm checks them, the quota
 # first, asks cim what the site offers (cim cluster offer, all it knows of a site), numbers what
 # there is, and has OpenTofu make it: a pool, a network, the instances, with ctm's own token.
 set -euo pipefail
@@ -193,13 +193,17 @@ topic_files() {
   name: acme
   number: 1              # 1 to 254, its own for good, the same at every site
   sites: [lab]
-  quota: {instances: 2, cores: 2, memory: 1G, disk: 20G}   # over all sites
+  quota: {instances: 2, cores: 2, memory: 1G, disk: 20G}   # at each site
   ssh_keys: ["ssh-ed25519 AAAA... op"]                      # public ones
 
   # lab/acme/lab.yml: what it has at the site lab
   networks: {default: {}}     # optional; {dns: [9.9.9.9]} for its resolvers
   instances:
     web1: {image: debian-13, cores: 1, memory: 512M, disk: 10G}
+  quota: {instances: 4, cores: 8, memory: 8G, disk: 80G}    # optional
+
+The quota holds at each site by itself: what is at one does not count at
+another. A site's own quota: takes tenant.yml's place there, all of it.
 
 ctm instance create writes the last; the rest of the file, its comments with it,
 stays as it is (blank lines may go).
@@ -492,7 +496,7 @@ cmd_instance_show() {
 }
 
 cmd_instance_create() {
-  local name="$2" k v site f new text file rule what where="" quota=""
+  local name="$2" k v f new text file rule what where="" quota=""
   ctm_ref_die "$1"; ctm_site
   [[ "$name" =~ ^[a-z]([a-z0-9-]{0,18}[a-z0-9])?$ ]] \
     || cli_field_err name invalid "an instance's name is 1 to 20 lower-case letters, digits and dashes, a letter first"
@@ -504,10 +508,8 @@ cmd_instance_create() {
       cores) [[ "$v" =~ ^[1-9][0-9]{0,4}$ ]] || cli_field_err cores invalid "$v is not a number of cores" ;;
     esac
   done
-  # all its sites': the quota is over all of them
-  site="$SITE"
-  while IFS= read -r SITE; do ctm_lock; done < <(ctm_sites)
-  SITE="$site" f="$(realpath "$DIR/$site.yml")"
+  ctm_lock
+  f="$(realpath "$DIR/$SITE.yml")"
   ctm_request; ctm_model check
   ctm_refuse "$REF, as its files are"
   new="$(I="${CLI_OPT[image]}" M="${CLI_OPT[memory]}" D="${CLI_OPT[disk]}" C="${CLI_OPT[cores]}" \
@@ -524,7 +526,7 @@ cmd_instance_create() {
       cli_field_err "${k%%[!a-z]*}" invalid "${what#"instances.$name."}"
     fi
     [[ "$rule" == quota ]] || continue
-    quota+="${quota:+; }$what" k="${what#over the quota: }"
+    quota+="${quota:+; }$what" k="${what#over the quota at *: }"
     # that there is one more instance is no field's fault
     [[ -n "$where" || "$k" == instances:* ]] || where="${k%%:*}"
   done <<< "$BAD"

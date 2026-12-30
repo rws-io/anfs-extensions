@@ -77,7 +77,7 @@ Y
   cp "$F" "$T/was"
   new acme b "${sized[@]}" --json
   [ "$status" -eq 1 ]
-  [[ "${stderr_lines[-1]}" == "ctm: over the quota: instances: 2 asked for by 2 instances, the quota is 1" ]]
+  [[ "${stderr_lines[-1]}" == "ctm: over the quota at lab: instances: 2 asked for by 2 instances, the quota is 1" ]]
   cmp "$F" "$T/was"
   # a file that is wrong already is not written to
   echo "extra: 1" >> "$F"; cp "$F" "$T/was"

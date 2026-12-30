@@ -59,6 +59,53 @@ teardown() { ctm_teardown; }
   [ ! -s "$FAKE_TOFU_LOG" ]
 }
 
+@test "quota: each site has it by itself; a site's own takes its place there" {
+  tenant acme 1
+  local d="$ANFS_CTM_TENANTS_DIR/lab/acme"
+  yq -i '.sites = ["lab", "sin"]' "$d/tenant.yml"
+  # as much again at another site: 2 cores and 1G at each are within 2 and 1G
+  printf 'instances: {a: {image: debian-13, cores: 2, memory: 1G, disk: 20G}}\n' > "$d/sin.yml"
+  run "$CTM" validate acme; echo "$output"; [ "$status" -eq 0 ]
+  run "$CTM" show acme --site lab --json
+  [ "$(yq -p=json -o=json -I=0 '.quota[] | select(.name == "cores") | [.used, .limit]' <<< "$output")" = '["1","2"]' ]
+  run "$CTM" show acme --site sin --json
+  [ "$(yq -p=json -o=json -I=0 '.quota[] | select(.name == "cores") | [.used, .limit]' <<< "$output")" = '["2","2"]' ]
+  # over it at one: that site is named, and the other goes on
+  yq -i '.instances.b = {"image": "debian-13", "cores": 1, "memory": "256M", "disk": "3G"}' "$d/sin.yml"
+  run "$CTM" validate acme; echo "$output"; [ "$status" -eq 1 ]
+  [[ "$output" == *"over the quota at sin: cores: 3 asked for by 2 instances, the quota is 2"* && "$output" != *"at lab"* ]]
+  run "$CTM" plan acme --site sin; [ "$status" -eq 1 ]
+  [[ "$output" == *"over the quota at sin: disk: 23G"* ]]
+  [ ! -s "$T/cim.log" ]
+  run "$CTM" plan acme --site lab; echo "$output"; [ "$status" -eq 0 ]
+  # its own, larger there and there alone
+  yq -i '.quota = {"instances": 4, "cores": 4, "memory": "4G", "disk": "40G"}' "$d/sin.yml"
+  run "$CTM" validate acme; [ "$status" -eq 0 ]
+  run "$CTM" show acme --site sin --json
+  [ "$(yq -p=json -o=json -I=0 '.quota[] | select(.name == "cores") | [.used, .limit]' <<< "$output")" = '["3","4"]' ]
+  run "$CTM" show acme --site lab --json
+  [ "$(yq -p=json -oy '.quota[] | select(.name == "cores") | .limit' <<< "$output")" = 2 ]
+  # smaller there, and all of it has to be said
+  yq -i '.quota.cores = 1' "$d/sin.yml"
+  run "$CTM" validate acme; [ "$status" -eq 1 ]
+  [[ "$output" == *"over the quota at sin: cores: 3 asked for by 2 instances, the quota is 1"* ]]
+  yq -i 'del(.quota.disk)' "$d/sin.yml"
+  run "$CTM" validate acme; [ "$status" -eq 1 ]
+  [[ "$output" == *"quota.disk: not said"* ]]
+}
+
+@test "quota: the site's own is what an instance is made and tested against" {
+  tenant acme 1
+  yq -i '.quota = {"instances": 1, "cores": 1, "memory": "512M", "disk": "10G"}' "$ANFS_CTM_TENANTS_DIR/lab/acme/lab.yml"
+  run "$CTM" instance create acme web2 --image debian-13 --cores 1 --memory 256M --disk 5G
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"over the quota at lab: "*"the quota is 1"* ]]
+  "$CTM" apply acme -y
+  run "$CTM" test acme
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"quota memory"*ok*"512M of 512M"* ]]
+}
+
 @test "files: what is wrong is all said at once, each with its file" {
   tenant acme 1 '{Web: {}, web1: {image: debian-13, cores: "1", memory: 512, disk: 1G, gpu: 1}}'
   yq -i '.number = 300 | .extra = 1' "$ANFS_CTM_TENANTS_DIR/lab/acme/tenant.yml"

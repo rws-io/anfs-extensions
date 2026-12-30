@@ -1,4 +1,4 @@
-"""What a tenant's files ask of a site: checked, summed against the quota, numbered. Pure: JSON in,
+"""What a tenant's files ask of a site: checked, summed against each site's quota, numbered. Pure: JSON in,
 JSON out; it reads no file, no network and no secret. The standard library only.
 
   model.py check < request.json    the files and the quota alone: no site asked
@@ -8,8 +8,8 @@ The request (sh/tenant.sh): {ref, site, tenant: <tenant.yml>, sites: {<site>: <s
 others: [{ref, name, number}], ledger: {<number>: <ref>}, and for build: offer: <cim cluster
 offer's>, numbers: {<instance>: nn} (as given before), dns: [..]}.
 
-The answer: {problems: [[file, rule, what]...], used: {..}, model: {..}}; model only from build,
-only with no problem.
+The answer: {problems: [[file, rule, what]...], sums: [[what, used, quota]...], model: {..}}: sums at
+the site, model from build, both only with no problem.
 
 THE NUMBERS, the same scheme at every site, so that nothing of two sites ever collides:
   site      the second octet of the site's range (10.43.0.0/16: 43)
@@ -58,12 +58,13 @@ class Files:
 
     def __init__(self, r):
         self.r, self.problems = r, []
-        self.quota, self.instances, self.dns = {}, {}, {}
+        # quota: the tenant's, which holds at each site by itself; own: that of a site which has one,
+        # in its place there
+        self.quota, self.own, self.instances, self.dns, self.used = {}, {}, {}, {}, {}
         self.tenant()
         for site, doc in sorted(r["sites"].items()):
             self.site(site, doc)
-        if not self.problems:
-            self.used = self.sums()
+        self.sums()
 
     def no(self, file, rule, what):
         self.problems.append([file, rule, what])
@@ -115,16 +116,7 @@ class Files:
             for s in r["sites"]:
                 if s not in sites:
                     self.no(f"{s}.yml", "sites", f"{s} is not one of tenant.yml's sites ({', '.join(sites)})")
-        q = t.get("quota")
-        if not isinstance(q, dict):
-            self.no(f, "quota", "quota: a map: {instances: 2, cores: 2, memory: 1G, disk: 20G}")
-        else:
-            self.keys(f, "quota.", q, QUOTA)
-            for k in QUOTA:
-                if k not in q:
-                    self.no(f, "quota", f"quota.{k}: not said")
-                else:
-                    self.quota[k] = self.number(f, f"quota.{k}", k, q[k])
+        self.quota = self.quotas(f, t.get("quota"))
         keys = t.get("ssh_keys")
         if not isinstance(keys, list) or not keys:
             self.no(f, "ssh_keys", "ssh_keys: none: nobody could log in to an instance (a list of public keys)")
@@ -134,12 +126,32 @@ class Files:
                     # never quoted: a private key pasted here must not be printed
                     self.no(f, "ssh_keys", f"ssh_keys: entry {keys.index(k) + 1} is not a public key on one line")
 
+    def quotas(self, f, q):
+        """A quota in plain numbers; None for what is not one."""
+        out = {}
+        if not isinstance(q, dict):
+            self.no(f, "quota", "quota: a map: {instances: 2, cores: 2, memory: 1G, disk: 20G}")
+            return out
+        self.keys(f, "quota.", q, QUOTA)
+        for k in QUOTA:
+            if k not in q:
+                self.no(f, "quota", f"quota.{k}: not said")
+            else:
+                out[k] = self.number(f, f"quota.{k}", k, q[k])
+        return out
+
+    def at(self, site):
+        """The quota that holds at a site."""
+        return self.own.get(site, self.quota)
+
     def site(self, site, doc):
         f = f"{site}.yml"
         doc = {} if doc is None else doc
         if not isinstance(doc, dict):
-            return self.no(f, "file", "not a map (networks, instances)")
-        self.keys(f, "", doc, ("networks", "instances"))
+            return self.no(f, "file", "not a map (quota, networks, instances)")
+        self.keys(f, "", doc, ("quota", "networks", "instances"))
+        if "quota" in doc:
+            self.own[site] = self.quotas(f, doc["quota"])
         nets = doc.get("networks") or {"default": {}}
         if not isinstance(nets, dict) or list(nets) != ["default"]:
             self.no(f, "networks", "networks: one, named default, is what ctm makes today")
@@ -174,14 +186,16 @@ class Files:
             }
 
     def sums(self):
-        """What the tenant asks for at all its sites, against its quota."""
-        every = [i for s in self.instances.values() for i in s.values()]
-        used = {"instances": len(every), **{k: sum(i[k] for i in every) for k in QUOTA[1:]}}
-        for k in QUOTA:
-            if used[k] > self.quota[k]:
-                self.no("tenant.yml", "quota", f"over the quota: {k}: {said(k, used[k])} asked for by "
-                        f"{len(every)} instance{'s' * (len(every) != 1)}, the quota is {said(k, self.quota[k])}")
-        return used
+        """What the tenant asks for at each site, against its quota there. What was no number is a
+        problem already, and is not summed. For a command at one site, that site alone is held to it."""
+        for site, here in self.instances.items():
+            quota, n = self.at(site), len(here)
+            self.used[site] = {"instances": n, **{k: sum(i[k] or 0 for i in here.values()) for k in QUOTA[1:]}}
+            for k, used in self.used[site].items():
+                if self.r["site"] in ("", site) and quota.get(k) is not None and used > quota[k]:
+                    self.no(f"{site}.yml" if site in self.own else "tenant.yml", "quota",
+                            f"over the quota at {site}: {k}: {said(k, used)} asked for by "
+                            f"{n} instance{'s' * (n != 1)}, the quota is {said(k, quota[k])}")
 
 
 def resolve(name, images):
@@ -262,17 +276,18 @@ def build(r, files):
         "mtu": o["mtu"]["bytes"], "dns": files.dns.get(site) or r["dns"],
         "cpu": o["cpu"]["type"], "datastore": o["storage"]["id"],
         "ssh_keys": r["tenant"]["ssh_keys"], "instances": made, "numbers": {**had, **given},
-        "quota": files.quota,
+        "quota": files.at(site),
         "leg": f"{{name: {r['tenant']['name']}, bridge: {vnet}, cidr: {subnet}, vip: 1, first: 2}}",
     }
 
 
 def main(what, r):
     files = Files(r)
-    out = {"problems": files.problems, "used": getattr(files, "used", None)}
+    out = {"problems": files.problems}
     if not files.problems:
-        shown = {"used": files.used, "quota": files.quota}
-        out["sums"] = [[k, said(k, shown["used"][k]), said(k, shown["quota"][k])] for k in QUOTA]
+        if r["site"] in files.used:
+            used, quota = files.used[r["site"]], files.at(r["site"])
+            out["sums"] = [[k, said(k, used[k]), said(k, quota[k])] for k in QUOTA]
         if what == "build":
             if r["site"] not in files.instances:
                 files.no(f"{r['site']}.yml", "file", "not there")
