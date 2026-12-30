@@ -28,14 +28,14 @@ editing a file, and can rebuild it from nothing.
 
 | Tool | Role here | Reference |
 | --- | --- | --- |
-| ppm, `stm install` | install the tools on the machine you drive the lab from | [ppm](../../packages/ppm/README.md) |
-| pmm | virtual metal: the lab's nodes as VMs, their networks, snapshots | `pmm help`, [the proxmox image](https://github.com/anfs-io/stack/blob/main/images/proxmox/README.md) |
-| pcm | the site's services on the site host: telemetry, DNS, OpenBao | [pcm](../../packages/pcm/README.md) |
-| cim | the site: hosts, cluster, network, services, converged in layers | [cim](https://github.com/anfs-io/stack/blob/main/packages/cloud-infrastructure-manager/README.md) |
+| ppm, `stm install` | install the tools on the machine you drive the lab from | [ppm](https://github.com/anfs-io/system/blob/main/packages/ppm/README.md) |
+| pmm | virtual metal: the lab's nodes as VMs, their networks, snapshots | `pmm help`, [the proxmox image](https://github.com/anfs-io/anfs-extensions/blob/main/images/proxmox/README.md) |
+| pcm | the site's services on the site host: telemetry, DNS, OpenBao | [pcm](https://github.com/anfs-io/system/blob/main/packages/pcm/README.md) |
+| cim | the site: hosts, cluster, network, services, converged in layers (rws's: `rws/cloud-infrastructure-manager`) | [cim](../packages/cloud-infrastructure-manager/README.md) |
 
 ```mermaid
 flowchart TB
-  A["install anfs<br/>install.sh"] --> B["stm install cim-lab<br/>pmm, qemu, pmm-network, podman, pcm, cim, fnox"]
+  A["install anfs<br/>install.sh"] --> B["stm install rws/cim-lab<br/>pmm, qemu, pmm-network, podman, pcm, cim, fnox"]
   B --> C{"real machines<br/>or a lab?"}
   C -->|a lab| D["pmm: nodes as VMs<br/>pmm.yml, pmm up"]
   C -->|real machines| E["cim device discover / define<br/>prepare, enroll"]
@@ -55,10 +55,12 @@ the VMs run on: amd64 Linux with KVM, and nested virtualization on for Proxmox n
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/anfs-io/system/refs/heads/main/install.sh | bash
-stm install cim-lab
+anfs source create rws/extensions anfs-extensions   # cim is rws's: rws-io/anfs-extensions
+anfs source pull rws/extensions
+stm install rws/cim-lab
 ```
 
-The `cim-lab` stack installs pmm and qemu (the machines), `anfs/pmm-network` (libvirt and
+The `rws/cim-lab` stack installs pmm and qemu (the machines), `anfs/pmm-network` (libvirt and
 dnsmasq for the lab's networks, one sudo), `anfs/pmm-installers` (the TrueNAS installer),
 podman (the Proxmox image's build), pcm (the services cim's `pcm-*` kinds run on the lab host),
 cim and fnox (the site's secrets). After `anfs/pmm-network` adds you to the `libvirt` and `kvm`
@@ -149,7 +151,7 @@ pmm reset --all clean                    # back to it
 - `disks:` gives a node more disks (for ZFS or Ceph), and they are part of its snapshots. stack's
   `truenas` image is the lab's NAS.
 
-The [proxmox image's README](https://github.com/anfs-io/stack/blob/main/images/proxmox/README.md)
+The [proxmox image's README](https://github.com/anfs-io/anfs-extensions/blob/main/images/proxmox/README.md)
 has the whole three-node lab.
 
 ## 4. The layers
@@ -185,7 +187,7 @@ README in cim's `kinds/` has its keys.
 
 With a `pcm-telemetry` entry, the hosts layer installs node_exporter and journal upload on every
 Debian and Proxmox host, and the cluster layer points Proxmox's metrics at it. Grafana on the site
-host shows the site's dashboards. See [Signals, events and work](../architecture/signals-events-work.md).
+host shows the site's dashboards. See [Signals, events and work](https://github.com/anfs-io/system/blob/main/docs/architecture/signals-events-work.md).
 
 On a single machine with no site, the same services run by hand: `pcm up telemetry`,
 `pcm up postgres`.
