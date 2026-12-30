@@ -6,7 +6,7 @@
 #   run tofu       the module's tofu test, on a copy (tofu writes .terraform beside the module)
 #   run validate   anfs tool validate on ctm, with core's anfs from the mounted core
 #
-#   podman run --rm --name <yours> -v <this checkout>:/src/anfs/extensions:ro \
+#   podman run --rm --name <yours> -v <this checkout>:/src/rws/extensions:ro \
 #     -v ~/.local/share/anfs/sources/anfs/kernel:/src/anfs/kernel:ro \
 #     -e ANFS_TEST_LIB=/src/anfs/kernel/distro/lib/anfs localhost/rws-ansible-bench \
 #     packages/cloud-tenant-manager/tests/linux/run

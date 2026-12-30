@@ -122,7 +122,7 @@ ctm_fp() {
 # What the site offers, one JSON object from cim, into OFFER. All that ctm reads of cim's
 ctm_offer() {
   local err rc=0
-  anfs_require cim "anfs/cloud-infrastructure-manager, on the site's host"
+  anfs_require cim "rws/cloud-infrastructure-manager, on the site's host"
   err="$(mktemp)"
   OFFER="$(cim cluster offer --site "$SITE" 2>"$err" </dev/null)" || rc=$?
   if (( rc != 0 )) || ! yq -p=json -e '.site' <<< "$OFFER" >/dev/null 2>&1; then
