@@ -18,7 +18,7 @@ organisation needs here reaches rws as a report or a request, never as commits.
 
 ## Lists
 
-The keys of cim's lists and objects (`--json`), as anfs's lists are (anfs-io/system's AGENTS.md, "Lists and --json"):
+The keys of cim's and pikvm's lists and objects (`--json`), as anfs's lists are (anfs-io/system's AGENTS.md, "Lists and --json"):
 
 | Command | Keys |
 | --- | --- |
@@ -28,3 +28,7 @@ The keys of cim's lists and objects (`--json`), as anfs's lists are (anfs-io/sys
 | `cim host list` | `host`, `status` (`enrolled`, `ok`, `changed`, `failed`, `missing`), `next` (the command, in full), `role`, `os`, `target`, `updated` (its last passing update; ISO 8601, UTC), `mac`, `current`, `storage` (`--json` only, the last three) |
 | `cim setup` | `item` (`uv`, `tofu`, `nmap`, `yq`, `ssh-keygen`, `ssh-agent`, `venv`, `collections`, `plugins`), `status` (`ok`, `missing`, `wrong`, `made`, `updated`, `installed`, `not made`; with `-n`: `would be made`, `would be updated`, `would be installed`), `detail` |
 | `cim site show --json`, `cim site key --json` | one object: `site show`: `site`, `name`, `from` (why it is the site, in words: `--site`, the directory, `ANFS_CIM_SITE`, the only site), `dir`, `conf`, `inventory`, `hosts`, `state`, `data`, `discovered` (null: none yet), `discovered_age`, `key_source` (`env`, `file`, `none`), `key` (the fingerprint), `key_authorized`, `agent`, `playbook` (the line to run one by hand), `outputs` (`network`, `services`: what each applied entry publishes); `site key`: `site`, `source`, `file`, `key`, `authorized`, `keys` (how many the site allows) |
+| `pikvm msd list` | `image`, `size` |
+| `pikvm msd reset --json` | the plan shape's rows (`item` `<host>:msd`, `change` `run`), then `{"result":{"host","reset"}}`; refused (`skip` `refused`, exit 1) while an image is connected |
+| `pikvm upgrade -n --json`, `--check` | the plan shape's rows: a package each (`item` the package, `change` `update`, `detail` `<installed> -> <newer>`), then `<host>` `run` (pikvm-update and the reboot); `<host>` `keep` when it is up to date. `-n` reads the package lists as they are, `--check` refreshes them first |
+| `pikvm status --json` | one object: `host`, `hostname`, `model`, `platform`, `kvmd`, `kvmd_state`, `ustreamer`, `updater`, `msd_auth` (`root`, `no root`: `msd setup` adds it, `unsupported`: kvmd too old, `unknown`: `kvmd -m` failed), `uptime`, `temp` (°C), `root` (`ro`, `rw`), `root_used`, `root_free`, `msd_used`, `msd_free` (null: no msd storage mounted), `address` (comma-separated), `addresses` (a list: its items). lib/anfs/detail.sh: the text on stdout, `Name:` the host |
