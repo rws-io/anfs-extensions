@@ -1,0 +1,50 @@
+- name: Its units, as they are
+  ansible.builtin.command:
+    argv: [systemctl, is-active, "{{ public_sync_unit }}.timer"]
+  register: public_sync_now
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: The service and its timer
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "{{ public_sync_units }}/{{ public_sync_unit }}.{{ item }}"
+    mode: "0644"
+  loop: [service, timer]
+  register: public_sync_files
+  when: public_block | default('', true) != ''
+
+- name: The timer is not running, in a check run
+  ansible.builtin.debug:
+    msg: "{{ public_sync_unit }}.timer is not running"
+  changed_when: true
+  when: ansible_check_mode and public_block | default('', true) != '' and public_sync_now.stdout | trim != 'active'
+
+- name: Loaded, running, and at boot
+  ansible.builtin.command: "{{ item }}"
+  loop:
+    - systemctl daemon-reload
+    - systemctl enable {{ public_sync_unit }}.timer
+    - systemctl restart {{ public_sync_unit }}.timer
+  when: public_block | default('', true) != '' and (public_sync_files is changed or public_sync_now.stdout | trim != 'active')
+
+- name: No public block, so no timer
+  when: public_block | default('', true) == ''
+  block:
+    - name: One left from before
+      ansible.builtin.stat:
+        path: "{{ public_sync_units }}/{{ public_sync_unit }}.timer"
+      register: public_sync_left
+
+    - name: Stopped
+      ansible.builtin.command:
+        argv: [systemctl, disable, --now, "{{ public_sync_unit }}.timer"]
+      when: public_sync_left.stat.exists
+
+    - name: Taken away
+      ansible.builtin.file:
+        path: "{{ public_sync_units }}/{{ public_sync_unit }}.{{ item }}"
+        state: absent
+      loop: [service, timer]
+      when: public_sync_left.stat.exists

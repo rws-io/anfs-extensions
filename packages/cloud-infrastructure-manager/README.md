@@ -77,7 +77,14 @@ byte for byte the same (`kinds/router/tests`).
   `release`, `sync`. cim keeps it in the site's state (`public.json`) and gives the whole of it to each member
   over ssh (`sh/public-member.sh`): all of it or nothing, the connections of what was closed ended.
 - A member that restarted has what its disk had, and leaves the shared address to its peer until cim has
-  given it today's table (`cim network address sync`). With both restarted the first serves from its disk.
+  given it today's table. A systemd timer on the machine cim runs on (roles/public_sync, the backplane's
+  apply: `cim-public-sync-<site>.timer`) runs `cim network address sync` every minute, in turn with your own
+  commands, so that is within a minute. It needs the site's key in cim's key file: one that only fnox
+  gives (`ANFS_CIM_SSH_PRIVATE_KEY`) is not there for a timer, and `cim host test` says so.
+- `cim network test` of the router checks the public path as well: today's table in each router's rules and on
+  its disk, the timer, the host's route and answers, an address for no VM silent, an open one answering.
+- The host puts its part back by itself when its card or the lab's bridge has been down
+  (`cim-public-path.service` watches the interfaces). With both restarted the first serves from its disk.
 - `public_pools: {dynamic: 172.31.1.160/30, static: 172.31.1.164/30}` splits the block in two, all of it:
   `allocate` gives a static one, `--pool dynamic` the other. The routers know nothing of it.
 - One `set` that takes a VM's address away and gives it another is one change of a router's rules: the

@@ -15,4 +15,5 @@
 public_host_table_file: /etc/cim/public.nft
 public_host_table_unit: /etc/systemd/system/cim-public.service
 public_host_path_unit: /etc/systemd/system/cim-public-path.service
+public_host_path_script: /usr/local/libexec/cim-public-path
 public_host_sysctl_file: /etc/sysctl.d/92-cim-public.conf

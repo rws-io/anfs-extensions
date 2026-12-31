@@ -24,6 +24,8 @@ done
 said=written
 if [[ -e "$run/public" ]] && cmp -s "$new" "$file"; then said=unchanged; fi
 nft -f "$new"
+# as it was, and now in the rules again, had somebody changed them
+[[ "$said" == written ]] || { echo "$said"; exit 0; }
 # A connection that stands goes on whatever the sets say (established comes first): end those to an
 # address that goes elsewhere now, or has other ports open. One that is still allowed is taken up again
 # by its next packet. Those a VM opened itself end only when its address is no longer its own.

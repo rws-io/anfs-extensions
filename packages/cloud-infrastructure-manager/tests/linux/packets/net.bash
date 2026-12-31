@@ -106,7 +106,11 @@ NFT
 }
 
 # The lab's network made anew, as libvirt does: the bridge gone, then there, with its machines on it
-bridge_away() { N h ip link del "$LABBR"; }
+bridge_away() {
+  # BindsTo: with the bridge gone systemd stops the unit
+  [[ ! -s "$W/units/cim-public-path.service.pid" ]] || M h "$W/bin/systemctl" stop cim-public-path.service
+  N h ip link del "$LABBR"
+}
 bridge_back() {
   local v
   N h ip link add name "$LABBR" type bridge; N h ip link set dev "$LABBR" up; N h ip addr add 10.40.101.1/24 dev "$LABBR"
@@ -115,17 +119,45 @@ bridge_back() {
 
 stubs() {
   mkdir -p "$W/bin"
-  # systemd's part, as the units say it: is-enabled, enable, and restart by their Exec lines
+  # systemd's part, as the units say it: enabled, and started and stopped by their Exec lines. A unit of
+  # Type=exec has its ExecStart left running; a timer is only noted (tick runs its service); a service with
+  # a User= has its own environment and runtime directory, and nothing it started outlives it
   cat > "$W/bin/systemctl" <<'SH'
 #!/usr/bin/env bash
 verb=$1; shift
+d=/bench/units; mkdir -p "$d"
 unit() { sed -n "s/^$2=-\{0,1\}//p" "/etc/systemd/system/$1"; }
+halt() {
+  [[ ! -s "$d/$1.pid" ]] || kill -- "-$(cat "$d/$1.pid")" 2>/dev/null
+  : > "$d/$1.pid"; echo inactive > "$d/$1"
+  while read -r l; do $l 2>/dev/null; done < <(unit "$1" ExecStopPost)
+}
+begin() {
+  local env=() run
+  while read -r l; do $l || return 1; done < <(unit "$1" ExecStartPre)
+  if [[ "$1" == *.timer ]]; then echo active > "$d/$1"
+  elif [[ "$(unit "$1" Type)" == exec ]]; then
+    setsid $(unit "$1" ExecStart) > "$d/$1.log" 2>&1 3>&- < /dev/null &
+    echo $! > "$d/$1.pid"; echo active > "$d/$1"
+  elif [[ -n "$(unit "$1" User)" ]]; then
+    mapfile -t env < <(unit "$1" Environment); run="/run/$(unit "$1" RuntimeDirectory)"
+    mkdir -p "$run"; chmod 700 "$run"
+    (cd "$(unit "$1" WorkingDirectory)" && env -i "${env[@]}" $(unit "$1" ExecStart)) > "$d/$1.log" 2>&1 3>&- < /dev/null; rc=$?
+    pkill -f "ssh-agent -a $run"; echo "$rc" > "$d/$1.rc"
+    [[ "$rc" == 0 || "$rc" == "$(unit "$1" SuccessExitStatus)" ]] && echo success > "$d/$1.result" || echo exit-code > "$d/$1.result"
+  else
+    while read -r l; do $l || return 1; done < <(unit "$1" ExecStart)
+  fi
+}
 case "$verb" in
   is-enabled) for u in "$@"; do [[ -e "/etc/cim/.enabled.$u" ]] && echo enabled || echo disabled; done ;;
+  is-active) cat "$d/$1" 2>/dev/null || echo inactive ;;
+  show) case "$2" in Result) cat "$d/$3.result" 2>/dev/null || echo success ;; ExecMainStatus) cat "$d/$3.rc" 2>/dev/null || echo 0 ;; esac ;;
   enable) for u in "$@"; do touch "/etc/cim/.enabled.$u"; done; echo "enable $*" >> /bench/systemctl ;;
-  start|restart) echo "$verb $*" >> /bench/systemctl
-    if [[ "$verb" == restart ]]; then while read -r l; do $l 2>/dev/null; done < <(unit "$1" ExecStop); fi
-    while read -r l; do $l || exit 1; done < <(unit "$1" ExecStart) ;;
+  disable) echo "disable $*" >> /bench/systemctl; echo inactive > "$d/$2" ;;
+  start|restart|stop) echo "$verb $*" >> /bench/systemctl
+    [[ "$verb" == start ]] || halt "$1"
+    [[ "$verb" == stop ]] || begin "$1" ;;
 esac
 SH
   # ssh to a router's member: its command there, as the automation account's shell runs it. A member that
@@ -139,6 +171,16 @@ exec nsenter -t "$(cat "/bench/$m/pid")" -m -n bash -c "$cmd"
 SH
   printf '#!/usr/bin/env bash\n[[ "$1" != -n ]] || shift\nexec "$@"\n' > "$W/bin/sudo"
   chmod +x "$W/bin"/*
+  # cim as the timer's unit finds it: in the account's home, with nothing of this test's environment. The
+  # wrapper says what an installed cim knows by itself, where anfs's libraries are
+  mkdir -p "$W/home/.local/bin"
+  ln -s "$W/bin/ssh" "$W/bin/sudo" "$W/bin/systemctl" "$W/home/.local/bin/"
+  cat > "$W/home/.local/bin/cim" <<SH
+#!/usr/bin/env bash
+export ANFS_LIB="$ANFS_TEST_LIB" ANFS_LOG=off ANFS_EVENT_LOG=off _CIM_WAIT=0
+exec "$PKG/home/.local/bin/cim" "\$@"
+SH
+  chmod +x "$W/home/.local/bin/cim"
 }
 
 # The site lab, as cim reads it
@@ -183,12 +225,16 @@ cim() {
 }
 cimlib() {
   M h env -i HOME="$W/home" PATH="$W/bin:$PATH" ANFS_LIB="$ANFS_TEST_LIB" ANFS_CIM_SITES_DIR="$W/sites" ANFS_CIM_SITE=lab \
-    ANFS_CIM_LIB_HOME="$PKG/home/.local/lib/anfs/tools/cim" ANFS_LOG=off bash -c 'set -euo pipefail
+    ANFS_CIM_LIB_HOME="$PKG/home/.local/lib/anfs/tools/cim" ANFS_LOG=off CUT="${CUT:-}" bash -c 'set -euo pipefail
       for f in bash paths log cli table; do source "$ANFS_LIB/$f.sh"; done; CLI_TOOL=x _CIM_VERSION=0
       source "$ANFS_CIM_LIB_HOME/sh/cim.sh"; cim_site lab; '"$1"
 }
 
-# The role, on the site's host. Usage: host_role [verify] [ansible-playbook argument...]
+# The timer's service, as its timer starts it: what a minute brings
+tick() { M h "$W/bin/systemctl" start cim-public-sync-lab.service; }
+
+# A role, on the site's host. Usage: host_role [verify] [ansible-playbook argument...]; ROLE: another
+# than public_host
 host_role() {
   local from=main ans="$PKG/home/.local/lib/anfs/tools/cim/ansible"
   [[ "${1:-}" != verify ]] || { from=verify; shift; }
@@ -196,10 +242,10 @@ host_role() {
 - hosts: h
   gather_facts: false
   tasks:
-    - ansible.builtin.include_role: {name: public_host, tasks_from: $from}
+    - ansible.builtin.include_role: {name: ${ROLE:-public_host}, tasks_from: $from}
 YML
   M h env PATH="$W/bin:$PATH" HOME="$W/home" ANSIBLE_CONFIG="$ans/ansible.cfg" ANSIBLE_ROLES_PATH="$ans/roles" ANSIBLE_LOCALHOST_WARNING=False \
-    PYTHONDONTWRITEBYTECODE=1 ansible-playbook -i h, -c local -e "@$W/sites/lab/inventory/group_vars/all.yml" "$W/role.yml" "$@" </dev/null
+    PYTHONDONTWRITEBYTECODE=1 ansible-playbook -i h, -c local -e "@$W/sites/lab/inventory/group_vars/all.yml" -e inventory_dir="$W/sites/lab/inventory" "$W/role.yml" "$@" </dev/null
 }
 
 # The router kind's files, by OpenTofu, from what cim gives it

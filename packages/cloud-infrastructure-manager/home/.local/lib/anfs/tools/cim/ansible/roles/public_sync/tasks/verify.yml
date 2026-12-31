@@ -1,0 +1,24 @@
+# Read-only: the timer runs, and its last run did what it is for
+- name: The timer, and how its last run ended
+  ansible.builtin.command: "{{ item }}"
+  loop:
+    - systemctl is-active {{ public_sync_unit }}.timer
+    - systemctl show -P Result {{ public_sync_unit }}.service
+    - systemctl show -P ExecMainStatus {{ public_sync_unit }}.service
+  register: public_sync_v
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: The routers are given their public addresses every minute
+  ansible.builtin.assert:
+    that:
+      - public_sync_v.results[0].stdout | trim == 'active'
+      - public_sync_v.results[1].stdout | trim == 'success'
+    fail_msg: >-
+      {{ inventory_hostname }}: {{
+      (public_sync_unit ~ '.timer does not run (cim host apply ' ~ inventory_hostname ~ '): a router that restarts is not given its public addresses')
+      if public_sync_v.results[0].stdout | trim != 'active'
+      else ('the last run of ' ~ public_sync_unit ~ ' failed (' ~ public_sync_v.results[2].stdout | trim ~ (': the site has no key file here, cim site key' if public_sync_v.results[2].stdout | trim == '77' else '')
+            ~ '): journalctl -u ' ~ public_sync_unit) }}
+    success_msg: "{{ inventory_hostname }}: {{ public_sync_unit }}.timer runs, its last run in order"

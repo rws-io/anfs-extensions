@@ -1,6 +1,6 @@
 # cim (the public_host role): this host answers for the public block on {{ public_host_card }} and routes it
-# to the routers. Bound to both interfaces: libvirt makes the bridge anew when its network restarts, and
-# the route goes with it. Tried again until the bridge is up.
+# to the routers, and puts either back when it is gone ({{ public_host_path_script }}). Bound to both
+# interfaces: libvirt makes the bridge anew when its network restarts. Tried again until the bridge is up.
 [Unit]
 Description=cim: the public block {{ public_block }}, in to the routers
 Requires=cim-public.service
@@ -9,18 +9,12 @@ After=cim-public.service {{ public_host_card | public_host_unit }} {{ public_hos
 StartLimitIntervalSec=0
 
 [Service]
-Type=oneshot
-RemainAfterExit=yes
-Restart=on-failure
+Type=exec
+Restart=always
 RestartSec=2
-ExecStart=/usr/sbin/ip route replace {{ public_block }} via {{ public_host_shared }} dev {{ public_host_bridge }} onlink
-{% for a in public_block | public_host_addresses %}
-ExecStart=/usr/sbin/ip neigh replace proxy {{ a }} dev {{ public_host_card }}
-{% endfor %}
-{% for a in public_block | public_host_addresses %}
-ExecStop=-/usr/sbin/ip neigh del proxy {{ a }} dev {{ public_host_card }}
-{% endfor %}
-ExecStop=-/usr/sbin/ip route del {{ public_block }} dev {{ public_host_bridge }}
+ExecStartPre={{ public_host_path_script }} on
+ExecStart={{ public_host_path_script }} watch
+ExecStopPost=-{{ public_host_path_script }} off
 
 [Install]
 # held up, not wanted alone: libvirt has the bridge back while this still stops, and a start asked for then is lost

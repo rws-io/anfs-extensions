@@ -22,6 +22,7 @@ setup_file() {
 teardown_file() {
   local m
   pkill -f wire.py || true; pkill keepalived || true
+  pkill -f cim-public-path || true
   for m in h r1 r2; do [[ ! -s "$W/$m/pid" ]] || kill -9 "$(cat "$W/$m/pid")" || true; done
 }
 
@@ -70,7 +71,7 @@ ACME='{"addresses": {"api": {"to": "10.43.2.11", "open": [
   run host_role verify
   [[ "$status" -ne 0 && "$(tr -s ' \n' ' ' <<< "$output")" == *"172.31.1.160/29 is not routed to 10.40.101.40"* ]] || { echo "$output"; false; }
   # the device's unit
-  M h env PATH="$W/bin:$PATH" systemctl restart cim-public-path.service
+  M h env PATH="$W/bin:$PATH" systemctl start cim-public-path.service
   run host_role verify
   [ "$status" -eq 0 ] || { echo "$output"; false; }
 }
@@ -91,6 +92,53 @@ ACME='{"addresses": {"api": {"to": "10.43.2.11", "open": [
   expect 172.31.1.50 n 10.40.101.11 8006
   M h env PATH="$W/bin:$PATH" systemctl restart cim-public.service
   expect nothing n 10.40.101.11 8006
+}
+
+@test "the host's card goes down and comes up, then its bridge: it answers for the block again by itself" {
+  # the kernel's part, with nobody watching: the addresses are gone, and stay gone
+  card() { N h ip link set card down; N h ip link set card up; N h ip route replace default via 172.31.1.1; }
+  M h env PATH="$W/bin:$PATH" systemctl stop cim-public-path.service
+  M h /usr/local/libexec/cim-public-path on
+  [ "$(N h ip neigh show proxy | wc -l)" -eq 8 ]
+  card; sleep 2
+  [ "$(N h ip neigh show proxy | wc -l)" -eq 0 ]
+  run host_role verify
+  [[ "$status" -ne 0 && "$output" == *"does not run"* ]]
+  # and with it
+  M h env PATH="$W/bin:$PATH" systemctl start cim-public-path.service
+  local i
+  for i in 1 2 3; do
+    card; sleep 2
+    N n arping -c 1 -w 2 -I eth0 172.31.1.160 && N n arping -c 1 -w 2 -I eth0 172.31.1.167
+  done
+  N h ip link set "$LABBR" down; N h ip link set "$LABBR" up; sleep 2
+  N h ip route show 172.31.1.160/29 | grep -q 'via 10.40.101.40'
+  run host_role verify
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  grep -q '^put back: 172.31.1.160/29' "$W/units/cim-public-path.service.log"
+  # taken away with the unit
+  M h env PATH="$W/bin:$PATH" systemctl stop cim-public-path.service
+  [ "$(N h ip neigh show proxy | wc -l)" -eq 0 ]
+  M h env PATH="$W/bin:$PATH" systemctl start cim-public-path.service
+}
+
+@test "the timer: made once; before there is a router its run is in order; verified; its files systemd reads" {
+  ROLE=public_sync run host_role verify
+  [[ "$status" -ne 0 && "$output" == *"timer does not run"* ]] || { echo "$output"; false; }
+  ROLE=public_sync run host_role --check
+  [[ "$status" -eq 0 && "$output" != *"changed=0"* ]] || { echo "$output"; false; }
+  [ ! -e /etc/systemd/system/cim-public-sync-lab.timer ]
+  ROLE=public_sync run host_role
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  ROLE=public_sync run host_role
+  [[ "$output" == *"changed=0"* ]] || { echo "$output"; false; }
+  run systemd-analyze verify /etc/systemd/system/cim-public-sync-lab.service /etc/systemd/system/cim-public-sync-lab.timer
+  ! grep 'cim-public-sync' <<< "$output" | grep -v 'not found\|not executable' || { echo "$output"; false; }
+  tick
+  cat "$W/units/cim-public-sync-lab.service.log"
+  [ "$(cat "$W/units/cim-public-sync-lab.service.rc")" = 1 ]   # the routers are declared and off: it says so
+  ROLE=public_sync run host_role verify
+  [[ "$status" -ne 0 && "$output" == *"the last run of cim-public-sync-lab failed (1)"* ]] || { echo "$output"; false; }
 }
 
 @test "the routers, as made: nothing is let in; cim gives out two addresses and says what is open" {
@@ -314,6 +362,68 @@ ACME='{"addresses": {"api": {"to": "10.43.2.11", "open": [
   expect 172.31.3.9 c 172.31.1.161 8080
 }
 
+@test "a router back from a restart with a table that is old: the timer gives it today's, and it takes over by itself" {
+  router_down r1; wait_holder r2
+  run cim network address set demo <<< '{"addresses": {"web": {"to": "10.43.1.11", "open": [{"protocol": "udp", "port": 443, "from": ["0.0.0.0/0"]}]}}}'
+  [ "$status" -ne 0 ]
+  router_up r1; sleep 4
+  [ "$(holder)" = r2 ]
+  M r1 nft list set inet filter public_open | grep -q 'tcp . 8080'   # the old one
+  tick
+  [ "$(cat "$W/units/cim-public-sync-lab.service.rc")" = 0 ] || { cat "$W/units/cim-public-sync-lab.service.log"; false; }
+  [ ! -s "$W/units/cim-public-sync-lab.service.log" ]   # quiet when it went well
+  ! pgrep -f 'ssh-agent -a /run/cim-public-sync' >/dev/null
+  wait_holder r1
+  ! M r1 nft list set inet filter public_open | grep -q 'tcp . 8080'
+  ROLE=public_sync run host_role verify
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+}
+
+@test "the timer and a change at once: whoever is last, the routers have what was asked last" {
+  local i to stop="$W/stop"
+  : > "$W/ticks"
+  (while [[ ! -e "$stop" ]]; do tick; echo x >> "$W/ticks"; done) 3>&- &
+  for i in 1 2 3 4 5 6; do
+    to=10.43.1.1$((i % 2 + 1))
+    run cim network address set demo <<< '{"addresses": {"web": {"to": "'"$to"'", "open": [{"protocol": "tcp", "port": 8080, "from": ["0.0.0.0/0"]}]}}}'
+    [ "$status" -eq 0 ] || { : > "$stop"; echo "$output"; false; }
+    [[ "$(M r1 nft list map ip nat public_in)$(M r2 nft list map ip nat public_in)" != *"172.31.1.161 : 10.43.1.1$(((i + 1) % 2 + 1))"* ]] || { : > "$stop"; false; }
+  done
+  : > "$stop"; wait
+  [ "$(wc -l < "$W/ticks")" -ge 2 ]
+  M r1 nft list map ip nat public_in | grep -q '172.31.1.161 : 10.43.1.11'
+  M r2 nft list map ip nat public_in | grep -q '172.31.1.161 : 10.43.1.11'
+  cim network address set demo <<< "$DEMO"
+}
+
+@test "network test's public path: all in order; then each thing that is not, by name; the timer's run mends the routers" {
+  check() { run cimlib 'cim_public_verify'; }
+  check
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [[ "$output" != *FAIL* && "$output" == *"router1: its rules have today's table"* && "$output" == *"router2: today's table is on its disk"* \
+    && "$output" == *"cim-public-sync-lab.timer runs"* && "$output" == *"h: answers for every address"* && "$output" == *"for no VM, is silent"* \
+    && "$output" == *"172.31.1.161 answers on 8080, as opened: the way in works"* ]] || { echo "$output"; false; }
+  M r1 bash -c ': > /etc/cim/public.nft; mv /run/cim/public /run/cim/x'
+  M r2 nft add element inet filter public_open '{ 10.43.1.12 . tcp . 22 . 0.0.0.0/0 }'
+  M r2 nft delete element ip nat public_in '{ 172.31.1.161 }'
+  N h ip neigh del proxy 172.31.1.165 dev card
+  echo inactive > "$W/units/cim-public-sync-lab.timer"
+  check
+  [ "$status" -ne 0 ]
+  local w
+  for w in "router1: not given its public addresses since it started" "router1: the table on its disk is not today's" \
+      "10.43.1.12 . tcp . 22 . 0.0.0.0/0 is not cim's" "172.31.1.161 : 10.43.1.11 is missing" \
+      "cim-public-sync-lab.timer does not run here" "h: does not answer for 172.31.1.165"; do
+    [[ "$output" == *"$w"* ]] || { echo "not said: $w"; echo "$output"; false; }
+  done
+  tick
+  echo active > "$W/units/cim-public-sync-lab.timer"; N h ip neigh add proxy 172.31.1.165 dev card
+  check
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  CUT=r2 check
+  [[ "$status" -ne 0 && "$output" == *"router2: it does not answer on ssh"* ]] || { echo "$output"; false; }
+}
+
 @test "both restarted: the first serves from its disk, so the site comes back by itself" {
   router_down r1; router_down r2
   router_up r2; router_up r1
@@ -334,4 +444,13 @@ ACME='{"addresses": {"api": {"to": "10.43.2.11", "open": [
   [ "$status" -eq 0 ] || { echo "$output"; false; }
   run cim network address list
   [[ "$output" == *$'172.31.1.161\tfree'* ]] || { echo "$output"; false; }
+}
+
+@test "a site that takes its public block out: the timer goes with it" {
+  ROLE=public_sync run host_role -e public_block=
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [ ! -e /etc/systemd/system/cim-public-sync-lab.timer ] && [ ! -e /etc/systemd/system/cim-public-sync-lab.service ]
+  grep -q '^disable --now cim-public-sync-lab.timer' "$W/systemctl"
+  ROLE=public_sync run host_role -e public_block=
+  [[ "$output" == *"changed=0"* ]] || { echo "$output"; false; }
 }

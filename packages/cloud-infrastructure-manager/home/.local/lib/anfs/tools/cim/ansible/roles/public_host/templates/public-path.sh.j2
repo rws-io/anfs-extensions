@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Made by cim (the public_host role): this host answers for {{ public_block }} on {{ public_host_card }} and
+# routes it to the routers. cim-public-path.service runs it:
+#   on      put it there, or fail
+#   watch   put it back whenever it is gone: Linux drops the addresses a card answers for when the card
+#           goes down, and a route with its bridge, and gives neither back. Looks when an interface
+#           changes, and every 30 s whatever happens
+#   off     take it away
+set -u
+block={{ public_block }} via={{ public_host_shared }} bridge={{ public_host_bridge }} card={{ public_host_card }}
+addresses=({{ public_block | public_host_addresses | join(' ') }})
+
+there() {
+  local a have
+  [[ "$(ip -4 route show "$block")" == *"via $via dev $bridge"* ]] || return 1
+  have=$'\n'"$(ip -4 neigh show proxy dev "$card")"
+  for a in "${addresses[@]}"; do [[ "$have" == *$'\n'"$a "* ]] || return 1; done
+}
+put() {
+  local a
+  ip route replace "$block" via "$via" dev "$bridge" onlink || return 1
+  for a in "${addresses[@]}"; do ip neigh replace proxy "$a" dev "$card" || return 1; done
+}
+
+case "${1:-}" in
+  on) put ;;
+  off)
+    for a in "${addresses[@]}"; do ip neigh del proxy "$a" dev "$card" 2>/dev/null; done
+    ip route del "$block" dev "$bridge" 2>/dev/null
+    exit 0 ;;
+  watch)
+    exec {links}< <(exec ip -o monitor link)
+    while :; do
+      # what cannot be put back yet (the bridge is down) is tried again at the next change
+      there || { put 2>/dev/null && echo "put back: $block, answered for on $card and routed to $via"; }
+      rc=0
+      read -r -t 30 -u "$links" _ || rc=$?
+      (( rc == 0 || rc > 128 )) || { echo "ip monitor ended" >&2; exit 1; }
+      # changes come several at once
+      while read -r -t 0.2 -u "$links" _; do :; done
+    done ;;
+  *) echo "usage: ${0##*/} on|watch|off" >&2; exit 64 ;;
+esac

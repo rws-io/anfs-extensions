@@ -505,6 +505,8 @@ cim_test_entry() {
     log="$(cim_log_new "verify-$layer-$name")"
     printf '$ %s %s\n' "$(anfs_display "$check")" "$(anfs_display "$WD")" >&2
     "$check" "$WD" 2>&1 | tee "$log" >&"$(cim_out_fd)" || rc=$?
+    # not in the kind's verify.sh: that is in every router's fingerprint, and most sites have no block
+    if cim_public_serves "$layer" "$name"; then cim_public_verify 2>&1 | tee -a "$log" >&"$(cim_out_fd)" || rc=1; fi
     if (( rc == 0 )); then cim_record_verify "$layer" "$name" passed; anfs_item "$label" verified
     else cim_record_verify "$layer" "$name" failed; anfs_item "$label" failed "$(anfs_display "$log")"
     fi
