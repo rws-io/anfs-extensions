@@ -248,10 +248,12 @@ print(why, 6 <= time.time() - a < 9)'
 }
 
 @test "terminal: 8 at once beside the calls, no lock held, a connection of its own" {
-  tenant acme 1
+  local vms="" i
+  for i in {1..8}; do vms+="web$i: {image: debian-13, cores: 1, memory: 512M, disk: 10G}, "; done
+  tenant acme 1 "{${vms%, }}" "{instances: 8, cores: 16, memory: 4G, disk: 80G}"
   door
   "$CTM" -q apply acme -y
-  app 'ts = [T() for _ in range(8)]
+  app 'ts = [T("web%d" % i) for i in range(1, 9)]
 for t in ts: t.until(b"login: ")
 n = T(); print(n.first["error"]["code"])
 n.line({"jsonrpc": "2.0", "id": 2, "method": "ctm.tenant.list"}); print(json.loads(n.f.readline())["result"][0]["tenant"])
@@ -269,6 +271,22 @@ n.line({"jsonrpc": "2.0", "id": 2, "method": "ctm.instance.attach", "params": {"
 print(next(d for d in map(json.loads, n.f) if d["id"] == 2)["error"]["code"])
 open(go, "w").close(); a.wait()'
   [ "$output" = "-32003"$'\n'"lab/acme"$'\n'0$'\n'"its caller closed it"$'\n'"{'open': True}"$'\n'-32600 ]
+  until_ok nothing_left
+}
+
+@test "terminal: an instance has one; another ends it, and one that does not listen too" {
+  tenant acme 1
+  door
+  "$CTM" -q apply acme -y
+  app 'a = T(); a.until(b"login: ")
+b = T(); b.until(b"login: "); print(a.over()); b.type(b"size\r"); b.until(b"80x24")
+print(b.end)
+# it says more than its caller takes, and hears nothing
+b.type(b"flood\r" * 40); time.sleep(3); t = time.time()
+c = T(); c.until(b"login: "); print(2 < time.time() - t < 15)
+c.s.shutdown(socket.SHUT_WR); print(c.over())'
+  [ "$output" = "it was opened somewhere else"$'\n'None$'\n'True$'\n'"its caller closed it" ]
+  [ "$(stat -c %a "$XDG_STATE_HOME/anfs/tools/ctm/sites/lab/lab/acme/console-$VM")" = 600 ]
   until_ok nothing_left
 }
 

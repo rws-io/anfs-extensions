@@ -125,7 +125,8 @@ Only a VM in the tenant's own pool, with an ID of its own number, is touched (`s
 For when ssh does not reach an instance: `ctm instance attach acme web1` is its serial console, as
 at its keyboard, with no network needed in it. It is Proxmox's own (`termproxy` and its websocket),
 opened with ctm's token, for a VM of the tenant's own pool and number alone, which has to run. It
-takes no lock. The console has no size of its own: a guest shows 80 by 24 until told otherwise
+takes no lock of the tenant's. An instance has one: another that is opened ends the one before, which says
+so. The console has no size of its own: a guest shows 80 by 24 until told otherwise
 there (`stty cols 120 rows 40`).
 
 **It needs `VM.Console`**, which cim's role `ctm-vms` has since cim 0.17.5: run `cim cluster apply` on

@@ -23,7 +23,7 @@ qemu-server's API modules), a role per kind of thing, each on its own path and n
 
   ctm-vms      /pool/ctm (propagated: a pool per tenant below it, ctm/<tenant>): make, configure,
                start, delete and read the VMs in it, and open their consoles (VM.Console: ctm
-               instance terminal). A VM outside the pool is not one of its: it has nothing on /vms
+               instance attach). A VM outside the pool is not one of its: it has nothing on /vms
                or on /, so cim's VMs are refused and not listed.
   ctm-sdn      /sdn/zones/<zone> (propagated: its VNets): make VNets and subnets (SDN.Allocate),
                read them, put a NIC on one (SDN.Use). And /sdn, NOT propagated: applying SDN

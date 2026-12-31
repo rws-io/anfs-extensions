@@ -160,16 +160,16 @@ cli_cmd "instance create" "Write a new instance into the tenant's file
 Into <env>/<tenant>/<site>.yml, everything else in it as it was. What ctm validate refuses is
 refused, over the quota too, and nothing is written. Nothing in the cluster: ctm apply.
 --ssh-public-key logs in to it beside the tenant's keys. --console-user, with the hash of a password,
-logs in at its console (ctm instance attach), in the place of the image's own user, for the ssh keys
-too; ssh takes no password. The file then is yours alone to read (0600). Each is for a new one alone." \
+logs in at its console (ctm instance attach), in the place of the image's own user, for ssh's keys too;
+ssh takes no password, and the file is yours alone to read (0600). Each is for a new one alone." \
   "${_tenant[@]}" --arg "name: The instance: 1 to 20 lower-case letters, digits and dashes" "${_site[@]}" \
   --opt "--image IMAGE: One the site offers (ctm image list), its date left out or not" \
   --opt "--cores N: How many" \
   --opt "--memory SIZE: 512M, 2G" \
   --opt "--disk SIZE: 10G" \
   --opt "--ssh-public-key TEXT: One more public key, for this instance alone" \
-  --opt "--console-user USER: Who may log in at its console, with a password (not root)" \
-  --opt "--console-password-hash HASH: That password's sha512-crypt hash; - reads it from stdin: openssl passwd -6 | ctm ..." \
+  --opt "--console-user USER: Who logs in at its console (not root)" \
+  --opt "--console-password-hash HASH: Its sha512-crypt hash (openssl passwd -6); -: from stdin" \
   "${_secret[@]}" \
   --example "ctm instance new acme web1 --image debian-13 --cores 1 --memory 1G --disk 9G"
 cli_cmd "instance update" "Change an instance's cores, memory or disk
@@ -392,7 +392,8 @@ terminal's to its end, an object a line, bytes in base64:
   from ctm   {"out": "<base64>"}       shown
              {"end": "<why>"}          over, and it closes
 
-It ends when either side closes, and after 15 minutes with nothing typed. 8 are
+An instance has one console: another that is opened ends the one before, here and
+at a terminal. It ends when either side closes, and after 15 minutes with nothing typed. 8 are
 open at once (-32003). Its failures have field name and code stopped, pending,
 unknown or removed. anfs's log has which, for which process, and how long; never what
 was typed or shown.
@@ -1035,9 +1036,9 @@ cmd_instance_attach() {
   [[ -n "${VM[$name]:-}" ]] || _power_pending
   _instance_own "$name"
   ctm_way_in 20
-  ask="$(M="$MODEL" T="$TOKEN_FILE" V="${VM[$name]}" C="${CLI_OPT[cols]:-80}" R="${CLI_OPT[rows]:-24}" yq -n -o=json -I=0 '(strenv(M) | from_json) as $m
+  ask="$(M="$MODEL" T="$TOKEN_FILE" V="${VM[$name]}" H="$(ctm_state_dir)/console-${VM[$name]}" C="${CLI_OPT[cols]:-80}" R="${CLI_OPT[rows]:-24}" yq -n -o=json -I=0 '(strenv(M) | from_json) as $m
     | {"endpoint": $m.endpoint, "insecure": $m.insecure, "token_file": strenv(T), "pool": $m.pool, "vmid": (strenv(V) | to_number),
-      "cols": (strenv(C) | to_number), "rows": (strenv(R) | to_number)}')"
+      "cols": (strenv(C) | to_number), "rows": (strenv(R) | to_number), "held": strenv(H)}')"
   what="the console of $REF's $name at $SITE (VM ${VM[$name]})"
   _anfs_log info "$what: asked for by $by"
   err="$(mktemp)" at="$EPOCHSECONDS"

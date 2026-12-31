@@ -5,7 +5,7 @@
     stdin   {"in": "<base64>"} typed, {"size": [<cols>, <rows>]}; its end closes the terminal
     stdout  {"open": true}, then {"out": "<base64>"} shown, and last {"end": "<why, in words>"}
 
-The request (ctm): {endpoint, insecure, token_file, pool, vmid, cols, rows}, on descriptor 3. The
+The request (ctm): {endpoint, insecure, token_file, pool, vmid, cols, rows, held}, on descriptor 3. The
 token and Proxmox's ticket are in no argument, output or error; what is typed and shown is kept
 nowhere.
 
@@ -18,9 +18,13 @@ listener on the node that is asked, for ten seconds, whichever node the guest is
 port and a ticket. GET .../vncwebsocket on that same node joins the websocket to the port. The first
 message is <user>:<ticket> and a line's end, the answer OK. Then ours are 0:<bytes>:<data> typed,
 1:<cols>:<rows>: the size, 2 to be kept open; what comes is what is shown, as it is.
+
+The guest's serial line has one caller at a time: Proxmox opens a second terminal, and it shows nothing
+until the first has gone. So the one here before is told to go (Held): its process, by a signal.
 """
 import base64
 import binascii
+import fcntl
 import hashlib
 import http.client
 import json
@@ -43,6 +47,7 @@ WAIT = 20       # seconds for an answer of Proxmox's
 PING = 30       # seconds between two signs of life
 IDLE = float(os.environ.get("_CTM_TERMINAL_IDLE") or 15 * 60)  # seconds with nothing typed (lines)
 PIECE = 4096    # bytes of what is typed in one message: Proxmox's buffers are small
+GOES = 5        # seconds that the one before has to go, before it is stopped
 LINE = 64 * 1024
 MOST = 1 << 20  # bytes in one frame of Proxmox's
 
@@ -205,6 +210,55 @@ class Ws:
         self.data = got[2:]
 
 
+class Held:
+    """The guest's console is this process's: a lock on a file that says whose. taken: readable once
+    another wants it."""
+
+    def __init__(self, path):
+        self.taken, w = os.pipe()
+        os.set_blocking(w, False)
+
+        def told(*_):
+            try:
+                os.write(w, b"x")
+            except BlockingIOError:
+                pass
+        signal.signal(signal.SIGUSR1, told)
+        self.file = open(path, "a+", opener=lambda p, flags: os.open(p, flags, 0o600))
+        began = time.monotonic()
+        told_to = None
+        while True:
+            try:
+                fcntl.flock(self.file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                pass
+            past = time.monotonic() - began
+            if past > WAIT:
+                raise Shut("refused", "the console opened before this one does not go")
+            pid = self.whose()
+            if pid and (pid != told_to or past > GOES):
+                try:
+                    os.kill(pid, signal.SIGKILL if past > GOES else signal.SIGUSR1)
+                except OSError:
+                    pass
+                told_to = pid
+            time.sleep(0.1)
+        self.file.truncate(0)
+        self.file.write(str(os.getpid()))
+        self.file.flush()
+
+    def whose(self):
+        """The process that has it, when it is one of these."""
+        self.file.seek(0)
+        pid = self.file.read(20)
+        try:
+            with open(f"/proc/{int(pid)}/cmdline", "rb") as f:
+                return int(pid) if b"/terminal.py\0" in f.read() else None
+        except (OSError, ValueError):
+            return None
+
+
 class Person:
     """This terminal, raw until it is over."""
     idle = None
@@ -297,7 +351,7 @@ class Lines:
         self.put({"end": why})
 
 
-def run(ws, side):
+def run(ws, side, held):
     """Both ways, until one side ends it."""
     typed = time.monotonic()
     ping = typed + PING
@@ -313,7 +367,9 @@ def run(ws, side):
             ws.send(b"2")
             ping = now + PING
         until = min(ping, typed + side.idle if side.idle else ping) - now
-        ready, _, _ = select.select([ws.sock, *side.fds], [], [], max(until, 0))
+        ready, _, _ = select.select([ws.sock, held.taken, *side.fds], [], [], max(until, 0))
+        if held.taken in ready:
+            raise End("it was opened somewhere else")
         for kind, v in side.read(ready):
             if kind == "size":
                 ws.send(b"1:%d:%d:" % v)
@@ -336,6 +392,7 @@ def main(how, r):
     if not re.fullmatch(r"[A-Za-z0-9-]+", str(v["node"])):
         raise Shut("refused", "its node has no name")
     path = f"/nodes/{v['node']}/qemu/{r['vmid']}"
+    held = Held(r["held"])
     ticket, node = ask(api, path)
     ws = Ws(api, node, path, ticket)
     try:
@@ -347,7 +404,7 @@ def main(how, r):
     try:
         if how == "lines":
             ws.send(b"1:%d:%d:" % (r["cols"], r["rows"]))
-        run(ws, side)
+        run(ws, side, held)
     except End as e:
         why = str(e)
     except OSError:
