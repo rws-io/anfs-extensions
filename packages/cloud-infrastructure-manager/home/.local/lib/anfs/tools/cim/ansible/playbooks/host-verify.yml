@@ -117,7 +117,8 @@
       ansible.builtin.include_role:
         name: public_host
         tasks_from: verify
-      when: public_block | default('', true) != '' and public_host | default('', true) == inventory_hostname
+      # a plan's check run has set nothing up: what is missing is said as a change there (the role's main)
+      when: public_block | default('', true) != '' and public_host | default('', true) == inventory_hostname and not ansible_check_mode
 
 - name: The public addresses, to the routers every minute
   hosts: backplane
@@ -129,7 +130,7 @@
       ansible.builtin.include_role:
         name: public_sync
         tasks_from: verify
-      when: public_block | default('', true) != ''
+      when: public_block | default('', true) != '' and not ansible_check_mode
 
 - name: The boot media, the backplane's side
   hosts: backplane
