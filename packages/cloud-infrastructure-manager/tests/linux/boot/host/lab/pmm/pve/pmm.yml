@@ -1,0 +1,4 @@
+name: pve
+machines:
+  pve1: {image: anfs/proxmox, networks: {mgmt: {ipv4_address: 10.40.0.11}}}
+  pve2: {image: anfs/proxmox, networks: {mgmt: {ipv4_address: 10.40.0.12}}}

@@ -1,0 +1,3 @@
+name: truenas
+machines:
+  truenas: {image: anfs/truenas, networks: {mgmt: {ipv4_address: 10.40.0.20}, ring: {ipv4_address: 10.41.0.20}}}

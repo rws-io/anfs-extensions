@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# The hosts layer's lab plays on this host, as the account: bench-apply main|verify
+cd ~/sites/lab || exit 1
+export HOME=/home/tester XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus ANFS_LOG=off
+export ANFS_LIB=/src/anfs/kernel/distro/lib/anfs PYTHONDONTWRITEBYTECODE=1 ANSIBLE_LOCALHOST_WARNING=false LANG=C.UTF-8
+export PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+lib=/src/rws/extensions/packages/cloud-infrastructure-manager/home/.local/lib/anfs/tools/cim
+export ANSIBLE_ROLES_PATH=$lib/ansible/roles
+# cim_lab as cim gives it to every play
+vars="$(ANFS_CIM_LIB_HOME=$lib bash -c 'set -eu; source "$ANFS_LIB/bash.sh"; source "$ANFS_LIB/paths.sh"; source "$_ANFS_LIB_DIR/log.sh"
+  source "$_ANFS_LIB_DIR/cli.sh"; source "$_ANFS_LIB_DIR/table.sh"; source "$ANFS_CIM_LIB_HOME/sh/cim.sh"; cim_site; cim_lab_vars')" || exit 1
+printf -- '- hosts: host1\n  become: true\n  gather_facts: false\n  tasks:\n    - ansible.builtin.include_role: {name: nested_lab, tasks_from: "%s"}\n' "$1" > /tmp/p.yml
+exec ansible-playbook -i inventory/hosts.yml -e ansible_connection=local -e ansible_python_interpreter=/usr/bin/python3 -e "@$vars" /tmp/p.yml

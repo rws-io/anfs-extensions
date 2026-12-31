@@ -1,0 +1,3 @@
+#!/bin/sh
+# An event of the bench, with when: /log/events
+printf '%s %s\n' "$(cut -d' ' -f1 /proc/uptime)" "$*" >> /log/events

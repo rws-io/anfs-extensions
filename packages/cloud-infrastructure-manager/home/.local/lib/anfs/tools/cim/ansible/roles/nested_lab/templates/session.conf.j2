@@ -1,0 +1,5 @@
+# cim (the nested_lab role): a machine started by hand is a process of the login it was started from. At a
+# shutdown that login ends after the lab's units have stopped it, not before
+[Unit]
+Before={% for s in nested_lab_steps if s.stop is defined %}cim-lab-{{ s.name }}.service {% endfor %}
+

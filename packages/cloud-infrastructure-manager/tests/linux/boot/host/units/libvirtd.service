@@ -1,0 +1,9 @@
+# A stand-in: the lab's addresses, a while after the boot's start
+[Unit]
+Description=bench: libvirt's networks
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'sleep 2; for a in 40.0.1 40.0.11 40.0.12 40.0.20 41.0.1 41.0.20; do ip addr add 10.$a/24 dev lo; done; bench-log network'
+[Install]
+WantedBy=multi-user.target

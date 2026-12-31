@@ -1,0 +1,24 @@
+# No lab on this host: nothing is made. Units left from before are taken away, their machines left as they
+# are: a unit is not stopped, for that would stop them
+- name: Units left from before
+  ansible.builtin.stat:
+    path: "{{ nested_lab_units }}/cim-lab.timer"
+  register: nested_lab_left
+
+- name: Taken away
+  when: nested_lab_left.stat.exists
+  block:
+    - name: Not at the next boot
+      ansible.builtin.command: systemctl disable --now cim-lab.timer
+
+    - name: The units and what waits for them
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop: >-
+        {{ (nested_lab_steps | map(attribute='name') | map('regex_replace', '^(.*)$', nested_lab_units ~ '/cim-lab-\1.service') | list)
+           + (nested_lab_files | map(attribute='dest') | list)
+           + [nested_lab_user_units ~ '/podman-restart.service.d/cim-lab.conf'] }}
+
+    - name: Read again
+      ansible.builtin.command: systemctl daemon-reload

@@ -1,0 +1,7 @@
+- name: The site's nodes and NAS are on this host
+  when: cim_lab.host | default('') == inventory_hostname
+  ansible.builtin.include_tasks: lab.yml
+
+- name: They are not
+  when: cim_lab.host | default('') != inventory_hostname
+  ansible.builtin.include_tasks: none.yml

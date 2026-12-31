@@ -1,0 +1,19 @@
+# The bench of a nested lab's boot and shutdown (run): cim's own (BASE) with systemd as its first process,
+# Ansible for the hosts layer's role, and the stand-ins of host/. Built from this directory.
+ARG BASE=localhost/cim-tests:latest
+FROM ${BASE}
+USER root
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      ansible-core dbus dbus-user-session iproute2 libpam-systemd python3 sudo systemd systemd-sysv \
+ && apt-get clean \
+ && echo 'tester ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/tester \
+ && mkdir -p /var/lib/systemd/linger /mnt/nas/snapshots && touch /var/lib/systemd/linger/tester
+COPY host/bin/ /usr/local/bin/
+COPY host/containers /usr/local/bin/pcm
+COPY host/units/ /etc/systemd/system/
+COPY host/user-units/ /etc/systemd/user/
+COPY --chown=tester host/lab/ /home/tester/sites/lab/
+COPY host/setup /usr/local/sbin/bench-setup
+RUN chmod 755 /usr/local/bin/* /usr/local/sbin/bench-setup && bench-setup
+CMD ["/sbin/init"]

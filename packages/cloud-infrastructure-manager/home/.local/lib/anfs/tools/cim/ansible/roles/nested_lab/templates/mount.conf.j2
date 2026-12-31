@@ -1,0 +1,6 @@
+# cim (the nested_lab role): the NAS is a machine on this host. Mounted once it serves, unmounted before it stops
+[Unit]
+After=cim-lab-nas.service
+
+[Mount]
+TimeoutSec=30

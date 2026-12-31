@@ -1,0 +1,6 @@
+#!/bin/sh
+# Looking into the mount point mounts it, as an automount does (a container has none)
+if [ "$*" = "-d /mnt/nas/snapshots/." ] && ! mountpoint -q /mnt/nas/snapshots; then
+  sudo systemctl start mnt-nas-snapshots.mount && bench-log mounted
+fi
+exec /usr/bin/ls "$@"

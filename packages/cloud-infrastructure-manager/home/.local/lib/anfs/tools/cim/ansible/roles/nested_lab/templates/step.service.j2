@@ -1,0 +1,43 @@
+# cim (the nested_lab role): one step of the lab's boot, and its reverse at shutdown. Active means its machines
+# or services are this unit's to stop; what failed is said by cim-lab.service. Tried again: systemctl
+# reload. A restart stops them first.
+[Unit]
+Description=cim: the lab: {{ item.what }}
+Wants=user@{{ nested_lab_uid }}.service{% for a in item.after %} cim-lab-{{ a }}.service{% endfor %}
+
+After=user@{{ nested_lab_uid }}.service network.target libvirtd.service virtnetworkd.service{% for a in item.after %} cim-lab-{{ a }}.service{% endfor %}
+
+# a shutdown keeps both until the step has stopped
+RequiresMountsFor=/run/user/{{ nested_lab_uid }} {{ nested_lab_home }}
+{% if item.name == 'mounts' and nested_lab_mounts %}
+After={{ nested_lab_mounts | map('nested_lab_mount') | join(' ') }}
+{% endif %}
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+User={{ nested_lab_user }}
+WorkingDirectory={{ nested_lab_dir }}
+RuntimeDirectory={{ nested_lab_run | basename }}
+RuntimeDirectoryPreserve=yes
+Environment=HOME={{ nested_lab_home }}
+Environment=PATH={{ nested_lab_path }}
+Environment=LANG=C.UTF-8
+# the account's own systemd, podman and pmm's sockets, as in its sessions
+Environment=XDG_RUNTIME_DIR=/run/user/{{ nested_lab_uid }}
+Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{{ nested_lab_uid }}/bus
+ExecStart=/usr/bin/env cim __lab up {{ item.name }}
+ExecReload=/usr/bin/env cim __lab up {{ item.name }}
+{% if item.name == 'mounts' %}
+{% if nested_lab_mounts %}
+ExecStop=+{{ nested_lab_unmount }} {{ nested_lab_mounts | join(' ') }}
+{% endif %}
+{% elif item.stop is defined %}
+ExecStop=/usr/bin/env cim __lab down {{ item.name }}
+{% endif %}
+# the step has a limit for each thing it waits for: killing it would end the machines it started
+TimeoutStartSec=infinity
+TimeoutStopSec={{ item.stop | default(30) }}
+# one machine out of memory does not stop the others
+OOMPolicy=continue
+TasksMax=infinity

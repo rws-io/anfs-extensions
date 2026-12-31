@@ -1,0 +1,18 @@
+# How the lab's units are, read-only: nested_lab_now {timer, state, end}
+- name: The timer, the last boot, what it said
+  ansible.builtin.command: "{{ item }}"
+  loop:
+    - systemctl is-enabled cim-lab.timer
+    - systemctl show -P ActiveState cim-lab.service
+    - cat {{ nested_lab_run }}/end
+  register: nested_lab_found
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Note it
+  ansible.builtin.set_fact:
+    nested_lab_now:
+      timer: "{{ nested_lab_found.results[0].stdout | trim }}"
+      state: "{{ nested_lab_found.results[1].stdout | trim }}"
+      end: "{{ nested_lab_found.results[2].stdout_lines | default([]) | join('; ') }}"

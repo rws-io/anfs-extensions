@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# At the image's build: the units of the stand-ins at boot, cim and anfs's library where an account has them
+set -eu
+systemctl enable libvirtd.service
+systemctl --global enable podman-restart.service
+systemctl mask systemd-networkd.service systemd-resolved.service 2>/dev/null || true
+install -d -o tester -g tester /home/tester/.local /home/tester/.local/bin /home/tester/.local/state /home/tester/.config \
+  /home/tester/.local/state/anfs /home/tester/.local/state/anfs/tools /home/tester/.local/state/anfs/tools/cim
+ln -s /src/rws/extensions/packages/cloud-infrastructure-manager/home/.local/bin/cim /home/tester/.local/bin/cim
+# where cim looks for anfs's library: beside the anfs on PATH
+ln -s /src/anfs/kernel/distro/bin/anfs /usr/local/bin/anfs
+# the container's own mounts are no host's: a shutdown leaves them to podman
+for u in log src-rws-extensions src-anfs-kernel var-log-journal; do
+  install -d "/etc/systemd/system/$u.mount.d"
+  printf '[Unit]\nDefaultDependencies=no\n' > "/etc/systemd/system/$u.mount.d/bench.conf"
+done
+d=/home/tester/.local/state/anfs/tools/cim/sites/lab/entries/services
+sudo -u tester mkdir -p "$d"
+for e in nas openbao dns; do echo "applied 1 bench" | sudo -u tester tee "$d/$e.state" >/dev/null; done

@@ -1,0 +1,31 @@
+#!/usr/bin/env python3
+# A machine: a daemon with a port, as qemu is one, up <seconds> after its start. Ended by pmm down
+# (SIGUSR1) it stops in good order; by anything else it was cut off, and says so
+import os, signal, socket, subprocess, sys, time
+name, address, port, pidfile = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
+if os.fork():
+    os._exit(0)
+os.setsid()
+if os.fork():
+    os._exit(0)
+null = os.open("/dev/null", os.O_RDWR)
+for fd in (0, 1, 2):
+    os.dup2(null, fd)
+os.closerange(3, 64)
+with open(pidfile, "w") as f:
+    f.write(str(os.getpid()))
+log = lambda what: subprocess.run(["/usr/local/bin/bench-log", what, name])
+def off(sig, _):
+    if sig == signal.SIGUSR1:
+        time.sleep(1)
+    log("stopped" if sig == signal.SIGUSR1 else "CUT-OFF")
+    os.unlink(pidfile)
+    os._exit(0)
+for s in (signal.SIGUSR1, signal.SIGTERM, signal.SIGHUP):
+    signal.signal(s, off)
+time.sleep(2)
+s = socket.create_server((address, port))
+log("up")
+while True:
+    c, _ = s.accept()
+    c.close()

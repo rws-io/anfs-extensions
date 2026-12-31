@@ -1,0 +1,134 @@
+#!/usr/bin/env bash
+# A nested lab's boot and shutdown by a real systemd (roles/nested_lab), in one rootless container whose
+# first process it is: podman stop is a shutdown, podman kill a crash, podman start a boot. pmm, pcm, the
+# NFS mount and libvirt are stand-ins (host/); what happened, with when, is in <dir>/events. Run on a Linux
+# host with podman, after cim's image is built (compose.yml):
+#
+#   run [<kernel's checkout>]      default ~/.local/share/anfs/sources/anfs/kernel
+#
+# BENCH_NAME (cim-boot): the container's and the image's name; BASE: cim's image
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+src="$(cd "$here/../../../../.." && pwd)"
+kernel="${1:-$HOME/.local/share/anfs/sources/anfs/kernel}"
+name="${BENCH_NAME:-cim-boot}"
+log="$(mktemp -d)"
+mkdir "$log/journal"
+chmod 777 "$log"
+n=0 bad=0
+
+ok() {
+  n=$((n + 1))
+  if "${@:2}"; then echo "ok $n $1"; else echo "not ok $n $1"; bad=1; sed 's/^/#   /' "$log/events"; fi
+}
+in_() { podman exec -u tester -e XDG_RUNTIME_DIR=/run/user/1000 "$name" "$@"; }
+# the role run on the host: what it printed only when it failed
+apply() { in_ bench-apply "$1" > "$log/apply" 2>&1 || { { grep -v '^$' "$log/apply" | tail -n 12; units; } | sed 's/^/#   /'; return 1; }; }
+units() { podman exec "$name" journalctl -b -o cat -u 'cim-lab*' | tail -n 40; }
+# <a> happened, before <b>
+order() {
+  local a b
+  while [[ $# -gt 1 ]]; do
+    a="$(grep -n -m1 " $1\$" "$log/events" | cut -d: -f1)" b="$(grep -n -m1 " $2\$" "$log/events" | cut -d: -f1)"
+    [[ -n "$a" && -n "$b" && "$a" -lt "$b" ]] || { echo "#   not: $1, then $2"; return 1; }
+    shift
+  done
+}
+none() { ! grep -E "$1" "$log/events"; }
+ended() {
+  local i s
+  for i in $(seq 120); do
+    s="$(podman exec "$name" systemctl show -P ActiveState cim-lab.service 2>/dev/null)" || s=""
+    [[ "$s" != active && "$s" != failed ]] || { [[ "$s" == "$1" ]]; return; }
+    sleep 1
+  done
+  units | sed 's/^/#   /'
+  return 1
+}
+# the journal of every boot so far, its own ordering of the units among them
+no_cycle() { ! podman exec "$name" journalctl -m --no-pager | grep -m5 'ordering cycle'; }
+# ends when the container has: how long a shutdown took, in seconds, into TOOK
+shutdown() { local t=$SECONDS; podman stop -t 200 "$name" >/dev/null; TOOK=$((SECONDS - t)); }
+at_most() { (( TOOK <= $1 )) || { echo "#   took $TOOK s"; return 1; }; }
+booted_first() {
+  local a b
+  a="$(podman exec "$name" systemctl show -P ActiveEnterTimestampMonotonic multi-user.target)"
+  b="$(podman exec "$name" systemctl show -P ActiveEnterTimestampMonotonic cim-lab-nas.service)"
+  [[ "$a" -gt 0 && "$a" -lt "$b" ]] || { echo "#   multi-user.target $a, cim-lab-nas $b"; return 1; }
+}
+trap 'podman rm -f -t 0 "$name" >/dev/null 2>&1; podman unshare rm -r "$log"' EXIT
+
+podman build -q --build-arg "BASE=${BASE:-localhost/cim-tests:latest}" -t "localhost/$name:latest" "$here" >/dev/null
+podman create --name "$name" --systemd=always --cpus 2 --memory 1g --cap-add SYS_ADMIN --cap-add NET_ADMIN \
+  --sysctl net.ipv4.ip_unprivileged_port_start=0 -v "$log:/log" -v "$log/journal:/var/log/journal" -v "$src:/src/rws/extensions:ro" -v "$kernel:/src/anfs/kernel:ro" \
+  -e "ANFS_LIB=/src/anfs/kernel/distro/lib/anfs" "localhost/$name:latest" >/dev/null
+
+# --- a lab that runs already, its machines started from a login ------------------------------------
+: > "$log/events"; chmod 666 "$log/events"
+podman start "$name" >/dev/null
+for _ in $(seq 60); do ! grep -q ' network$' "$log/events" || break; sleep 1; done
+podman exec "$name" systemd-run -q --scope --unit=session-77 --slice=user-1000.slice --uid=tester --setenv=HOME=/home/tester \
+  sh -c 'cd ~/sites/lab && pmm -f pmm/truenas/pmm.yml up truenas && pmm -f pmm/pve/pmm.yml up pve1 && pmm -f pmm/pve/pmm.yml up pve2' >/dev/null
+in_ pcm up openbao; in_ pcm up dnsmasq
+podman exec "$name" systemctl start mnt-nas-snapshots.mount
+: > "$log/events"
+ok "an apply takes a lab that runs under its units" apply main
+ok "and starts, stops and ends nothing" none ' (up|stopped|CUT-OFF|down) '
+ok "the checks pass" apply verify
+podman exec "$name" systemd-analyze verify /etc/systemd/system/cim-lab.service /etc/systemd/system/cim-lab.timer 2>&1 | sed 's/^/#   verify: /'
+shutdown
+ok "its first shutdown stops the machines a login started in good order" none 'CUT-OFF|HANGS'
+ok "OpenBao, the mount, the NAS" order 'stopped openbao' 'unmounted /mnt/nas/snapshots' 'stopped truenas'
+ok "the nodes before the NAS" order 'stopped pve1' 'stopped truenas'
+ok "DNS after the nodes" order 'stopped pve2' 'stopped dnsmasq'
+ok "in seconds ($TOOK)" at_most 30
+
+# --- a boot ----------------------------------------------------------------------------------------
+: > "$log/events"
+podman start "$name" >/dev/null
+ok "a boot brings all of it back" ended active
+ok "in order: the network, DNS, the NAS, its mount, OpenBao" order network 'up truenas' mounted 'up openbao'
+ok "the nodes after the NAS and DNS" order 'up truenas' 'up pve1' 'up pve2'
+ok "DNS before the nodes" order network 'up dnsmasq' 'up pve1'
+ok "podman's own restarts after OpenBao" order 'up openbao' podman-restart
+ok "the boot itself had ended before the lab" booted_first
+podman exec "$name" journalctl --flush
+shutdown
+ok "a shutdown in good order" none 'CUT-OFF|HANGS'
+ok "the reverse of the boot" order 'stopped openbao' 'unmounted /mnt/nas/snapshots' 'stopped truenas'
+ok "in seconds ($TOOK)" at_most 30
+
+# --- a crash, and a NAS that does not come back ------------------------------------------------------
+podman start "$name" >/dev/null
+ended active || true
+podman kill "$name" >/dev/null
+for _ in $(seq 20); do [[ "$(podman inspect -f '{{.State.Running}}' "$name")" == true ]] || break; sleep 1; done
+touch "$log/fails-truenas"
+: > "$log/events"
+podman start "$name" >/dev/null
+# the wait for its NFS cut short
+podman exec "$name" sh -c 'mkdir -p /run/systemd/system/cim-lab-nas.service.d; printf "[Service]\nEnvironment=_CIM_LAB_NAS_WAIT=5\n" > /run/systemd/system/cim-lab-nas.service.d/bench.conf; systemctl daemon-reload'
+ok "after a crash, with no NAS, the lab ends failed" ended failed
+ok "the nodes and DNS are up" order 'up dnsmasq' 'up pve1' 'up pve2'
+ok "OpenBao was not started, and podman's restarts are not held up" none 'up openbao|CUT-OFF'
+ok "podman's restarts came" order 'up dnsmasq' podman-restart
+said() { podman exec "$name" cat /run/cim-lab/end | tee "$log/end" | grep -q 'nas: the machine truenas did not come up' && grep -q 'openbao was not started' "$log/end"; }
+ok "it says what, in one place" said
+rm "$log/fails-truenas"
+: > "$log/events"
+ok "put right, an apply" apply main
+ok "brings up the rest" order 'up truenas' mounted 'up openbao'
+ok "and touches nothing that ran" none 'CUT-OFF|stopped|down |up pve|up dnsmasq'
+ok "all of it is up" ended active
+
+ok "systemd found no cycle in any order so far" no_cycle
+
+# --- a shutdown whose NAS is dead already --------------------------------------------------------
+in_ sh -c 'kill -9 $(cat ~/.local/state/pmm/truenas.pid)'
+: > "$log/events"
+shutdown
+ok "a dead NAS: its mount is let go of" order 'umount HANGS' 'unmounted -f -l /mnt/nas/snapshots'
+ok "the nodes stopped in good order all the same" none CUT-OFF
+ok "within a minute ($TOOK)" at_most 60
+echo "1..$n"
+exit "$bad"

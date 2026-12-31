@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# A stand-in for pcm: ps <name> --json | up <name> | down -f <name>. A container is a unit of the account's
+# systemd, as rootless podman's are
+cmd="$1"; shift; name="${*: -1}"; [ "$cmd" != ps ] || name="$1"
+case "$cmd" in
+  ps) if systemctl --user -q is-active "pcm-$name.service"; then echo "[{\"name\":\"$name\",\"status\":\"Up (healthy)\"}]"; else echo '[]'; fi ;;
+  up) systemd-run --user -q --unit="pcm-$name" --property=ExecStop="/usr/local/bin/bench-log stopped $name" sleep infinity || exit 1
+    bench-log up "$name" ;;
+  down) if systemctl --user -q is-active "pcm-$name.service"; then bench-log down "$name"; systemctl --user stop "pcm-$name.service"; fi ;;
+esac

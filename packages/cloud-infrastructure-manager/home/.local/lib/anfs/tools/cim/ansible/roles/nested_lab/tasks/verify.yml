@@ -1,0 +1,16 @@
+# Read-only: the lab comes back at a boot, and did
+- name: How it is
+  ansible.builtin.include_tasks: look.yml
+
+- name: The lab comes back by itself, and all of it is up
+  ansible.builtin.assert:
+    that:
+      - nested_lab_now.timer == 'enabled'
+      - nested_lab_now.state == 'active'
+    fail_msg: >-
+      {{ inventory_hostname }}: {{
+      ('cim-lab.timer is not enabled: the lab does not come back after a reboot (cim host apply ' ~ inventory_hostname ~ ')')
+      if nested_lab_now.timer != 'enabled'
+      else ('the lab is still coming up: systemctl list-units --all "cim-lab*"') if nested_lab_now.state in ['activating', 'reloading']
+      else ('the lab did not all come up: ' ~ (nested_lab_now.end or 'journalctl -b -u "cim-lab*"') ~ '. Once put right: cim host apply ' ~ inventory_hostname ~ ' tries it again') }}
+    success_msg: "{{ inventory_hostname }}: the lab comes back after a reboot, and is up"
