@@ -99,6 +99,12 @@ def taken(api, r):
             yield f"instance {name}", False, f"VM ID {i['vm_id']} is another guest's already"
 
 
+def gib(v):
+    """A disk's size as Proxmox writes it (20G, 20480M), in GiB."""
+    m = re.fullmatch(r"([0-9]+)([MGT])", str(v or ""))
+    return int(m[1]) * {"M": 1, "G": 1024, "T": 1 << 20}[m[2]] / 1024 if m else None
+
+
 def options(v):
     return dict(p.split("=", 1) for p in str(v or "").split(",") if "=" in p)
 
@@ -160,6 +166,9 @@ def instance(api, m, i, v):
                             ("address", options(c.get("ipconfig0")).get("ip"), i["address"])):
         if has != want:
             wrong.append(f"{what} {has}, not {want}")
+    disk = gib(options(c.get("virtio0")).get("size"))
+    if disk is not None and disk != i["disk"]:
+        wrong.append(f"disk {disk:g}G, not {i['disk']}G")
     more = sorted(k for k in c if k.startswith("net") and k[3:].isdigit() and k != "net0")
     if more:
         wrong.append(f"another network card: {', '.join(more)}")

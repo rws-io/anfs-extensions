@@ -87,6 +87,7 @@ ctm_plan() {
   json="$(TF_IN_AUTOMATION=1 mise x "opentofu@$CTM_PIN_TOFU" -- tofu -chdir="$WD" show -json tfplan 2>/dev/null)" \
     || anfs_die "the plan does not read (tofu show -json)"
   ctm_own "$json"
+  ctm_kept "$json"
   CHANGES="$(yq -p=json -o=json -I=0 '[.resource_changes // [] | .[] | select((.change.actions | join(",")) != "no-op")]' <<< "$json" | sha256sum | cut -c1-16)"
   ROWS="$(python3 -IB "$ANFS_CTM_LIB_HOME/sh/rows.py" <<< "$json")" || anfs_die "the plan does not read (rows.py)"
   CREATES="$(awk -F'\t' '$2 == "create" { printf "%s%s", s, $1; s = "," }' <<< "$ROWS")"
@@ -110,6 +111,19 @@ ctm_own() {
   [[ -n "$found" ]] || anfs_die "whether $what is $REF's alone is not known (own.py)"
   while IFS=$'\t' read -r thing why; do anfs_warn "$thing: not $REF's: $why"; done <<< "$found"
   anfs_die "$REF at $SITE: refused: $what touches what is not the tenant's (above); nothing is changed"
+}
+
+# A plan that would lose an instance's disk with nobody having asked for that, or shrink one, is
+# refused, and not kept. Usage: ctm_kept <the plan, JSON>
+ctm_kept() {
+  local found rc=0 thing why
+  found="$(python3 -IB "$ANFS_CTM_LIB_HOME/sh/rows.py" lost <<< "$1")" || rc=$?
+  (( rc != 0 )) || return 0
+  rm -f "$WD/tfplan"
+  [[ -n "$found" ]] || anfs_die "whether the plan keeps $REF's disks is not known (rows.py)"
+  while IFS=$'\t' read -r thing why; do anfs_warn "$thing: $why"; done <<< "$found"
+  IFS=$'\t' read -r thing why <<< "$found"
+  anfs_die "$REF at $SITE: refused: $thing: $why; nothing is changed"
 }
 
 # ROWS said, each with <status>

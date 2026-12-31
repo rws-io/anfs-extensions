@@ -159,10 +159,9 @@ cli_cmd "instance create" "Write a new instance into the tenant's file
 
 Into <env>/<tenant>/<site>.yml, everything else in it as it was. What ctm validate refuses is
 refused, over the quota too, and nothing is written. Nothing in the cluster: ctm apply.
-With --console-user and the hash of a password it can be logged in to at its console (ctm instance
-terminal), which works with no network in it: that user takes the place of the image's own, for
-the tenant's ssh keys too. For a new one alone. ssh takes no password, as without it. The file
-then holds the hash, and is yours alone to read (0600)." \
+--console-user, with the hash of a password,
+logs in at its console (ctm instance terminal), in the place of the image's own user, for the ssh keys
+too; ssh takes no password. The file then is yours alone to read (0600). Each is for a new one alone." \
   "${_tenant[@]}" --arg "name: The instance: 1 to 20 lower-case letters, digits and dashes" "${_site[@]}" \
   --opt "--image IMAGE: One the site offers (ctm image list), its date left out or not" \
   --opt "--cores N: How many" \
@@ -172,6 +171,20 @@ then holds the hash, and is yours alone to read (0600)." \
   --opt "--console-password-hash HASH: That password's sha512-crypt hash; - reads it from stdin: openssl passwd -6 | ctm ..." \
   "${_secret[@]}" \
   --example "ctm instance new acme web1 --image debian-13 --cores 1 --memory 1G --disk 9G"
+cli_cmd "instance update" "Change an instance's cores, memory or disk
+
+In <env>/<tenant>/<site>.yml, everything else in it as it was; what is not named stays. Nothing in
+the cluster: ctm apply. Over the quota is refused, and so is a disk smaller than the last apply
+made it: a disk only grows. Until the apply what was there before can be written back. One not
+made yet is made with the new numbers. The disk and what is on it stay. For new cores or memory the
+apply cuts the instance's power and starts it again: shut it down first (ctm instance down) to
+have nothing cut. One that is shut down stays so. A disk alone grows while the instance runs, and
+its filesystem at its next start (ctm instance restart)." \
+  "${_tenant[@]}" --arg "name: The instance" "${_site[@]}" \
+  --opt "--cores N: How many" \
+  --opt "--memory SIZE: 512M, 2G" \
+  --opt "--disk SIZE: 20G: no smaller than it is" \
+  --example "ctm instance update acme web1 --cores 2 --memory 2G" --example "ctm instance update acme web1 --disk 20G"
 cli_cmd "instance remove" "Take an instance out of the tenant's file
 
 Out of <env>/<tenant>/<site>.yml, everything else in it as it was. Nothing in the cluster: it
@@ -277,12 +290,18 @@ The quota holds at each site by itself: what is at one does not count at
 another. A site's own quota: takes tenant.yml's place there, all of it.
 
 ctm instance create writes the last; the rest of the file, its comments with it,
-stays as it is (blank lines may go). ctm instance remove takes one out, and
-ctm instance down and up write its state: stopped or running (not said: running).
+stays as it is (blank lines may go). ctm instance update changes its cores,
+memory and disk, ctm instance remove takes one out, and ctm instance down and
+up write its state: stopped or running (not said: running).
 state: stopped written by hand is the next apply's, which cuts its power.
 
 image: one the site offers, or its name without the date: the newest then. A
 newer one later does not rebuild what runs; another name does.
+
+cores, memory, disk: the next apply's, the disk and what is on it kept. New
+cores or memory cut its power and start it again; a disk grows as it runs. A
+smaller disk is refused, and so is any plan that would make an instance again
+for anything but another image.
 
 console: who may log in at the instance's console, with a password, and with the
 tenant's ssh keys too, in the place of the image's own user. The hash is
@@ -306,7 +325,7 @@ the toolkit API's requests (anfs rpc: JSON-RPC 2.0, one a line) for these and
 refuses every other, with nothing run:
 
   ctm.tenant.list, show, create, update, plan, apply, test
-  ctm.instance.list, show, create, remove, down, up, restart
+  ctm.instance.list, show, create, update, remove, down, up, restart
   ctm.instance.terminal              a stream, below
   ctm.image.list
   rpc.discover, anfs.version.show    what a client asks first; ctm's part alone
@@ -334,6 +353,13 @@ An apply without a plan's id is refused. Nothing lists the sites a tenant can
 be made at.
 
 An update's ssh_public_key is a list, all the keys there are to be.
+
+ctm.instance.update {tenant, name, site, cores, memory, disk} writes the file
+alone, at least one of the three given. Its failures have field cores, memory or
+disk and code invalid (over the quota, a disk smaller than it is) or required
+(none given), or field name and code removed or unknown. Its result has changed
+(false: the file said so already) and made (false: ctm apply has yet to make
+it). The plan's row is then the instance's, its change update.
 
 down, up and restart answer once the instance is so, or could not be: 90
 seconds for a guest to shut down, so ask for them streaming. Their failures
@@ -732,7 +758,7 @@ cmd_instance_show() {
 }
 
 cmd_instance_create() {
-  local name="$2" k v f new text file rule what where="" quota=""
+  local name="$2" k v f new text
   ctm_ref_die "$1"; ctm_site
   [[ "$name" =~ ^[a-z]([a-z0-9-]{0,18}[a-z0-9])?$ ]] \
     || cli_field_err name invalid "an instance's name is 1 to 20 lower-case letters, digits and dashes, a letter first"
@@ -772,29 +798,36 @@ cmd_instance_create() {
   [[ -z "${VM[$name]:-}" ]] \
     || cli_field_err --exit 73 --next "ctm plan $REF" name taken "$name was taken out of $REF's file at $SITE and is still there: ctm apply destroys it first"
   REQUEST="$(yq -p=json -o=json -I=0 '.sites[strenv(S)].instances[strenv(N)] = (strenv(E) | from_json)' <<< "$REQUEST")"
-  ctm_model check
-  while IFS=$'\t' read -r file rule what; do
-    [[ -n "$file" ]] || continue
-    if [[ "$what" == "instances.$name."* ]]; then
-      k="${what#"instances.$name."}"
-      # its two values have a param each
-      [[ "$k" != console.* ]] || { k="${k#console.}"; cli_field_err "console_${k%%:*}" invalid "${k#*: }"; }
-      cli_field_err "${k%%[!a-z]*}" invalid "${what#"instances.$name."}"
-    fi
-    [[ "$rule" == quota ]] || continue
-    quota+="${quota:+; }$what" k="${what#over the quota at *: }"
-    # that there is one more instance is no field's fault
-    [[ -n "$where" || "$k" == instances:* ]] || where="${k%%:*}"
-  done <<< "$BAD"
-  [[ -z "$where" ]] || cli_field_err "$where" invalid "$quota"
-  [[ -z "$quota" ]] || anfs_die "$quota"
-  ctm_refuse "$name"
+  _instance_checked "$name"
   text="$(yq '.instances[strenv(N)] = (strenv(E) | from_json | ... style="" | . style="flow") | .instances style=""' "$f")"
   ctm_file_put "$f" "$text" "$(yq -p=json -o=json -I=0 '.sites[strenv(S)]' <<< "$REQUEST")" "add $name" \
     || anfs_die "$(anfs_display "$f") could not be written"
   anfs_item "$name" created "in $REF's file at $SITE; not made yet"
   anfs_result tenant "$REF" site "$SITE" name "$name" status pending
   anfs_next "ctm plan $REF"
+}
+
+# REQUEST with an instance as it is to be, checked: what is wrong with it is the fault of the option
+# that said it. Usage: _instance_checked <name>
+_instance_checked() {
+  local name="$1" k file rule what where="" quota=""
+  ctm_model check
+  while IFS=$'\t' read -r file rule what; do
+    [[ -n "$file" ]] || continue
+    if [[ "$file" == "$SITE.yml" && "$what" == "instances.$name."* ]]; then
+      k="${what#"instances.$name."}"
+      # its two values have a param each
+      [[ "$k" != console.* ]] || { k="${k#console.}"; cli_field_err "console_${k%%:*}" invalid "${k#*: }"; }
+      cli_field_err "${k%%[!a-z_]*}" invalid "${what#"instances.$name."}"
+    fi
+    [[ "$rule" == quota ]] || continue
+    quota+="${quota:+; }$what" k="${what#over the quota at *: }" k="${k%%:*}"
+    # that there is one more instance is no field's fault, nor what was not given
+    [[ -n "$where" || -z "${CLI_OPT[$k]:-}" || "$k" == instances ]] || where="$k"
+  done <<< "$BAD"
+  [[ -z "$where" ]] || cli_field_err "$where" invalid "$quota"
+  [[ -z "$quota" ]] || anfs_die "$quota"
+  ctm_refuse "$name"
 }
 
 # The site's file, locked and read into FILE and DOC (JSON), and what ctm made there (ctm_made); the
@@ -815,6 +848,60 @@ _instance_there() {
   [[ -z "${VM[$1]:-}" ]] \
     || cli_field_err --exit 1 --next "ctm plan $REF" name removed "$1 is out of $REF's file at $SITE already: ctm apply destroys it"
   cli_field_err --exit 1 --next "ctm instance list $REF" name unknown "$REF has no instance $1 at $SITE"
+}
+
+cmd_instance_update() {
+  local name="$2" k set="" want text least=0 disk="${CLI_OPT[disk]:-}" made=true off=false
+  local -a changed=()
+  local -A had=()
+  for k in cores memory disk; do
+    [[ -n "${CLI_OPT[$k]+set}" ]] || continue
+    set+="${set:+ | }.instances[strenv(N)].$k = strenv(${k^^})"
+  done
+  [[ -n "$set" ]] || cli_field_err cores required "say what to change: --cores, --memory or --disk"
+  if [[ -n "${CLI_OPT[cores]+set}" ]]; then
+    [[ "${CLI_OPT[cores]}" =~ ^[1-9][0-9]{0,4}$ ]] || cli_field_err cores invalid "${CLI_OPT[cores]:-nothing} is not a number of cores"
+    set="${set/strenv(CORES)/(strenv(CORES) | to_number)}"
+  fi
+  _instance_held "$@"
+  export CORES="${CLI_OPT[cores]:-}" MEMORY="${CLI_OPT[memory]:-}" DISK="$disk" S="$SITE"
+  want="$(yq -p=json -o=json -I=0 "$set" <<< "$DOC" 2>/dev/null)" \
+    || anfs_die_next "ctm validate $REF" "$name in $(anfs_display "$FILE") does not read"
+  ctm_request
+  REQUEST="$(W="$want" yq -p=json -o=json -I=0 '.sites[strenv(S)] = (strenv(W) | from_json)' <<< "$REQUEST")"
+  _instance_checked "$name"
+  if [[ -z "${VM[$name]:-}" ]]; then made=false
+  elif [[ -n "$disk" ]]; then
+    # what the last apply that ended well made; after one that did not, the plan compares with the disk itself
+    if [[ "$(ctm_m 'has("applied")')" == true ]]; then least="$(ctm_m '.applied[strenv(N)] // 0')"
+    else least="$(ctm_m '.instances[strenv(N)].disk // 0')"
+    fi
+    k="${disk%?}"
+    [[ "$disk" != *T ]] || k=$((k * 1024))
+    (( k >= least )) || cli_field_err disk invalid "$disk is less than the ${least}G it has: a disk grows, and does not get smaller"
+  fi
+  for k in cores memory disk; do
+    had[$k]="$(K="$k" yq -p=json -oy -r '.instances[strenv(N)][strenv(K)] // "none"' <<< "$DOC")"
+    [[ -z "${CLI_OPT[$k]:-}" || "${CLI_OPT[$k]}" == "${had[$k]}" ]] || changed+=("$k")
+  done
+  if (( ${#changed[@]} == 0 )); then
+    anfs_item "$name" unchanged "$REF's file at $SITE says so already"
+  else
+    text="$(yq "$set" "$FILE")"
+    ctm_file_put "$FILE" "$text" "$want" "change $name" || anfs_die "$(anfs_display "$FILE") could not be written"
+    for k in "${changed[@]}"; do anfs_item "$name" updated "$k: ${had[$k]} -> ${CLI_OPT[$k]}"; done
+    [[ "$(yq -p=json -oy '.instances[strenv(N)].state // "running"' <<< "$DOC")" != stopped ]] || off=true
+    if ! $made; then anfs_note "it is not made yet: ctm apply makes it so"
+    elif $off; then anfs_note "the next ctm apply does it; $name is shut down, and stays so"
+    elif [[ "${changed[*]}" == disk ]]; then
+      anfs_note "the next ctm apply grows the disk as $name runs; its filesystem grows at its next start (ctm instance restart)"
+    else
+      anfs_note "the next ctm apply cuts $name's power and starts it again, its disk kept; ctm instance down before it, and up after, cuts nothing"
+    fi
+  fi
+  anfs_result tenant "$REF" site "$SITE" name "$name" cores# "${CLI_OPT[cores]:-${had[cores]}}" memory "${CLI_OPT[memory]:-${had[memory]}}" \
+    disk "${CLI_OPT[disk]:-${had[disk]}}" changed? "$( (( ${#changed[@]} == 0 )) && echo false || echo true)" made? "$made"
+  anfs_next "ctm plan $REF"
 }
 
 cmd_instance_remove() {
@@ -1112,7 +1199,7 @@ cmd_apply() {
     anfs_changes_plan "$REF at $SITE" "apply changes $REF at $SITE as the plan above says" "Apply?"
     # before it: what an apply that stops half way has made is found by these
     ctm_m '.numbers' | yq -o=json -I=0 '.' > "$d/numbers.json"
-    printf '%s\n' "$MODEL" > "$d/model.json"
+    ctm_model_try "$d/model.json"
     ctm_number_keep
     ctm_record applying "$fp"
     ! anfs_json_lines || anfs_info "$REF at $SITE: applying, $(_count) to change"

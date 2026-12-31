@@ -330,6 +330,12 @@ class H(BaseHTTPRequestHandler):
             if how in ("PUT", "POST") and rest == "/config":
                 for k in d.pop("delete", "").split(","):
                     v["config"].pop(k, None)
+                # a disk's size is the volume's own, whatever is written of it
+                if "virtio0" in d:
+                    keep = [p for p in d["virtio0"].removeprefix("file=").split(",") if not p.startswith("size=")]
+                    if keep[0] != f"{STORAGE}:vm-{x[2]}-disk-0":
+                        raise No(500, f"another disk in the place of VM {x[2]}'s: {d['virtio0']}")
+                    d["virtio0"] = ",".join([*keep, f"size={v['disk']}G"])
                 v["config"].update({k: int(w) if k in ("cores", "sockets", "onboot") else w for k, w in d.items()})
                 return self.task(x[1], "qmconfig", x[2]) if how == "POST" else None
             if how == "GET" and rest == "/status/current":
@@ -368,6 +374,7 @@ class H(BaseHTTPRequestHandler):
                 if size < v["disk"]:
                     raise No(500, "shrinking disks is not supported")
                 v["disk"] = size
+                v.setdefault("did", []).append("resize")
                 v["config"]["virtio0"] = re.sub(r"size=\d+G", f"size={size}G", v["config"]["virtio0"])
                 return self.task(x[1], "resize", x[2])
             if how == "DELETE" and rest == "/":

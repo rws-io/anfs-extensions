@@ -12,6 +12,7 @@ command of cim's, `cim cluster offer`: nothing else of cim's is read.
     ctm instance list acme; ctm instance show acme web1
     ctm instance down acme web1; ctm instance up acme web1; ctm instance restart acme web1
     ctm instance terminal acme web1  # its serial console; Ctrl-] leaves
+    ctm instance update acme web1 --cores 2 --disk 20G    # in the file; the next apply does it
     ctm instance remove acme web1    # out of the file; the next apply destroys it
     ctm update acme --cores 4 --memory 4G
     ctm test acme        # what runs, against the files and the quota
@@ -68,6 +69,31 @@ reach instances that exist with the next one: the provider makes their cloud-ini
 **cuts their power** (it asks nothing of a guest without an agent) and starts them; a stopped one
 stays so. No disk is lost. Inside, it is cloud-init's: it takes the drive for a new instance's, so
 it adds the new keys and makes new host keys, and it takes no old key out: do that inside.
+
+## Cores, memory, a larger disk
+
+`ctm instance update` changes them in the site's file, as `create` writes there, and the next apply
+does it. The plan's row is `update`; the VM and its disk stay, and no other VM is touched. What the
+provider (0.123.1) does:
+
+| | A VM that runs | One that is shut down |
+|---|---|---|
+| cores, memory | its power is **cut**, and it is started | changed, stays down |
+| a larger disk alone | grows as it runs, no restart | grown, stays down |
+| both | power cut, disk grown, started | changed and grown, stays down |
+
+- **The power is cut**, not the button pressed: the images have no guest agent, and without one the
+  provider asks a guest nothing, so one that does not react is no different. For a clean stop:
+  `ctm instance down`, `update`, `ctm apply`, `ctm instance up`.
+- **The guest takes a larger disk at its start.** Debian's cloud image grows its root partition and
+  filesystem at every boot (cloud-init's `growpart` and `resizefs`): after a disk alone,
+  `ctm instance restart`.
+- **A disk does not shrink.** One smaller than the last apply made it is refused; until an apply, what
+  the file said before is taken back. After an apply that failed the plan tells, by the disk itself.
+- One not made yet is made with the new numbers, a smaller disk too; one taken out is refused.
+
+A plan that would make an instance again, its disk lost, is refused unless its image's name changed
+(or its tenant's number, or its making had failed), and so is one with a smaller disk (`sh/rows.py`).
 
 ## Shut down, started
 
@@ -190,7 +216,7 @@ Every command of ctm's is a method of the toolkit API on this host (`anfs rpc`:
 that takes these and refuses everything else, with nothing run.
 
     ctm.tenant.list, show, create, update, plan, apply, test
-    ctm.instance.list, show, create, remove, down, up, restart
+    ctm.instance.list, show, create, update, remove, down, up, restart
     ctm.instance.terminal                a stream (ctm help door)
     ctm.image.list
     rpc.discover, anfs.version.show      what an SDK asks first; ctm's part alone
@@ -219,14 +245,17 @@ the new one.
 `tests/linux/run` in the bench (its head has the podman line), never on macOS: `bats`, `tofu`,
 `validate`. `tests/ctm.bats` uses stand-ins for cim, OpenTofu and Proxmox's API.
 `tests/power.bats` is an instance shut down, started and taken out.
+`tests/size.bats` is an instance's cores, memory and disk changed.
 `tests/console.bats` is a login at the console, and the console on a terminal and by the door.
 `tests/provider.bats` runs the real OpenTofu and provider against the stand-in API, which refuses
-what ctm's rights, as documented, do not allow; it needs the network. `tests/app.bats` is what a
+what ctm's rights, as documented, do not allow; it needs the network. `tests/made-by-0.4.0` is what
+that ctm left (files, state, VMs), which a later one has to plan no change for. `tests/app.bats` is what a
 program needs of ctm, `tests/door.bats` the door, with core's own `anfs rpc` behind it. The bench needs a newer yq than its 4.52.4 (4.55.1 works): core's
 kinds register does not read with it, and then `-h` and `validate` end without a word.
 
 Only a cluster proves the rest: the provider with the real token, an instance's live status, that an
-image reacts to its power button, what cloud-init does with new keys and
+image reacts to its power button, that a disk grows under a running guest and its filesystem at its
+next start, what cloud-init does with new keys and
 with a console's user, the console itself (Proxmox's websocket, and a second one on the same VM), the
 door under the host's systemd, and tenants kept apart (`ctm help
 isolation`: ctm's token cannot run anything inside a guest, so those drills are by hand).

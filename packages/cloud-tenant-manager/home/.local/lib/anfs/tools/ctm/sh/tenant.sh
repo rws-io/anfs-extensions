@@ -7,7 +7,9 @@
 #     terraform.tfstate   the only record of what exists (tofu.sh has the rest of the directory)
 #     numbers.json        {<instance>: nn}: an instance keeps its number, so its VM ID and address
 #     model.json          what the last apply was made from: what destroy takes down, files or not
-#                         (an instance it lost keeps its number, in numbers.json, until it is gone)
+#                         (an instance it lost keeps its number, in numbers.json, until it is gone).
+#                         applied: {<instance>: GiB}, there until that apply has ended well: the
+#                         disks as the last one that did left them
 #     record              <ok|failed|applying> <epoch> <fingerprint of the files> [<the apply's pid>]
 
 # A tenant from what was typed ([<env>/]<tenant>, or its directory), into REF ENV TENANT DIR
@@ -214,6 +216,17 @@ ctm_made() {
         | [.key, $c[1], $t, .value] | @tsv' <<< "$MODEL" | awk -F'\t' '{ printf "%s\t%d%03d%02d\t10.%d.%d.%d\n", $1, $2, $3, $4, $2, $3, 10 + $4 }'
     fi
     ctm_m '.instances | to_entries | .[] | .key + "\t" + (.value.vm_id | tostring) + "\t" + (.value.address | sub("/.*", ""))')
+}
+
+# MODEL as what an apply that begins makes, with the disks as they were before it.
+# Usage: ctm_model_try <model.json>
+ctm_model_try() {
+  local was="{}" said
+  if [[ -s "$1" ]]; then
+    was="$(yq -p=json -o=json -I=0 '.applied // (.instances | with_entries(.value = .value.disk))' "$1")" || return
+  fi
+  said="$(W="$was" yq -p=json -o=json -I=0 '.applied = (strenv(W) | from_json)' <<< "$MODEL")" || return
+  printf '%s\n' "$said" > "$1"
 }
 
 # What the files, as REQUEST has them, say of an instance at SITE: running, stopped, removed (not

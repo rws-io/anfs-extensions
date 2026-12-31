@@ -1,5 +1,10 @@
 """A saved plan's changes (tofu show -json) as ctm says them: <thing> TAB <change> TAB <detail>, a
-line each, in the order they are made. Nothing for no change. Pure; the standard library only."""
+line each, in the order they are made. Nothing for no change. Pure; the standard library only.
+
+  rows.py < plan.json        the rows
+  rows.py lost < plan.json   the instances whose disk it would lose, or shrink, with nobody having
+                             asked: <thing> TAB <why>, exit 1 when there is one
+"""
 import json
 import re
 import sys
@@ -73,6 +78,31 @@ def main(plan):
     return rows
 
 
+def lost(plan):
+    """An instance is made again for another image, for another number of its tenant's (its VM ID), or
+    when its making had failed. For anything else, a change of size first of all, it never is."""
+    changes = plan.get("resource_changes") or []
+    images = {r.get("index") for r in changes if r["type"] == "terraform_data" and set(r["change"]["actions"]) - {"no-op", "read"}}
+    for r in changes:
+        if r["type"] != "proxmox_virtual_environment_vm":
+            continue
+        c, name = r["change"], r.get("index")
+        was, will = (c.get(k) or {} for k in ("before", "after"))
+        if set(c["actions"]) == {"create", "delete"}:
+            if name not in images and was.get("vm_id") == will.get("vm_id") and r.get("action_reason") != "replace_because_tainted":
+                why = ", ".join(sorted({".".join(str(p) for p in path if not isinstance(p, int)) for path in c.get("replace_paths") or []}))
+                yield f"instance {name}", f"it would be made again, what is on its disk lost, and its image is the same{why and f' ({why})'}"
+        elif "update" in c["actions"]:
+            has, asked = (((x.get("disk") or [{}])[0] or {}).get("size") or 0 for x in (was, will))
+            if asked < has:
+                yield f"instance {name}", f"its disk has {has}G and its file says {asked}G: a disk grows, and does not get smaller"
+
+
 if __name__ == "__main__":
+    if sys.argv[1:] == ["lost"]:
+        found = list(lost(json.load(sys.stdin)))
+        for row in found:
+            print("\t".join(row))
+        sys.exit(bool(found))
     for row in main(json.load(sys.stdin)):
         print("\t".join(row))

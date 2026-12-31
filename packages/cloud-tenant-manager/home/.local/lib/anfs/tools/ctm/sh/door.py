@@ -41,6 +41,7 @@ ALLOWED = {
     "ctm.instance.list": ("read", 60),
     "ctm.instance.show": ("read", 60),
     "ctm.instance.create": ("write", 60),
+    "ctm.instance.update": ("write", 60),
     "ctm.instance.remove": ("write", 60),
     # a guest has 90 seconds to shut down, and Proxmox some more to say so
     "ctm.instance.down": ("write", 300),

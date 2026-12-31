@@ -164,3 +164,110 @@ teardown() { ctm_teardown; }
   run ! grep ' 401$' "$T/calls"
   no_secret
 }
+
+# What ctm 0.4.0 left on a site (tests/made-by-0.4.0, its own files, state and VMs, made with it):
+# web1 runs, web2 is shut down, db1 has a login at its console
+made_by_0_4_0() {
+  local d="$BATS_TEST_DIRNAME/made-by-0.4.0"
+  cp -R "$d/tenants/." "$ANFS_CTM_TENANTS_DIR/"
+  # its directory as an apply leaves it: a tofu init beside a state it does not know empties it
+  local s="$STATE/sites/lab/lab/acme"
+  mkdir -p "$s"
+  printf 'terraform {\n  backend "local" {}\n}\n' > "$s/main.tf"
+  tofu -chdir="$s" init -input=false -backend-config="path=$s/terraform.tfstate" > /dev/null
+  cp -R "$d/state/." "$STATE/"
+  cp "$d/pve.json" "$FAKE_PVE_STATE"
+  pve_set 'del(.vms[].did)'
+}
+did() { pve ".vms[\"430010$1\"] | .status + \" \" + ((.did // []) | join(\" \"))"; }
+
+@test "provider: what 0.4.0 made is as it was: no change" {
+  made_by_0_4_0
+  cp "$FAKE_PVE_STATE" "$T/was"
+  run "$CTM" list; [[ "$output" == *$'\t'ok$'\t'* ]]
+  run "$CTM" plan acme
+  echo "$output"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"no change"* ]]
+  run "$CTM" test acme; echo "$output"; [ "$status" -eq 0 ]
+  # its sizes said again as they are
+  "$CTM" -q instance update acme web1 --cores 1 --memory 512M --disk 10G
+  run "$CTM" apply acme -y
+  [[ "$output" == *"no change"* ]]
+  cmp "$FAKE_PVE_STATE" "$T/was"
+}
+
+@test "provider: cores, memory, a larger disk change in place: the power cut for the first two alone, deaf or not; the others left alone" {
+  made_by_0_4_0
+  "$CTM" -q update acme --cores 8
+  local disk; disk="$(pve '.vms["4300101"].config.virtio0 | sub(",.*", "")')"
+  # Usage: sized <row> <did> <update args...>
+  sized() {
+    local row="$1" want="$2"; shift 2
+    pve_set 'del(.vms[].did)'
+    "$CTM" -q instance update acme web1 "$@"
+    run "$CTM" apply acme -y
+    echo "$output"
+    [ "$status" -eq 0 ]
+    grep -qE "instance web1 .*update .*$row\$" <<< "$output"
+    [[ "$output" != *"instance web2"* && "$output" != *"instance db1"* && "$output" != *remove* ]]
+    did 1
+    [ "$(did 1)" = "running $want" ]
+    [ "$(did 2); $(did 3)" = "stopped ; running " ]
+    [ "$(pve '.vms["4300101"].config.virtio0 | sub(",.*", "")')" = "$disk" ]
+    run "$CTM" plan acme; echo "$output"; [[ "$output" == *"no change"* ]]
+    run "$CTM" test acme; echo "$output"; [ "$status" -eq 0 ]
+  }
+  sized "cpu.cores: it restarts" "stop start" --cores 2
+  pve_set '.vms["4300101"].deaf = true'
+  sized "memory.dedicated: it restarts" "stop start" --memory 1G
+  sized "memory.dedicated: it restarts" "stop start" --memory 512M
+  sized "disk.size" "resize" --disk 12G
+  sized "cpu.cores, disk.size, memory.dedicated: it restarts" "stop resize start" --cores 1 --memory 768M --disk 20G
+  [ "$(pve '.vms["4300101"] | [.config.cores, .config.memory, .disk] | join(" ")')" = "1 768 20" ]
+  run ! grep ' 40[13]$' "$T/calls"
+  run ! grep '^DELETE' "$T/calls"
+}
+
+@test "provider: one that is shut down changes and stays so; shut down first, no power is cut" {
+  made_by_0_4_0
+  "$CTM" -q instance update acme web2 --cores 1 --memory 512M --disk 8G
+  run "$CTM" apply acme -y
+  echo "$output"
+  [ "$status" -eq 0 ]
+  grep -qE "instance web2 .*update .*cpu.cores, disk.size, memory.dedicated\$" <<< "$output"
+  [ "$(did 2)" = "stopped resize" ]
+  [ "$(pve '.vms["4300102"] | [.config.cores, .config.memory, .disk, .config.onboot] | join(" ")')" = "1 512 8 0" ]
+  run "$CTM" plan acme; [[ "$output" == *"no change"* ]]
+  "$CTM" -q instance down acme web1
+  "$CTM" -q instance update acme web1 --cores 2 --disk 11G
+  "$CTM" -q apply acme -y
+  "$CTM" -q instance up acme web1
+  [ "$(did 1)" = "running shutdown resize start" ]
+  run "$CTM" plan acme; [[ "$output" == *"no change"* ]]
+}
+
+@test "provider: a disk that would shrink stops the plan; one whose making failed is made again" {
+  made_by_0_4_0
+  cp "$FAKE_PVE_STATE" "$T/was"
+  sed -i 's/disk: 10G}/disk: 9G}/' "$ANFS_CTM_TENANTS_DIR/lab/acme/lab.yml"
+  run "$CTM" apply acme -y
+  echo "$output"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"instance web1: its disk has 10G and its file says 9G"* ]]
+  cmp "$FAKE_PVE_STATE" "$T/was"
+  # grown there by hand: the file is behind
+  sed -i 's/disk: 9G}/disk: 10G}/' "$ANFS_CTM_TENANTS_DIR/lab/acme/lab.yml"
+  pve_set '.vms["4300101"].disk = 15 | .vms["4300101"].config.virtio0 |= sub("size=10G", "size=15G")'
+  run "$CTM" plan acme
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"its disk has 15G and its file says 10G"* ]]
+  "$CTM" -q instance update acme web1 --disk 15G
+  run "$CTM" plan acme; [[ "$output" == *"no change"* ]]
+  yq -i -p=json -o=json '(.resources[] | select(.type == "proxmox_virtual_environment_vm") | .instances[] | select(.index_key == "web1")).status = "tainted"' \
+    "$STATE/sites/lab/lab/acme/terraform.tfstate"
+  run "$CTM" plan acme
+  echo "$output"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"instance web1"*remove*rebuilt* ]]
+}

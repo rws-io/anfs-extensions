@@ -1,0 +1,9 @@
+# lab/acme: what it may have (ctm help files)
+name: acme
+number: 1 # its own for good, the same at every site
+sites: [lab]
+quota: {instances: 4, cores: 4, memory: 4G, disk: 40G} # at each site
+# Public keys: who logs in to its instances
+ssh_keys:
+  - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEXAMPLE op
+  - ssh-rsa AAAAB3Nza two

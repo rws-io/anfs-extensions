@@ -1,0 +1,7 @@
+# lab/acme at lab: what it has there, e.g.
+#   instances:
+#     web1: {image: debian-13, cores: 1, memory: 512M, disk: 10G}
+instances:
+  web1: {image: debian-13, cores: 1, memory: 512M, disk: 10G}
+  web2: {image: debian-13-20261101, cores: 2, memory: 1G, disk: 5G, state: stopped}
+  db1: {image: debian-13, cores: 1, memory: 256M, disk: 5G, console: {user: rob, password_hash: $6$abcdefgh$Ab./Ab./Ab./Ab./Ab./Ab./Ab./Ab./Ab./Ab./Ab./Ab./Ab./Ab./Ab./Ab./Ab./Ab./Ab./Ab./Ab./zz}}

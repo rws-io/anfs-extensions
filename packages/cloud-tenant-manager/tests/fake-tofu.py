@@ -8,6 +8,7 @@ module's tofu test and tests/provider.bats, not this.
   FAKE_TOFU_FAIL   plan or apply: fail there, quoting the token as a provider's error may,
                    and FAKE_TOFU_QUOTE's text
   FAKE_TOFU_DRIFT  something in the cluster is not as the plan before found it
+  FAKE_TOFU_REBUILD an instance that changes is made again, as a provider that cannot change it would
   FAKE_TOFU_WAIT   a file: an apply makes <file>.on and goes on when <file> is there
 """
 import json
@@ -47,6 +48,7 @@ def wanted():
         "applier": (P + "sdn_applier", None, {"on_create": True}),
     }
     for n, i in t["instances"].items():
+        out[f"image/{n}"] = ("terraform_data", n, {"input": i["image_name"]})
         out[f"vm/{n}"] = (P + "virtual_environment_vm", n, {
             "vm_id": i["vm_id"], "name": i["vm_name"], "node_name": i["node"], "pool_id": t["pool"], "image_name": i["image_name"],
             "cpu": [{"cores": i["cores"]}], "memory": [{"dedicated": i["memory"]}], "disk": [{"size": i["disk"]}],
@@ -61,8 +63,9 @@ def changes(want):
         before = state[k][2] if k in state else None
         if before and after and kind.endswith("_vm"):
             after = {**after, "node_name": before["node_name"]}
+        again = before and after and (before.get("image_name") != after.get("image_name") or os.environ.get("FAKE_TOFU_REBUILD") and kind.endswith("_vm"))
         does = (["create"] if before is None else ["delete"] if after is None else ["no-op"] if before == after
-                else ["delete", "create"] if before.get("image_name") != after.get("image_name") else ["update"])
+                else ["delete", "create"] if again else ["update"])
         out.append({"key": k, "type": kind, "change": {"actions": does, "before": before, "after": after}, **({"index": index} if index else {})})
     return out
 
