@@ -1,0 +1,6 @@
+[Service]
+Type=oneshot
+RemainAfterExit=true
+ExecStart=/usr/local/bin/bench-log podman-restart
+[Install]
+WantedBy=default.target

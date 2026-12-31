@@ -1,0 +1,47 @@
+# nested_lab: a site whose nodes and NAS are pmm's machines on the backplane itself comes back by
+# itself after that machine's reboot, and goes down in good order (rws-833w). sh/lab.sh says whether a site
+# is one and what of it matters here, cim_lab: {host, mounts}, {} for none; no setting declares it. A
+# backplane without one is not touched (units left from before are taken away).
+#
+# Units of systemd's, each one step of `cim __lab` (sh/cmd/lab.sh) as the account cim runs as. Their order
+# at boot is After=, so at shutdown it is the reverse, by systemd itself:
+#
+#   network -> services -----------------> machines
+#          \-> nas -+--------------------> machines
+#                   \-> mounts -> nas-services
+#   end: after all of them, failed when anything in them did
+#
+# cim-lab.timer starts them once the host has booted: no login and no target of the boot waits for
+# them. The machines are processes of their unit; those started by hand are in the session they were
+# started from, which systemd would end first, so a session's scope outlives the units (its drop-in).
+#   tasks/main.yml     makes it so
+#   tasks/verify.yml   says how the last boot went
+nested_lab_dir: "{{ inventory_dir | dirname }}"
+nested_lab_user: "{{ lookup('ansible.builtin.pipe', 'id -un') }}"
+nested_lab_uid: "{{ lookup('ansible.builtin.pipe', 'id -u') }}"
+nested_lab_home: "{{ lookup('ansible.builtin.env', 'HOME') }}"
+# a unit reads no rc file: where the account's anfs commands are, as roles/anfs_commands has it (the package
+# root's first, then ~/.local/bin), and Homebrew's, for anfs's library and yq
+nested_lab_root: "{{ lookup('ansible.builtin.env', 'ANFS_PACKAGE_ROOT') | default(nested_lab_home ~ '/.local/share/anfs/extensions', true) }}"
+nested_lab_path: >-
+  {{ [nested_lab_root ~ '/.local/bin', nested_lab_home ~ '/.local/bin', nested_lab_home ~ '/.local/share/mise/shims',
+      '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin', '/home/linuxbrew/.linuxbrew/bin'] | join(':') }}
+nested_lab_run: /run/cim-lab
+nested_lab_units: /etc/systemd/system
+nested_lab_user_units: "{{ nested_lab_home }}/.config/systemd/user"
+nested_lab_unmount: /usr/local/libexec/cim-lab-unmount
+nested_lab_mounts: "{{ cim_lab.mounts | default([]) }}"
+# stop: how long systemd lets its down take before it kills what is left; the step's own limits
+# (sh/cmd/lab.sh) end before
+nested_lab_steps:
+  - {name: network, what: the host's address in it, after: []}
+  - {name: services, what: the services that need no NAS, after: [network], stop: 150}
+  - {name: nas, what: the NAS, after: [network], stop: 125}
+  - {name: mounts, what: the mounts of the NAS, after: [nas], stop: 60}
+  - {name: machines, what: the nodes, after: [services, nas], stop: 125}
+  - {name: nas-services, what: the services with files on the NAS, after: [services, mounts], stop: 150}
+nested_lab_files:
+  - {src: end.service.j2, dest: "{{ nested_lab_units }}/cim-lab.service"}
+  - {src: timer.j2, dest: "{{ nested_lab_units }}/cim-lab.timer"}
+  - {src: session.conf.j2, dest: "{{ nested_lab_units }}/session-.scope.d/cim-lab.conf"}
+  - {src: unmount.sh.j2, dest: "{{ nested_lab_unmount }}", mode: "0755"}

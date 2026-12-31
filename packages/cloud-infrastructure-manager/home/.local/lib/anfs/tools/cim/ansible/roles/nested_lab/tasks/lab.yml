@@ -1,0 +1,88 @@
+# The units made, and the lab taken under them now: machines and services that run stay as they are,
+# those that do not are started. Never a restart of a step's unit: that stops its machines
+- name: How it is
+  ansible.builtin.include_tasks: look.yml
+
+- name: The directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+  loop: >-
+    {{ [nested_lab_unmount | dirname, nested_lab_units ~ '/session-.scope.d']
+       + (nested_lab_mounts | map('nested_lab_mount') | map('regex_replace', '^(.*)$', nested_lab_units ~ '/\1.d') | list) }}
+
+- name: The steps' units
+  ansible.builtin.template:
+    src: step.service.j2
+    dest: "{{ nested_lab_units }}/cim-lab-{{ item.name }}.service"
+    mode: "0644"
+  loop: "{{ nested_lab_steps }}"
+  loop_control: {label: "cim-lab-{{ item.name }}.service"}
+  register: nested_lab_steps_made
+
+- name: The whole's, its timer, the logins', the unmount
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    mode: "{{ item.mode | default('0644') }}"
+  loop: "{{ nested_lab_files }}"
+  loop_control: {label: "{{ item.dest }}"}
+  register: nested_lab_files_made
+
+- name: The mounts wait for the NAS
+  ansible.builtin.template:
+    src: mount.conf.j2
+    dest: "{{ nested_lab_units }}/{{ item | nested_lab_mount }}.d/cim-lab.conf"
+    mode: "0644"
+  loop: "{{ nested_lab_mounts }}"
+  register: nested_lab_mounts_made
+
+- name: Its directory, the account's
+  ansible.builtin.file:
+    path: "{{ nested_lab_user_units }}/podman-restart.service.d"
+    state: directory
+    mode: "0755"
+  become: false
+
+- name: The account's containers wait for the lab
+  ansible.builtin.template:
+    src: podman-restart.conf.j2
+    dest: "{{ nested_lab_user_units }}/podman-restart.service.d/cim-lab.conf"
+    mode: "0644"
+  become: false
+  register: nested_lab_podman_made
+
+- name: The account's systemd reads it
+  ansible.builtin.command: systemctl --user daemon-reload
+  environment: {XDG_RUNTIME_DIR: "/run/user/{{ nested_lab_uid }}"}
+  become: false
+  failed_when: false
+  when: nested_lab_podman_made is changed
+
+- name: The lab is not under its units, in a check run
+  ansible.builtin.debug:
+    msg: "cim-lab.timer: {{ nested_lab_now.timer or 'not there' }}; cim-lab.service: {{ nested_lab_now.state }}{{ (' (' ~ nested_lab_now.end ~ ')') if nested_lab_now.end else '' }}"
+  changed_when: true
+  when: ansible_check_mode and (nested_lab_now.timer != 'enabled' or nested_lab_now.state != 'active')
+
+- name: Read, and at every boot
+  ansible.builtin.command: "{{ item }}"
+  loop:
+    - systemctl daemon-reload
+    - systemctl enable cim-lab.timer
+  when: nested_lab_steps_made is changed or nested_lab_files_made is changed or nested_lab_mounts_made is changed or nested_lab_now.timer != 'enabled'
+
+# a step that failed is tried again by a reload, which stops nothing
+- name: The lab under them, what failed tried again
+  ansible.builtin.shell: |
+    systemctl start cim-lab.service && exit 0
+    for step in {{ nested_lab_steps | map(attribute='name') | join(' ') }}; do
+      [ -s {{ nested_lab_run }}/$step.failed ] || continue
+      systemctl reload cim-lab-$step.service || true
+    done
+    systemctl restart cim-lab.service
+  register: nested_lab_started
+  # what did not come up is the checks' to say (verify.yml)
+  failed_when: false
+  when: nested_lab_now.state != 'active'

@@ -1,0 +1,5 @@
+#!/bin/sh
+# Hangs, as NFS does, when the NAS is gone; umount -f -l does not
+if [ "$1" != -f ] && ! timeout 1 bash -c ': < /dev/tcp/10.41.0.20/2049' 2>/dev/null; then bench-log "umount HANGS"; sleep 600; fi
+bench-log "unmounted $*"
+exec /usr/bin/umount "$@"

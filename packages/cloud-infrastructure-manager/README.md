@@ -62,13 +62,19 @@ ruleset and forwarding, the addresses answering, a pair's keepalived and one mas
 (EVPN later); legs are the entry's list (`cim network leg`, anfs-vkl9, later); WireGuard peers
 and keys are anfs-llj7.
 
+**Large packets** (0.20.1): a tenant's network carries less than 1500 (VXLAN), which a container on a VM does
+not know (Docker's bridge is 1500), and "fragmentation needed" does not get to every server: its large
+replies hung. The router lowers the mss of each TCP connection of a leg to the leg's mtu less 40, both ways
+(`nftables.conf`'s chain `mss`), and raises none. A router made before is made anew once by the upgrade, the
+backup first, and `cim network plan` says so; one without legs stays as it is.
+
 **Public addresses** (0.18.0): a site whose group_vars/all.yml declares `public_block:
 172.31.1.160/29` (a network the site is reached from; every address of it can be used) gives them to
 its tenants' VMs, each translated one to one, both ways, by the site's router, and closed until a port
 is opened. `public_host: node2` is a nested lab's host, which answers for them on its card and passes them in
 (roles/public_host, the hosts layer); without it the routers are on that network and the master answers,
-the block inside `ip_blocks.exposed`. A site that declares neither is untouched: its router's files are
-byte for byte the same (`kinds/router/tests`).
+the block inside `ip_blocks.exposed`. A site that declares neither has nothing of it in its router's files
+(`kinds/router/tests`).
 - The router's rules for them are fixed, and look in sets. Declaring the block makes its members anew,
   that once, the backup first (`cim network plan` says so); after that no address and no port does.
   Taking the block out again makes them anew once more, and leaves the host's table and units.
@@ -146,6 +152,22 @@ nfs-common, writes an fstab line each (`nfs4`, `_netdev,nofail,x-systemd.automou
 and writes a file there as the host's account. `cim host test`: each mounted (nfs4, its
 source) and writable, rpcbind masked, nothing listening on 111. The share is the services layer's
 (the truenas kind's `storage: false`, `mapall:`): apply the NAS before the host.
+
+**A lab on its own host** (0.20.0): when the site's nodes or its NAS are pmm's machines on the backplane itself
+(a `pmm/*/pmm.yml` of the site with a machine at a node's `target_ip`, or at a truenas entry's address),
+the lab comes back by itself after that machine's reboot, and goes down in good order before it. There is no
+setting for it, and nothing is made on a backplane that carries no lab (`sh/lab.sh`, roles/nested_lab).
+- At boot, once the host itself is up (a timer: no login waits, and a boot never hangs on it): the lab's
+  networks; the services that need no NAS (DNS) and the NAS; its mounts and, beside them, the nodes; the services with files
+  on the NAS (OpenBao), then podman's restart of the account's other `always` containers. Each waits for what it needs, with
+  a limit; what fails holds back only what needs it.
+- At shutdown the reverse: OpenBao, the mounts, the nodes (all at once, or those left would lose the quorum
+  and fence themselves), the NAS, DNS. It takes as long as the slowest node, and about two and a half
+  minutes at the most: pmm gives a machine 100 s.
+- `cim host test <backplane>` says how the last boot went, and what did not come up; `cim host apply` of it
+  tries that again, and stops nothing that runs. By hand: `systemctl status cim-lab`, `journalctl -b -u 'cim-lab*'`.
+- `systemctl stop cim-lab-<step>` stops that step's machines or services for real, and a restart too.
+- A machine never made (`pmm list`: defined), a service never applied and any other machine of pmm's are left as they are.
 
 **cim's API token** is the cluster layer's, made through the first member (pveum): the user
 `cim@pve` (the pve realm: no Linux account), the role `cim` on `/` for the user and the token
@@ -431,8 +453,8 @@ a failed host names the failed task and its run.
 | What | Where |
 |---|---|
 | The library, the commands, the Ansible, the kinds, the skeleton | `~/.local/lib/anfs/tools/cim/` (`sh/`, `sh/cmd/`, `ansible/`, `kinds/`, `skel/`) |
-| Per site | `~/.local/state/anfs/tools/cim/sites/<site>/`: `discovered.yml`, `entries/<layer>/<name>.state`, `ssh/`, `logs/runs/`, `logs/hosts/`, `media/`, `tofu/<layer>/<entry>/`, `runs/<layer>/<entry>/` (a playbook kind's), `secrets/<layer>/<entry>/` (0700: the NAS's API key, Grafana's admin password and token; masked in every run of the kind), `secrets/cluster/proxmox-api-token` (0600: cim's API token), `cluster/{observed,guests,telemetry,storage,token}.json` (the check run of an apply's cluster plan), `telemetry.json`, `nfs-shares.json` (for the plays) |
-| What a plan makes | `~/.cache/anfs/tools/cim/sites/<site>/` (`ANFS_CIM_CACHE_HOME`): `logs/runs/`, `tofu/<layer>/<entry>/` (with the kept `tfplan`), `runs/<layer>/<entry>/`, `cluster/*.json`, `telemetry.json`, `nfs-shares.json`; safe to remove |
+| Per site | `~/.local/state/anfs/tools/cim/sites/<site>/`: `discovered.yml`, `entries/<layer>/<name>.state`, `ssh/`, `logs/runs/`, `logs/hosts/`, `media/`, `tofu/<layer>/<entry>/`, `runs/<layer>/<entry>/` (a playbook kind's), `secrets/<layer>/<entry>/` (0700: the NAS's API key, Grafana's admin password and token; masked in every run of the kind), `secrets/cluster/proxmox-api-token` (0600: cim's API token), `cluster/{observed,guests,telemetry,storage,token}.json` (the check run of an apply's cluster plan), `telemetry.json`, `nfs-shares.json`, `lab.json` (for the plays) |
+| What a plan makes | `~/.cache/anfs/tools/cim/sites/<site>/` (`ANFS_CIM_CACHE_HOME`): `logs/runs/`, `tofu/<layer>/<entry>/` (with the kept `tfplan`), `runs/<layer>/<entry>/`, `cluster/*.json`, `telemetry.json`, `nfs-shares.json`, `lab.json`; safe to remove |
 | The site key | `~/.local/share/anfs/tools/cim/sites/<site>/ssh/id_ed25519`, unless `ANFS_CIM_SSH_PRIVATE_KEY` |
 | The toolchain | `~/.local/share/anfs/tools/cim/{venv,plugins}` |
 | The agent | `$XDG_RUNTIME_DIR/cim/sites/<site>/agent.sock` (a reboot clears it: `ssh <host>.<site>` then stops at once and says `cim site agent`; cim's own commands start it from the key) |
@@ -471,6 +493,10 @@ pcm rm cim-tests/cim                          # its containers; the image stays
 The public addresses are tested with real packets (`tests/linux/packets/`): a nested lab in network
 namespaces, its host's files made by the role, its routers' by the kind and filled by cim, in a privileged
 container of its own image (cim's, with nftables, keepalived and Ansible): `pcm run packets`, about three minutes.
+
+A lab's boot and shutdown are tested by a real systemd (`tests/linux/boot/run`, on a Linux host with podman, once
+cim's image is built): one rootless container that is booted, stopped and killed, with stand-ins for pmm, pcm
+and the NFS mount; about two minutes.
 
 `podman compose run --rm cim` runs the same. On Linux without a container: `bats
 packages/cloud-infrastructure-manager/tests </dev/null`, and in a kind `tofu init -backend=false

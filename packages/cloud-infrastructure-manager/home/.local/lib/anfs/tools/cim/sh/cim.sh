@@ -25,6 +25,7 @@
 #   cluster.sh   the cluster entry; entries.sh, tofu.sh, play.sh: network and services entries,
 #                kinds (an OpenTofu module's, a playbook's); telemetry.sh: the site's receiver,
 #                which every play gets (cim_telemetry)
+#   lab.sh       a nested lab: which of the site's machines are pmm's on the backplane (roles/nested_lab)
 #   offer.sh     what the site gives a tenant operator, and its checks (offer.py)
 #   public.sh    the site's public addresses (public.py), and giving them to its router's members
 #                (public-member.sh, which they run)
@@ -44,7 +45,7 @@ fi
 
 # The rest of the library, beside this file
 _cim_d="$(dirname "${BASH_SOURCE[0]}")"
-for _cim_f in paths site key agent util ip logs layers hoststate devices discover hostsfile host sshconfig ansible cluster entries tofu play telemetry mounts offer public setup; do
+for _cim_f in paths site key agent util ip logs layers hoststate devices discover hostsfile host sshconfig ansible cluster entries tofu play telemetry mounts lab offer public setup; do
   # shellcheck source=/dev/null
   source "$_cim_d/$_cim_f.sh"
 done

@@ -1,0 +1,3 @@
+nas: {kind: truenas, address: 10.40.0.20, storage_address: 10.41.0.20, pool: {name: tank}, shares: {snapshots: {storage: false}}}
+openbao: {kind: pcm-openbao, host: host1, listen: 10.40.0.1, snapshots: /mnt/nas/snapshots/openbao}
+dns: {kind: pcm-dnsmasq, host: host1, listen: 10.40.0.1}

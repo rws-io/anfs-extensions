@@ -1,0 +1,10 @@
+#!/bin/sh
+# Made by cim (the nested_lab role): unmount each NFS mount named, as cim-lab-mounts.service stops. One whose
+# NAS does not answer any more is let go of: a shutdown does not wait for it
+for path in "$@"; do
+  findmnt -rn -t nfs,nfs4 --mountpoint "$path" >/dev/null || continue
+  timeout -k 2 20 umount "$path" && continue
+  echo "$path: not unmounted in good order: let go of" >&2
+  timeout -k 2 8 umount -f -l "$path"
+done
+exit 0

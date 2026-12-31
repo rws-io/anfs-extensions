@@ -7,7 +7,8 @@
 # each Debian host's telemetry agents run (node_exporter answers, journal-upload sends
 # to the site's VictoriaLogs); each Debian host's NFS mounts are mounted and writable, and nothing
 # listens on port 111; the host a nested lab's public block comes in by passes it to the routers, and
-# the backplane's timer gives the routers their public addresses. The NAS's checks are to come: until then its configuration alone makes it online.
+# the backplane's timer gives the routers their public addresses;
+# the lab a backplane carries came back at its last boot. The NAS's checks are to come: until then its configuration alone makes it online.
 # Tagged by what they check (node, media): cim media verify runs the media's alone.
 - name: Each node, what it runs; a Proxmox node's services and API
   hosts: node
@@ -131,6 +132,19 @@
         name: public_sync
         tasks_from: verify
       when: public_block | default('', true) != '' and not ansible_check_mode
+
+- name: The lab on this host, at boot and at shutdown
+  hosts: backplane
+  become: true
+  gather_facts: false
+  tags: [lab]
+  tasks:
+    - name: Its units, and how the last boot went
+      ansible.builtin.include_role:
+        name: nested_lab
+        tasks_from: verify
+      # a plan's check run has made no units: what is missing is said as a change there
+      when: cim_lab.host | default('') == inventory_hostname and not ansible_check_mode
 
 - name: The boot media, the backplane's side
   hosts: backplane

@@ -179,6 +179,19 @@ cim_public_plan_note() {
   PLAN_NOTES+=("$(cim_entry_label "$1" "$2"): the site's public block ($(cim_public_block)) is new to its rules, so its members are made anew, this once, the backup first; giving an address or opening a port never does it (cim network address)")
 }
 
+# As the block's, for a router with legs made before cim 0.20.1: its rules do not lower TCP's mss
+# (kinds/router, rws-g6rj), so its members are made anew once.
+# Usage: cim_router_plan_note <layer> <name> (after cim_entry_render), into PLAN_NOTES
+cim_router_plan_note() {
+  local old
+  [[ "$1" == network && "$(cim_entry_kind "$1" "$2")" == router ]] || return 0
+  cim_record_get "$1" "$2" applied
+  [[ -n "$REPLY" ]] || return 0
+  old="$(cim_tofu_outputs | yq -p=json -oy -r '[(.files // {})[]["/etc/nftables.conf"] | select(contains("\"leg1\"") and (contains("maxseg") | not))] | length' 2>/dev/null)" || old=0
+  [[ "${old:-0}" != 0 ]] || return 0
+  PLAN_NOTES+=("$(cim_entry_label "$1" "$2"): new in cim's rules for a router: TCP's segments are kept to each tenant network's mtu (large replies to a container on a VM hung), so its members are made anew, this once, the backup first")
+}
+
 # --- The checks (cim network test, of the entry that serves the block) ----------------------------
 
 cim_public_ok() { printf 'ok    %s\n' "$*"; }

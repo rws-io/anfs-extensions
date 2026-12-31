@@ -27,7 +27,7 @@
 # os's, storage_network for a node or a nas: zz-groups.yml's) and its host_vars; cim's plays
 # and roles (lib/anfs/tools/cim/ansible: which of them reach a host is the plays' to say, so all of them
 # count); and, for a Debian host, where its telemetry agents send (services.yml's receiver:
-# cim_telemetry_host_fp) and the shares it mounts (cim_nfs_mounts_host_fp). Not cim's version:
+# cim_telemetry_host_fp), the shares it mounts (cim_nfs_mounts_host_fp), and the lab it carries (cim_lab_host_fp). Not cim's version:
 # an upgrade that leaves the plays as they were changes no host. One that changes them marks every host changed, and a host plan that finds
 # nothing to change on a host records it again (cim_plan_hosts), so the layers above go on.
 # shellcheck disable=SC2034 # its globals are the library's and the commands' (cim.sh)
@@ -45,6 +45,7 @@ cim_host_fp() {
     printf 'plays %s\n' "$_CIM_PLAYS_FP"
     printf 'telemetry %s\n' "$(cim_telemetry_host_fp "$host")"
     printf 'nfs_mounts %s\n' "$(cim_nfs_mounts_host_fp "$host")"
+    printf 'lab %s\n' "$(cim_lab_host_fp "$host")"
   } | sha256sum | cut -c1-16
 }
 

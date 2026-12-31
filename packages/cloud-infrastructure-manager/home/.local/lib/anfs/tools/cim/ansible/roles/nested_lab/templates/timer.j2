@@ -1,0 +1,12 @@
+# cim (the nested_lab role): the lab, once the host has booted. A timer, not a target's WantedBy=, so
+# that the boot ends without it
+[Unit]
+Description=cim: the lab on this host, after a boot
+
+[Timer]
+OnBootSec=1
+AccuracySec=1
+Unit=cim-lab.service
+
+[Install]
+WantedBy=timers.target

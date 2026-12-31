@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# A stand-in for pmm: -f <pmm.yml> list --json | up <machine> | down <machine>. Its machines are
+# bench-vm's; pmm's own record of them is in the account's state, as pmm's is
+f="$2" cmd="$3" name="${4:-}" p="$(basename "$(dirname "$2")")" r="$HOME/.local/state/pmm"
+mkdir -p "$r"
+running() { [ -f "$r/$1.pid" ] && kill -0 "$(cat "$r/$1.pid")" 2>/dev/null && grep -q bench-vm "/proc/$(cat "$r/$1.pid")/cmdline"; }
+case "$cmd" in
+  list) yq -r '.machines | keys | .[]' "$f" | while read -r m; do
+      if running "$m"; then s=running; else s=stopped; fi
+      printf '{"name":"%s/%s","status":"%s"}\n' "$p" "$m" "$s"
+    done | jq -s . ;;
+  up) if running "$name"; then echo "$name is running"; exit 0; fi
+    [ ! -f "/log/fails-$name" ] || { bench-log "fails $name"; exit 1; }
+    a="$(N="$name" yq -r '.machines[strenv(N)].networks[] | .ipv4_address' "$f" | tail -n1)"
+    port=22; [ "$name" != truenas ] || port=2049
+    bench-vm "$name" "$a" "$port" "$r/$name.pid"
+    for _ in $(seq 50); do sleep 0.2; ! timeout 1 bash -c ": < /dev/tcp/$a/$port" 2>/dev/null || exit 0; done; exit 1 ;;
+  down) running "$name" || { echo "$name is not running"; exit 0; }
+    pid="$(cat "$r/$name.pid")"; kill -USR1 "$pid"
+    while kill -0 "$pid" 2>/dev/null; do sleep 0.1; done ;;
+esac

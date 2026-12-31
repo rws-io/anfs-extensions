@@ -1,0 +1,20 @@
+# cim (the nested_lab role): the whole lab, started by cim-lab.timer. Failed when any of it did not come up:
+# systemctl status cim-lab says what, and so does cim host test
+[Unit]
+Description=cim: the lab on this host
+Wants={% for s in nested_lab_steps %}cim-lab-{{ s.name }}.service {% endfor %}
+
+After={% for s in nested_lab_steps %}cim-lab-{{ s.name }}.service {% endfor %}
+
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+User={{ nested_lab_user }}
+WorkingDirectory={{ nested_lab_dir }}
+RuntimeDirectory={{ nested_lab_run | basename }}
+RuntimeDirectoryPreserve=yes
+Environment=HOME={{ nested_lab_home }}
+Environment=PATH={{ nested_lab_path }}
+Environment=LANG=C.UTF-8
+ExecStart=/usr/bin/env cim __lab up end

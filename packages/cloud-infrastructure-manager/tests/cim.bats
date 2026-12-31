@@ -5234,7 +5234,7 @@ YML
 @test "nfs mounts: a play of their own after the agents, checked by verify; rpcbind masked before nfs-common" {
   local s="$CIM_LIB/ansible/playbooks/site.yml" v="$CIM_LIB/ansible/playbooks/host-verify.yml" r="$CIM_LIB/ansible/roles/nfs_mounts"
   [ "$(yq '.[] | select(.name == "NFS mounts") | [.hosts, .become, .roles[0], .tags[0]] | join(" ")' "$s")" = "debian:proxmox true nfs_mounts nfs_mounts" ]
-  [ "$(yq '[.[].name] | join(",")' "$s" | grep -o 'Telemetry agents,NFS mounts,The public block, on the host that passes it in,The public addresses, to the routers every minute,The checks')" = "Telemetry agents,NFS mounts,The public block, on the host that passes it in,The public addresses, to the routers every minute,The checks" ]
+  [ "$(yq '[.[].name] | join(",")' "$s" | grep -o 'Telemetry agents,NFS mounts,The public block, on the host that passes it in,The public addresses, to the routers every minute,The lab on this host, at boot and at shutdown,The checks')" = "Telemetry agents,NFS mounts,The public block, on the host that passes it in,The public addresses, to the routers every minute,The lab on this host, at boot and at shutdown,The checks" ]
   [ "$(yq '.[] | select(.name | test("NFS mounts")) | .tasks[0]["ansible.builtin.include_role"] | [.name, .tasks_from] | join(" ")' "$v")" = "nfs_mounts verify" ]
   yq '[.[0].block[].name] | join(",")' "$r/tasks/main.yml" | grep -q 'rpcbind masked (NFSv4 alone),.*,The NFS client (nfs-common)'
   [ "$(yq '.nfs_mounts_masked | join(" ")' "$r/defaults/main.yml")" = "rpcbind.service rpcbind.socket" ]
@@ -8056,6 +8056,14 @@ T
   [[ "$status" -eq 0 && "$output" == *"the site's public block (172.31.9.160/29) is new to its rules, so its members are made anew, this once"* ]] || { echo "$output"; false; }
   STUB_PLAN="0 1 0" STUB_OUTPUT='{"files":{"vyos1":{"/etc/nftables.conf":"set public_open {}"}}}' run "$CIM" network plan router
   [[ "$status" -eq 0 && "$output" != *"is new to its rules"* ]]
+  # a router made before its rules had the mss of its legs (rws-g6rj): why, once; not of one without legs
+  local had='set public_open {} iifname \"leg1\"'
+  STUB_PLAN="2 0 2" STUB_OUTPUT='{"files":{"vyos1":{"/etc/nftables.conf":"'"$had"'"}}}' run "$CIM" network plan router
+  [[ "$status" -eq 0 && "$output" == *"kept to each tenant network's mtu"*"made anew, this once"* && "$output" != *"is new to its rules"* ]] || { echo "$output"; false; }
+  STUB_PLAN="2 0 2" STUB_OUTPUT='{"files":{"vyos1":{"/etc/nftables.conf":"'"$had"' maxseg"}}}' run "$CIM" network plan router
+  [[ "$status" -eq 0 && "$output" != *"tenant network's mtu"* ]]
+  STUB_PLAN="2 0 2" STUB_OUTPUT='{"files":{"vyos1":{"/etc/nftables.conf":"set public_open {}"}}}' run "$CIM" network plan router
+  [[ "$status" -eq 0 && "$output" != *"tenant network's mtu"* ]]
   # applied from another fingerprint (cim's kinds upgraded), nothing to change
   lib 'cim_site sg; cim_record_apply network router passed 0000000000000000'
   STUB_PLAN="0 0 0" run "$CIM" network plan router

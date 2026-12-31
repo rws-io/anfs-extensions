@@ -56,6 +56,7 @@ locals {
   leg_bits = [for l in local.s.legs : split("/", l.cidr)[1]]
   leg_addr = { for n in local.names : n => [for l in local.s.legs : cidrhost(l.cidr, l.first + local.index[n] - 1)] }
   leg_ifs  = [for j, l in local.s.legs : "leg${j + 1}"]
+  leg_mtu  = [for j, l in local.s.legs : coalesce(l.mtu, var.site.tenant_mtu)]
 
   # The site's public block (var.site.public), null when it declares none: every rule and file below
   # is then as it was. A router on a nested lab does not hold the addresses: the site's host answers for
@@ -99,7 +100,7 @@ locals {
       { for j, l in local.s.legs : local.leg_ifs[j] => {
         match      = { macaddress = lower(local.macs[n][j + 1]) }
         "set-name" = local.leg_ifs[j]
-        mtu        = coalesce(l.mtu, var.site.tenant_mtu)
+        mtu        = local.leg_mtu[j]
         addresses = concat(["${local.leg_addr[n][j]}/${local.leg_bits[j]}"],
         local.pair ? [] : ["${cidrhost(l.cidr, l.vip)}/${local.leg_bits[j]}"])
         routes = [for r in l.routes : { to = r.to, via = r.via }]
@@ -121,6 +122,7 @@ locals {
     telemetry = local.telemetry
     dnsmasq   = local.s.dnsmasq
     legs      = local.leg_ifs
+    mss       = [for j, mtu in local.leg_mtu : { interface = local.leg_ifs[j], size = mtu - 40 }]
     wg_port   = local.s.wireguard == null ? null : local.s.wireguard.listen_port
     guests    = [for j, l in local.s.legs : { interface = local.leg_ifs[j], sources = distinct(concat([l.cidr], [for r in l.routes : r.to])) }]
     private   = distinct(concat(["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16"], [local.lan.cidr]))
@@ -374,7 +376,7 @@ module "member" {
       bridge      = l.bridge
       vlan_id     = l.vlan_id
       mac_address = local.macs[each.key][j + 1]
-      mtu         = coalesce(l.mtu, var.site.tenant_mtu)
+      mtu         = local.leg_mtu[j]
     }],
   )
   startup_order = 1 # before anything that routes through it

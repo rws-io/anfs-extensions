@@ -239,6 +239,47 @@ ACME='{"addresses": {"api": {"to": "10.43.2.11", "open": [
   for r in r1 r2; do M "$r" nft add element inet filter private '{ 172.16.0.0/12 }'; done
 }
 
+@test "a container on a VM, its network's mtu larger than the tenant's: large replies hang without the router's mss, and pass with it" {
+  # as <what> <who asks> <how> <address> [more]
+  as() { local want=$1 got; got="$(N "$2" python3 "$WIRE" "$3" "$4" "${@:5}" 2>&1)"; [[ "$got" == "$want" ]] || { echo "${*:2} : $got, not $want"; return 1; }; }
+  local r n=3000000
+  container_up
+  N k python3 "$WIRE" serve 8080 3>&- &
+  # published on the VM's 8080, as docker run -p does: the way in by a1's public address
+  N a1 nft -f - <<< 'table ip docker { chain prerouting { type nat hook prerouting priority dstnat; iifname "eth0" tcp dport 8080 dnat to 172.17.0.2; }; }'
+  # 172.31.3.9 stands for the internet, as above
+  for r in r1 r2; do M "$r" nft delete element inet filter private '{ 172.16.0.0/12 }'; M "$r" nft flush chain inet filter mss; done
+  # without the rule: a small answer comes, and the VM itself is fine; the container's large ones hang
+  expect 172.31.1.161 k 172.31.3.9 7000
+  as all a1 pull 172.31.3.9 7000 "$n"
+  as "1460 1460" k mss 172.31.3.9 7000
+  as stuck k pull 172.31.3.9 7000 "$n"
+  as stuck k push 172.31.3.9 7000 "$n"
+  as stuck c push 172.31.1.161 8080 "$n"
+  as stuck c pull 172.31.1.161 8080 "$n"
+  [[ "$(lost c)" -gt 0 && "$(lost k)" -gt 0 ]]   # it was said, and not heard
+  # with it, as the router was made
+  for r in r1 r2; do M "$r" nft -f /etc/nftables.conf; M "$r" nft delete element inet filter private '{ 172.16.0.0/12 }'; done
+  for r in c k; do N "$r" nft reset counters >/dev/null; N "$r" nft flush chain ip lost input; N "$r" nft add rule ip lost input icmp type destination-unreachable icmp code frag-needed counter drop; done
+  as all k pull 172.31.3.9 7000 "$n"
+  as all k push 172.31.3.9 7000 "$n"
+  as all c push 172.31.1.161 8080 "$n"
+  as all c pull 172.31.1.161 8080 "$n"
+  as all k pull 172.31.1.162 9000 "$n"
+  as all k push 172.31.1.162 9000 "$n"
+  [[ "$(lost c)" == 0 && "$(lost k)" == 0 ]]     # nothing was too large
+  # the leg's size both ways; between two legs the smaller; b1, which does not know its own, has it too
+  as "1410 1410" k mss 172.31.3.9 7000
+  as "1410 1410" c mss 172.31.1.161 8080
+  as "1360 1360" k mss 172.31.1.162 9000
+  as "1360 1360" b1 mss 172.31.3.9 7000
+  # one that is smaller stays, whoever says it
+  as "1000 1000" k mss 172.31.3.9 7000 1000
+  as "1000 1000" c mss 172.31.1.161 8080 1000
+  for r in r1 r2; do M "$r" nft add element inet filter private '{ 172.16.0.0/12 }'; done
+  N a1 nft delete table ip docker
+}
+
 @test "a VM that forges the other router's announcements moves nothing" {
   N a1 python3 "$WIRE" vrrp 10.43.1.2 10.40.101.42 40
   [ "$(holder)" = r1 ]

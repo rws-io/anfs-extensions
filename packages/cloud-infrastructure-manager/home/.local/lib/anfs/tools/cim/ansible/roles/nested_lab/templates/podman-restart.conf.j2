@@ -1,0 +1,4 @@
+# cim (the nested_lab role): podman's start of the `always` containers at boot waits for the lab: OpenBao's
+# would hang on a mount whose NAS is not up. cim-lab-nas-services starts it when they can
+[Service]
+ExecCondition=/usr/bin/test -e {{ nested_lab_run }}/services

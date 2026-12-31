@@ -1,0 +1,7 @@
+# A stand-in for the unit systemd makes of fstab's NFS line, with the options the nfs_mounts role writes
+# (nofail and _netdev say what it is ordered against): a tmpfs, mounted by who looks into it (bin/ls)
+[Mount]
+What=tmpfs
+Where=/mnt/nas/snapshots
+Type=tmpfs
+Options=_netdev,nofail,x-systemd.automount
