@@ -29,7 +29,7 @@ no_change() { go plan acme; [ "$status" -eq 0 ]; [[ "$output" == *"as its files 
   [ "$status" -eq 0 ]; [[ "$output" == *plan* ]]; [ "$(guest .status)" = running ]
   go instance down acme web1 --json
   [ "$status" -eq 0 ]
-  [ "$(res)" = '{"tenant":"lab/acme","site":"lab","name":"web1","status":"stopped","state":"stopped","acted":true}' ]
+  [ "$(res)" = '{"tenant":"lab/acme","site":"lab","name":"web1","status":"stopped","state":"stopped","acted":true,"answers":null}' ]
   [ "$(guest '.status + " " + (.did | join(" ")) + " " + (.config.onboot | tostring)')" = "stopped shutdown 0" ]
   [ "$(yq '.instances.web1.state' "$F")" = stopped ]
   grep -qx '# what runs' "$F"; grep -qx '# the end' "$F"

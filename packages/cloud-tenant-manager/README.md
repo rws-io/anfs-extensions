@@ -146,6 +146,14 @@ A guest that shuts itself down keeps its dynamic address: ctm sees only what it 
 tenant has no leg on the router yet, so its instances are made without an address, and the first apply after the
 leg gives it. An instance made again from another image is closed meanwhile and keeps its address.
 
+## When it is done
+
+An apply that made, started or restarted an instance, `up` and `restart` end when the instance answers, so that
+what comes next can log in. There is no guest agent in the images, and no way from the site's host to a tenant's
+network, so ctm looks at what its rights show: the serial console, until it asks for a login. Debian does
+that once cloud-init has put the keys in, as ssh starts. After 120 seconds it says "made, not answering yet",
+and nothing has failed. One without an ssh key is not waited for. What was made is recorded before the wait.
+
 ## Shut down, started
 
 `ctm instance down` presses the guest's power button (ACPI), by Proxmox's API and ctm's token, and
@@ -302,6 +310,7 @@ the new one.
 `tests/power.bats` is an instance shut down, started and taken out.
 `tests/size.bats` is an instance's cores, memory and disk changed, and its own key.
 `tests/console.bats` is a login at the console, and the console on a terminal and by the door.
+`tests/answers.bats` is the wait until an instance answers.
 `tests/public.bats` is public addresses and security groups, with cim's own `sh/public.py` behind the stand-in
 (`tests/fake-cim.py`), and checks after each run that no router sent to an instance that was not there.
 `tests/provider.bats` runs the real OpenTofu and provider against the stand-in API, which refuses

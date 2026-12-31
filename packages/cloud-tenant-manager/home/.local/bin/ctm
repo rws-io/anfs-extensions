@@ -469,6 +469,16 @@ disk and code invalid (over the quota, a disk smaller than it is) or required
 (false: the file said so already) and made (false: ctm apply has yet to make
 it). The plan's row is then the instance's, its change update.
 
+An apply that made, started or restarted an instance, and up and restart, end
+when it answers: when it has started up and asks for a login at its console,
+which is when ssh is started. 120 seconds at most, and then it is no failure:
+an apply's result has not_answering, the names; up's and restart's have answers,
+false. null: not looked at (no ssh key of its own or the tenant's, it was up
+already, or its console cannot be opened). Meanwhile ctm.instance.list says
+running, Proxmox's word for a guest whose power is on: that alone does not mean
+that it answers. pending is one that is not made. The call is open that long,
+so ask for it streaming.
+
 down, up and restart answer once the instance is so, or could not be: 90
 seconds for a guest to shut down, so ask for them streaming. Their failures
 have field name and code pending (not made yet), removed (out of the file),
@@ -1369,7 +1379,14 @@ _power() {
   if [[ "$did" == same ]]; then doing="$code already"; fi
   [[ -z "$why" ]] || anfs_note "$name: $why"
   anfs_change "$name" "$([[ "$did" == same ]] && echo keep || echo run)" done "$doing"
-  anfs_result tenant "$REF" site "$SITE" name "$name" status "$code" state "$want" acted? "$([[ "$did" == same ]] && echo false || echo true)"
+  declare -gA ANSWERS=()
+  if [[ "$want" == running && "$did" != same ]]; then
+    # as the last apply made it, and it runs now
+    MODEL="$(yq -p=json -o=json -I=0 '.instances[strenv(N)].running = true' <<< "$MODEL")"
+    _answers "$name"
+  fi
+  anfs_result tenant "$REF" site "$SITE" name "$name" status "$code" state "$want" acted? "$([[ "$did" == same ]] && echo false || echo true)" \
+    answers? "$(sed 's/unseen//' <<< "${ANSWERS[$name]:-}")"
   anfs_changes_end "$REF at $SITE: $name is $code"
 }
 
@@ -1394,6 +1411,46 @@ _power_pending() {
 cmd_instance_down() { _power "$1" "$2" "$(${CLI_OPT[force]:-false} && echo force || echo down)"; }
 cmd_instance_up() { _power "$1" "$2" up; }
 cmd_instance_restart() { _power "$1" "$2" restart; }
+
+# Those of the instances named that are up and take ssh keys, looked at until each has started up
+# (sh/terminal.py answers), side by side: seconds, not a failure. MODEL as Proxmox has them now, and the way
+# in. Into ANSWERS, by name: yes, no or unseen; one with a login at its console alone is not waited for.
+# Usage: _answers <name>...
+_answers() {
+  local name dir ask has said why wait="${_CTM_ANSWER_WAIT:-120}"
+  local -a pids=() asked=()
+  declare -gA ANSWERS=()
+  dir="$(mktemp -d)"
+  for name in "$@"; do
+    # up; a key of its own; the tenant's keys, and how many
+    has="$(N="$name" ctm_m '(.ssh_keys | length) as $k | .instances[strenv(N)] | [.running, .ssh_public_key != null, .tenant_keys != false, $k] | join(" ")')"
+    [[ "$has" == "true true "* || "$has" == "true false true "[1-9]* ]] || continue
+    ask="$(M="$MODEL" T="$TOKEN_FILE" N="$name" H="$(ctm_state_dir)/console-" W="$wait" yq -n -o=json -I=0 '(strenv(M) | from_json) as $m | $m.instances[strenv(N)] as $i
+      | {"endpoint": $m.endpoint, "insecure": $m.insecure, "token_file": strenv(T), "pool": $m.pool, "vmid": $i.vm_id,
+        "wait": (strenv(W) | to_number), "held": strenv(H) + ($i.vm_id | tostring)}')"
+    asked+=("$name")
+    python3 -IB "$ANFS_CTM_LIB_HOME/sh/terminal.py" answers 3<<< "$ask" > "$dir/$name" 2>/dev/null < /dev/null &
+    pids+=("$!")
+  done
+  if (( ${#asked[@]} > 0 )); then
+    anfs_info "$(printf '%s ' "${asked[@]}")started: waiting for a login to be asked for, $wait s at most"
+    wait "${pids[@]}" || true
+  fi
+  for name in "${asked[@]}"; do
+    said="" why=""
+    read -r said why < "$dir/$name" || true
+    [[ "$said" == yes || "$said" == no ]] || said=unseen
+    ANSWERS[$name]="$said"
+    case "$said" in
+      no) anfs_warn "$name is made, not answering yet: $why, after $wait s. It runs, and may be starting still: ctm instance attach $REF $name shows it" ;;
+      unseen) anfs_note "$name runs; whether it answers could not be looked at${why:+: $why}" ;;
+    esac
+  done
+  rm -rf "$dir"
+}
+
+# The names in ANSWERS that have <answer>, a line each
+_answered() { local n; for n in "${!ANSWERS[@]}"; do [[ "${ANSWERS[$n]}" != "$1" ]] || printf '%s\n' "$n"; done | sort; }
 
 # An instance's console, here or, with --json, as lines for a program (sh/terminal.py). No lock is
 # taken, and the log says which and for whom, never what passed
@@ -1888,6 +1945,7 @@ cmd_plan() {
 
 cmd_apply() {
   local d fp why was="" leg=true public=true name
+  local -a names
   if anfs_dry_run; then cmd_plan "$1"; return; fi
   _plan_id_read
   ctm_outlive
@@ -1949,7 +2007,10 @@ cmd_apply() {
     done < <(ctm_p '.without[]')
   fi
   if [[ -z "$ROWS" ]]; then anfs_changes_end "$REF at $SITE is as its files say: no change" "ctm test $REF"; return; fi
-  ctm_leg_say plan "$PLAN" changes# "$(_count)"
+  # what was made, started or restarted is done when it answers; all is kept by now, whatever ends this
+  mapfile -t names < <(awk -F'\t' '$1 ~ /^instance / && ($2 == "create" || $2 == "update" && $3 ~ /: it restarts|: it is started/) { sub("instance ", "", $1); print $1 }' <<< "$TOFU_ROWS")
+  _answers "${names[@]}"
+  ctm_leg_say plan "$PLAN" changes# "$(_count)" not_answering[] "$(_answered no)"
   anfs_changes_end "$REF at $SITE: applied" "ctm test $REF"
 }
 

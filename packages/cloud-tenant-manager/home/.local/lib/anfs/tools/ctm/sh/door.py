@@ -44,10 +44,10 @@ ALLOWED = {
     # those that ask cim wait up to a minute for another cim, then for the routers
     "ctm.instance.update": ("write", 240),
     "ctm.instance.remove": ("write", 60),
-    # a guest has 90 seconds to shut down, and Proxmox some more to say so
+    # a guest has 90 seconds to shut down, Proxmox some more to say so, and one that starts 120 to answer
     "ctm.instance.down": ("write", 540),
     "ctm.instance.up": ("write", 540),
-    "ctm.instance.restart": ("write", 300),
+    "ctm.instance.restart": ("write", 540),
     "ctm.image.list": ("read", 60),
     "ctm.public_address.list": ("read", 60),
     "ctm.public_address.create": ("write", 240),

@@ -17,7 +17,8 @@ A guest's console: termproxy gives a port and a ticket, once, and the websocket 
 for a login: it says "login: ", gives back what is typed in capitals, and does as these say: "size"
 (the last size it was told), "flood" (300 000 bytes at once), "logout" (it closes). The state
 "console" changes it: "none" (the token has no VM.Console), "deny" (the ticket is not taken), "mute"
-(no answer to the ticket's line). calls.log has a WS line when one opens, is pinged and closes.
+(no answer to the ticket's line), "late" (a guest that starts up: its login after a second), "asked" (its
+login was there before: it is shown again on Enter), "silent" (it never asks). calls.log has a WS line when one opens, is pinged and closes.
 What Proxmox encodes in a ticket is in this one too: / + = and :.
 """
 import base64
@@ -28,6 +29,7 @@ import os
 import re
 import ssl
 import sys
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, parse_qsl, unquote, urlsplit
 
@@ -152,7 +154,11 @@ class H(BaseHTTPRequestHandler):
                 c.write(f"WS {vmid} open\n")
             # the first of what is shown may come with it
             self.frame(b"OK\r\n")
-            self.frame(b"login: ")
+            if how == "late":
+                self.frame(b"[  OK  ] Started a thing whose login: is not one\r\n")
+                time.sleep(1)
+            if how not in ("asked", "silent"):
+                self.frame(b"\r\nDebian GNU/Linux 13 web1 ttyS0\r\n\r\nweb1 \x1b[0mlogin: " if how == "late" else b"login: ")
             size, raw, typed = "", b"", b""
             while True:
                 raw += self.heard()
@@ -168,7 +174,9 @@ class H(BaseHTTPRequestHandler):
                         if len(raw) < n:
                             break
                         data, raw = raw[m.end():n], raw[n:]
-                        self.frame(data.upper())
+                        if how == "silent":
+                            continue
+                        self.frame(b"\r\nweb1 login: " if how == "asked" else data.upper())
                         typed = (typed + data)[-64:]
                         if typed.endswith(b"size\r"):
                             self.frame(size.encode() + b"\r\n")

@@ -1,6 +1,8 @@
 """One guest's serial console, by Proxmox's websocket and ctm's own token. The standard library only.
 
   terminal.py person 3< request.json    on this terminal, raw; Ctrl-] leaves
+  terminal.py answers 3< request.json   until the guest asks for a login there, <wait> seconds at most:
+                                        one line, yes; no <why>; or unseen <why>: it cannot be looked at
   terminal.py lines 3< request.json     for the door: a JSON object a line, bytes in base64
     stdin   {"in": "<base64>"} typed, {"size": [<cols>, <rows>]}; its end closes the terminal
     stdout  {"open": true}, then {"out": "<base64>"} shown, and last {"end": "<why, in words>"}
@@ -382,8 +384,61 @@ def run(ws, side, held):
             side.show(ws.read())
 
 
-def main(how, r):
-    api = Api(r, WAIT)
+LOGIN = re.compile(rb"login: ?$")
+
+
+def answers(r):
+    """Whether the guest has started up. The images have no guest agent, and no way leads from the site's host
+    to a tenant's network, so its login prompt is what ctm's rights show of it: systemd gives one once
+    cloud-init has put the keys in and users may log in, when ssh is started too. Nothing is typed but
+    Enter, for a prompt that was there before, and only where nothing is being shown."""
+    end, why = time.monotonic() + r["wait"], "no login is asked for yet"
+    while (left := end - time.monotonic()) > 0:
+        try:
+            ws, held = opened(Api(r, max(1, min(WAIT, left))), r)
+            try:
+                if wakes(ws, held, end):
+                    return "yes"
+                return f"no {why}"
+            finally:
+                ws.sock.close()
+                held.file.close()
+        except Shut as e:
+            if e.args[0] in ("right", "pending"):
+                return f"unseen {e.args[1]}"
+            why = e.args[1]
+        except Lost:
+            pass
+        except End as e:
+            return f"unseen {e}"
+        except No as e:
+            why = str(e)
+        time.sleep(max(0, min(2, end - time.monotonic())))
+    return f"no {why}"
+
+
+def wakes(ws, held, end):
+    seen, quiet = ws.data, time.monotonic()
+    while not LOGIN.search(re.sub(rb"\x1b\[[0-9;?]*[A-Za-z]", b"", seen)):
+        now = time.monotonic()
+        if ws.closed:
+            raise Lost("Proxmox closed the terminal")
+        if now >= end:
+            return False
+        if now - quiet >= 3:
+            ws.send(b"0:1:\r")
+            quiet = now
+        ready, _, _ = select.select([ws.sock, held.taken], [], [], max(0, min(1, end - now)))
+        if held.taken in ready:
+            raise End("its console was opened by somebody")
+        if ws.sock in ready:
+            if more := ws.read():
+                seen, quiet = (seen + more)[-512:], time.monotonic()
+    return True
+
+
+def opened(api, r):
+    """The guest's terminal, open and logged in to: (the websocket, the hold on it)."""
     v = next((v for v in pool(api, r["pool"]) or [] if v["vmid"] == r["vmid"] and v["type"] == "qemu"), None)
     if v is None:
         raise Shut("pending", f"VM {r['vmid']} is not in {r['pool']}")
@@ -393,12 +448,23 @@ def main(how, r):
         raise Shut("refused", "its node has no name")
     path = f"/nodes/{v['node']}/qemu/{r['vmid']}"
     held = Held(r["held"])
-    ticket, node = ask(api, path)
-    ws = Ws(api, node, path, ticket)
+    try:
+        ticket, node = ask(api, path)
+        ws = Ws(api, node, path, ticket)
+    except (Shut, No):
+        held.file.close()
+        raise
     try:
         ws.login(ticket["user"], ticket["ticket"])
     except End as e:
+        ws.sock.close()
+        held.file.close()
         raise Shut("refused", str(e)) from None
+    return ws, held
+
+
+def main(how, r):
+    ws, held = opened(Api(r, WAIT), r)
     side = Person() if how == "person" else Lines()
     why = "it was stopped"
     try:
@@ -423,6 +489,9 @@ if __name__ == "__main__":
     try:
         with os.fdopen(3) as f:
             asked = json.load(f)
+        if sys.argv[1] == "answers":
+            print(answers(asked))
+            sys.exit()
         main(sys.argv[1], asked)
     except Shut as e:
         print(*e.args, file=sys.stderr)
