@@ -54,6 +54,8 @@ ACME='{"addresses": {"api": {"to": "10.43.2.11", "open": [
   run systemd-analyze verify /etc/systemd/system/cim-public.service /etc/systemd/system/cim-public-path.service
   ! grep 'cim-public' <<< "$output" | grep -v 'sys-subsystem\|not found' || { echo "$output"; false; }
   grep -qF "BindsTo=sys-subsystem-net-devices-card.device $(systemd-escape --path --suffix=device "/sys/subsystem/net/devices/$LABBR")" /etc/systemd/system/cim-public-path.service
+  # and brings it back when the bridge is made again at once (seen on node2: WantedBy alone lost that start)
+  grep -qF "UpheldBy=sys-subsystem-net-devices-card.device $(systemd-escape --path --suffix=device "/sys/subsystem/net/devices/$LABBR")" /etc/systemd/system/cim-public-path.service
 }
 
 @test "the lab's network goes from nat to open: no libvirt rules, the bridge another; the lab is never open to the LAN, and has its way out" {

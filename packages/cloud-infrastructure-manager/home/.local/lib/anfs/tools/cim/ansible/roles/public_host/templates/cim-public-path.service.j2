@@ -23,4 +23,6 @@ ExecStop=-/usr/sbin/ip neigh del proxy {{ a }} dev {{ public_host_card }}
 ExecStop=-/usr/sbin/ip route del {{ public_block }} dev {{ public_host_bridge }}
 
 [Install]
+# held up, not wanted alone: libvirt has the bridge back while this still stops, and a start asked for then is lost
 WantedBy={{ public_host_card | public_host_unit }} {{ public_host_bridge | public_host_unit }}
+UpheldBy={{ public_host_card | public_host_unit }} {{ public_host_bridge | public_host_unit }}
