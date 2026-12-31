@@ -6,7 +6,7 @@ command of cim's, `cim cluster offer`: nothing else of cim's is read.
 
     ctm create lab/acme --site lab --ssh-key ~/.ssh/id_ed25519.pub
     ctm image list --site lab
-    ctm instance create acme web1 --image debian-13 --cores 1 --memory 512M --disk 10G
+    ctm instance create acme web1 --image debian-13 --cores 1 --memory 512M --disk 10G --tenant-keys
     ctm plan acme        # the quota, the site's offer, OpenTofu's plan, its id; changes nothing
     ctm apply acme       # the same plan, a question, then that plan
     ctm instance list acme; ctm instance show acme web1
@@ -30,7 +30,7 @@ name: acme
 number: 1                  # 1 to 254: its own for good, the same at every site
 sites: [lab]
 quota: {instances: 2, cores: 2, memory: 1G, disk: 20G}   # at each of its sites
-ssh_keys: ["ssh-ed25519 AAAA... op"]
+ssh_keys: ["ssh-ed25519 AAAA... op"]   # optional: for the instances that take them
 ```
 
 ```yaml
@@ -51,10 +51,15 @@ resolvers than `ANFS_CTM_DNS`'s (public ones: a tenant does not reach the site's
 
 `ctm instance create` writes an instance into the site's file and nothing in the cluster. Its
 comments and other entries stay; blank lines may go. What `ctm validate` refuses, the quota
-included, is refused, and nothing is written. `--ssh-public-key` gives it one key of its own beside
-the tenant's (`ssh_public_key` in the file, in `list` and in `show`). It is for a new instance:
-written, changed or taken out by hand later, the next apply cuts its power and starts it, its
-cloud-init drive made again, and a key taken out stays inside.
+included, is refused, and nothing is written. Who logs in is said there, one way at least:
+`--ssh-public-key`, a key of its own; `--tenant-keys`, the keys in `tenant.yml`; or a login at its
+console. The file has it as `ssh_public_key` and `tenant_keys` (not said, as in files of before
+0.6.0: true), and so have `list` and `show`.
+
+**Keys are put in as an instance is made, and that is all ctm does with them.** Changed later, the
+instance's or the tenant's, they are for the next one made: no plan has them, nothing restarts. On one
+that runs, change them inside, in `~/.ssh/authorized_keys`. One made again from another image is new,
+and gets today's.
 
 `ctm instance list` has a status for each: `running` or `stopped`, asked of Proxmox then with
 ctm's token; `pending`, in the file and not made (or not there any more); `unknown`, when the
@@ -67,11 +72,8 @@ name is not given to a new one before that.
 
 `ctm update` changes the quota and the keys in the files. A quota below what they use is refused.
 With `--site` it is that site's own quota, written whole; to go back to `tenant.yml`'s, take the
-site's out by hand. The keys given are all there are to be. A quota waits for no apply. New keys
-reach instances that exist with the next one: the provider makes their cloud-init drive again,
-**cuts their power** (it asks nothing of a guest without an agent) and starts them; a stopped one
-stays so. No disk is lost. Inside, it is cloud-init's: it takes the drive for a new instance's, so
-it adds the new keys and makes new host keys, and it takes no old key out: do that inside.
+site's out by hand. The keys given are all there are to be (`--no-keys`: none, refused while an
+instance has no other way in), for the instances made from then on. Neither waits for an apply.
 
 ## Cores, memory, a larger disk
 
@@ -136,7 +138,7 @@ It asks for a login, and an instance has no password unless it was made with one
 
     openssl passwd -6 | ctm instance create acme web1 ... --console-user rob --console-password-hash -
 
-`rob` takes the place of the image's own user (`debian`): the tenant's ssh keys go to `rob`. ssh takes no
+`rob` takes the place of the image's own user (`debian`): the instance's ssh keys go to `rob`. ssh takes no
 password, as without it. ctm sees the hash alone, sha512-crypt's (`$6$`), which Proxmox passes on
 as it is; `root` is refused. In the site's file:
 
@@ -259,7 +261,7 @@ kinds register does not read with it, and then `-h` and `validate` end without a
 
 Only a cluster proves the rest: the provider with the real token, an instance's live status, that an
 image reacts to its power button, that a disk grows under a running guest and its filesystem at its
-next start, what cloud-init does with new keys and
+next start, what cloud-init does with an instance's keys and
 with a console's user, the console itself (Proxmox's websocket, and a second one on the same VM), the
 door under the host's systemd, and tenants kept apart (`ctm help
 isolation`: ctm's token cannot run anything inside a guest, so those drills are by hand).

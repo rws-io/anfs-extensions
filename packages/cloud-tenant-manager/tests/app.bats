@@ -8,7 +8,7 @@ teardown() { ctm_teardown; }
 
 FOUR='{instances: 4, cores: 4, memory: 4G, disk: 40G}'
 new() { run --separate-stderr "$CTM" instance create "$@"; echo "$output$stderr"; }
-sized=(--image debian-13 --cores 1 --memory 512M --disk 10G)
+sized=(--image debian-13 --cores 1 --memory 512M --disk 10G --tenant-keys)
 # the field and the code of a refusal
 refused() { [ "$status" -eq "$1" ]; [ "$(yq -p=json -oy '.field + " " + .code' <<< "${stderr_lines[-1]}")" = "$2" ]; }
 
@@ -39,11 +39,11 @@ Y
   [ "$(jl .result.name) $(jl .result.status) $(jl .result.tenant) $(jl .result.site)" = "web2 pending lab/acme lab" ]
   cat "$F"
   [ "$(stat -c %a "$F")" = 644 ]
-  [ "$(yq '.instances.web2 | @json' "$F")" = '{"image":"debian-13","cores":1,"memory":"512M","disk":"10G"}' ]
+  [ "$(yq '.instances.web2 | @json' "$F")" = '{"image":"debian-13","cores":1,"memory":"512M","disk":"10G","tenant_keys":true}' ]
   # every line that was there but the blank ones, in its order; one more
   [ "$(diff -B "$T/was" "$F" | grep -c '^<')" = 0 ]
   [ "$(diff -B "$T/was" "$F" | grep -c '^>')" = 1 ]
-  grep -qx '  web2: {image: debian-13, cores: 1, memory: 512M, disk: 10G}' "$F"
+  grep -qx '  web2: {image: debian-13, cores: 1, memory: 512M, disk: 10G, tenant_keys: true}' "$F"
   run "$CTM" validate acme
   [ "$status" -eq 0 ]
   # the file ctm create writes
@@ -63,14 +63,14 @@ Y
   new acme Web "${sized[@]}" --json; refused 64 "name invalid"
   new acme $'a\nb' "${sized[@]}" --json; refused 64 "name invalid"
   new acme b --cores 1 --memory 512M --disk 10G --json; refused 64 "image required"
-  new acme b "${sized[@]:0:4}" --memory 512 --disk 10G --json; refused 64 "memory invalid"
+  new acme b "${sized[@]:0:4}" --tenant-keys --memory 512 --disk 10G --json; refused 64 "memory invalid"
   [[ "$stderr" == *"write 512M or 2G"* ]]
-  new acme b "${sized[@]:0:4}" --memory 128M --disk 10G --json; refused 64 "memory invalid"
-  new acme b "${sized[@]:0:6}" --disk 1G --json; refused 64 "disk invalid"
-  new acme b --image debian-13 --cores 1.5 --memory 512M --disk 10G --json; refused 64 "cores invalid"
-  new acme b --image 'x, cores: 9' --cores 1 --memory 512M --disk 10G --json; refused 64 "image invalid"
+  new acme b "${sized[@]:0:4}" --tenant-keys --memory 128M --disk 10G --json; refused 64 "memory invalid"
+  new acme b "${sized[@]:0:6}" --tenant-keys --disk 1G --json; refused 64 "disk invalid"
+  new acme b --image debian-13 --cores 1.5 --memory 512M --disk 10G --tenant-keys --json; refused 64 "cores invalid"
+  new acme b --image 'x, cores: 9' --cores 1 --memory 512M --disk 10G --tenant-keys --json; refused 64 "image invalid"
   # over the quota, with its numbers
-  new acme b --image debian-13 --cores 2 --memory 1G --disk 10G --json; refused 64 "cores invalid"
+  new acme b --image debian-13 --cores 2 --memory 1G --disk 10G --tenant-keys --json; refused 64 "cores invalid"
   [[ "$stderr" == *"cores: 3 asked for by 2 instances, the quota is 2; "*"memory: 1536M"* ]]
   # one too many is no field's fault
   tenant acme 1 '{web1: {image: debian-13, cores: 1, memory: 256M, disk: 5G}}' '{instances: 1, cores: 4, memory: 4G, disk: 40G}'
@@ -119,10 +119,10 @@ Y
   # never applied: the cluster is not asked
   [ ! -s "$T/calls" ]
   "$CTM" apply acme -y
-  is '.[0] | @json' '{"name":"web1","status":"running","state":"running","site":"lab","address":"10.43.1.11","image":"debian-13","vmid":4300101,"node":"pve3","cores":1,"memory":"512M","disk":"10G","console_user":null,"ssh_public_key":null}'
+  is '.[0] | @json' '{"name":"web1","status":"running","state":"running","site":"lab","address":"10.43.1.11","image":"debian-13","vmid":4300101,"node":"pve3","cores":1,"memory":"512M","disk":"10G","console_user":null,"ssh_public_key":null,"tenant_keys":true}'
   pve_set '.vms["4300101"].status = "stopped" | .vms["4300101"].node = "pve1"'
   is '.[0] | .status + " " + .node' "stopped pve1"
-  "$CTM" instance create acme web2 --image debian-13 --cores 1 --memory 512M --disk 10G
+  "$CTM" instance create acme web2 --image debian-13 --cores 1 --memory 512M --disk 10G --tenant-keys
   is '[.[] | .name + " " + .status] | join(",")' "web1 stopped,web2 pending"
   is '.[1].address' null
   run "$CTM" instance list acme
@@ -221,7 +221,7 @@ Y
     [ ! -e "$S/tfplan" ]; [ ! -e "$S/record" ]
     cp "$T/file" "$F"; cp "$T/offered" "$FAKE_OFFER"
   }
-  "$CTM" instance create acme web2 --image debian-13 --cores 1 --memory 512M --disk 10G; stale "an instance more"
+  "$CTM" instance create acme web2 --image debian-13 --cores 1 --memory 512M --disk 10G --tenant-keys; stale "an instance more"
   sed -i 's/cores: 1/cores: 9/' "$F"; stale "over the quota since"
   echo "# a word" >> "$F"; stale "a comment"
   offer '.images.images += [{"name": "debian-13-20270101", "volid": "nas-images:import/debian-13-20270101.qcow2"}]'; stale "a newer image"
@@ -349,19 +349,21 @@ Y
 @test "update: the keys are all of them; what is not a public one is refused, never quoted" {
   local d="$ANFS_CTM_TENANTS_DIR/lab/acme" a="ssh-ed25519 AAAAone op" b="ssh-ed25519 AAAAtwo app@x" c="ssh-rsa AAAAthree"
   "$CTM" create lab/acme --site lab
-  # the first one, which a tenant without is refused for
+  # a tenant without is fine, and so is its first
+  run "$CTM" validate acme; [ "$status" -eq 0 ]
   run "$CTM" update acme --ssh-public-key "$a" --json; echo "$output"
   [ "$status" -eq 0 ]
-  [[ "$output" == *'"apply":true'* && "$output" == *"cuts their power and starts them again"* ]]
+  [[ "$output" == *'"apply":false'* && "$output" == *"those that exist keep the keys they were made with"* ]]
   run "$CTM" validate acme; [ "$status" -eq 0 ]
-  "$CTM" -q apply acme -y
   sed -i 's/one op$/one op # mine/' "$d/tenant.yml"; cat "$d/tenant.yml"
+  "$CTM" -q apply acme -y
   "$CTM" update acme --ssh-public-key "$b" --ssh-public-key "$a" --ssh-public-key "$b"
   cat "$d/tenant.yml"
   grep -q 'one op # mine' "$d/tenant.yml"
   [ "$(yq -o=json -I=0 .ssh_keys "$d/tenant.yml")" = "[\"$a\",\"$b\"]" ]
   grep -q '# Public keys: who logs in' "$d/tenant.yml"; grep -q '# its own for good' "$d/tenant.yml"
-  run "$CTM" list; [[ "$output" == *changed* ]]
+  # no apply is waited for
+  run "$CTM" list; echo "$output"; [[ "$output" == *$'\t'ok$'\t'* ]]
   "$CTM" update acme --ssh-public-key "$c" --cores 3
   [ "$(yq -o=json -I=0 '[.ssh_keys, .quota.cores]' "$d/tenant.yml")" = "[[\"$c\"],3]" ]
   cp "$d/tenant.yml" "$T/was"
@@ -372,7 +374,19 @@ Y
     [[ "$output$stderr" != *PRIVATE* && "$output$stderr" != *SECRETLINE* && "$output$stderr" != *AAAA* ]]
   done
   run --separate-stderr "$CTM" update acme --site lab --ssh-public-key "$c" --json; refused 64 "ssh-public-key invalid"
+  run --separate-stderr "$CTM" update acme --no-keys --ssh-public-key "$c" --json; refused 64 "no_keys invalid"
   cmp "$d/tenant.yml" "$T/was"
+  # none, unless an instance would have no way in
+  "$CTM" instance create acme web1 "${sized[@]}"
+  run --separate-stderr "$CTM" update acme --no-keys --json; echo "$stderr"; refused 64 "no_keys invalid"
+  [[ "$stderr" == *"instances.web1.ssh_public_key: nobody could log in"* ]]
+  cmp "$d/tenant.yml" "$T/was"
+  "$CTM" -q instance remove acme web1
+  "$CTM" update acme --no-keys
+  [ "$(yq -o=json -I=0 .ssh_keys "$d/tenant.yml")" = "[]" ]
+  run "$CTM" validate acme; [ "$status" -eq 0 ]
+  "$CTM" update acme --ssh-public-key "$a"
+  [ "$(yq -o=json -I=0 .ssh_keys "$d/tenant.yml")" = "[\"$a\"]" ]
 }
 
 @test "update: files over their quota are put right by it; two at once lose nothing" {

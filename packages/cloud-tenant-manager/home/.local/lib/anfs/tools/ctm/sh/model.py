@@ -11,7 +11,7 @@ offer's>, numbers: {<instance>: nn} (as given before), dns: [..]}.
 
 The answer: {problems: [[file, rule, what]...], sums: [[what, used, quota]...], model: {..}}: sums at
 the site, model from build, both only with no problem. update takes {.., update: {site: <the one
-whose own quota it is, or "">, quota: {..}, keys: [..]}} and answers what update() says.
+whose own quota it is, or "">, quota: {..}, keys: [..], none: <no keys at all>}} and answers what update() says.
 
 THE NUMBERS, the same scheme at every site, so that nothing of two sites ever collides:
   site      the second octet of the site's range (10.43.0.0/16: 43)
@@ -69,6 +69,7 @@ class Files:
         # quota: the tenant's, which holds at each site by itself; own: that of a site which has one,
         # in its place there
         self.quota, self.own, self.instances, self.dns, self.used = {}, {}, {}, {}, {}
+        self.tenant_keys = True
         self.tenant()
         for site, doc in sorted(r["sites"].items()):
             self.site(site, doc)
@@ -125,10 +126,12 @@ class Files:
                 if s not in sites:
                     self.no(f"{s}.yml", "sites", f"{s} is not one of tenant.yml's sites ({', '.join(sites)})")
         self.quota = self.quotas(f, t.get("quota"))
-        keys = t.get("ssh_keys")
-        if not isinstance(keys, list) or not keys:
-            self.no(f, "ssh_keys", "ssh_keys: none: nobody could log in to an instance (a list of public keys)")
+        # none is fine: an instance has a key of its own, or a login at its console (site)
+        keys = t.get("ssh_keys") or []
+        if not isinstance(keys, list):
+            self.no(f, "ssh_keys", "ssh_keys: not a list of public keys")
         else:
+            self.tenant_keys = bool(keys)
             for k in keys:
                 if not isinstance(k, str) or not KEY.match(k):
                     # never quoted: a private key pasted here must not be printed
@@ -183,7 +186,7 @@ class Files:
             if not isinstance(i, dict):
                 self.no(f, "instances", f"{where}: a map: {{image: debian-13, cores: 1, memory: 512M, disk: 10G}}")
                 continue
-            self.keys(f, where + ".", i, ("image", "cores", "memory", "disk", "state", "ssh_public_key", "console"))
+            self.keys(f, where + ".", i, ("image", "cores", "memory", "disk", "state", "tenant_keys", "ssh_public_key", "console"))
             if i.get("state", "running") not in ("running", "stopped"):
                 self.no(f, "instances", f"{where}.state: {json.dumps(i['state'])} is not running or stopped (not said: running)")
             if not isinstance(i.get("image"), str) or not i["image"]:
@@ -192,13 +195,20 @@ class Files:
             if key is not None and not (isinstance(key, str) and KEY.fullmatch(key)):
                 # never quoted, as the tenant's
                 self.no(f, "instances", f"{where}.ssh_public_key: that is not a public key on one line")
+            # not said: they are used, as in the files of before 0.6.0
+            shared = i.get("tenant_keys", True)
+            if not isinstance(shared, bool):
+                self.no(f, "instances", f"{where}.tenant_keys: {json.dumps(shared)} is not true or false (not said: true)")
+            elif not key and not i.get("console") and not (shared and self.tenant_keys):
+                self.no(f, "instances", f"{where}.ssh_public_key: nobody could log in: a key of its own, tenant_keys: true "
+                        "with ssh_keys in tenant.yml, or a console login")
             self.instances[site][name] = {
                 "image": i.get("image"),
                 "cores": self.number(f, f"{where}.cores", "cores", i.get("cores")),
                 "memory": self.number(f, f"{where}.memory", "memory", i.get("memory"), MIN_MEMORY),
                 "disk": self.number(f, f"{where}.disk", "disk", i.get("disk"), MIN_DISK),
                 "running": i.get("state", "running") == "running",
-                "key": key,
+                "key": key, "tenant_keys": shared,
                 "console": self.console(f, f"{where}.console", i.get("console")),
             }
 
@@ -302,6 +312,8 @@ def build(r, files):
             "address": f"{subnet.network_address + FIRST_HOST + nn}/24",
             "mac": ":".join(["02"] + [mac[j:j + 2] for j in range(0, 10, 2)]).upper(),
         }
+        if not i["tenant_keys"]:
+            made[name]["tenant_keys"] = False
         if i["key"]:
             made[name]["ssh_public_key"] = i["key"]
         if i["console"]:
@@ -316,7 +328,7 @@ def build(r, files):
         "zone": o["zone"]["id"], "vnet": vnet, "vni": vni, "cidr": str(subnet), "gateway": gateway,
         "mtu": o["mtu"]["bytes"], "dns": files.dns.get(site) or r["dns"],
         "cpu": o["cpu"]["type"], "datastore": o["storage"]["id"],
-        "ssh_keys": r["tenant"]["ssh_keys"], "instances": made,
+        "ssh_keys": r["tenant"].get("ssh_keys") or [], "instances": made,
         # apart from the rest, so that OpenTofu is told they are secret (sh/tofu.sh)
         "console": hashes, "numbers": {**had, **given},
         "quota": files.at(site),
@@ -329,7 +341,8 @@ def update(r):
     then, over is what the change asks too little for, [what, why]; problems is what stops it; left,
     what was wrong before and is another matter. want is the changed file, whole."""
     u, before = r.pop("update"), Files(r).problems
-    site, quota, keys = u["site"], u["quota"], list(dict.fromkeys(u["keys"]))
+    # keys: all there are to be; none: that there are to be none
+    site, quota, keys, none = u["site"], u["quota"], list(dict.fromkeys(u["keys"])), bool(u.get("none"))
     tenant = r["tenant"] if isinstance(r["tenant"], dict) else {}
     doc = (r["sites"][site] or {}) if site else tenant
     had = doc.get("quota") if isinstance(doc.get("quota"), dict) else {}
@@ -342,7 +355,7 @@ def update(r):
         if site and not had and not changed:
             changed = [f"quota at {site}: its own, as tenant.yml's is now"]
     old = doc.get("ssh_keys") or []
-    if keys:
+    if keys or none:
         # those that stay in their places, then the new
         want["ssh_keys"] = [k for k in old if k in keys] + [k for k in keys if k not in old]
         if want["ssh_keys"] != old:
@@ -353,12 +366,14 @@ def update(r):
         m = re.match(r"over the quota at ([^:]+): ([a-z]+): ", p[2])
         if m and m[2] in quota and (m[1] == site if site else m[1] not in files.own):
             over.append([m[2], p[2]])
+        elif none and p not in before and ".ssh_public_key: nobody could log in" in p[2]:
+            over.append(["no_keys", p[2]])
         elif p in before and p[1] in ("quota", "ssh_keys"):
             left.append(p[2])
         else:
             stop.append(p)
     return {"problems": stop, "over": over, "left": left, "want": want, "changed": changed,
-            "keyed": bool(keys) and want["ssh_keys"] != old, "keys": len(old if not keys else want["ssh_keys"]) if not site
+            "keyed": bool(keys or none) and want["ssh_keys"] != old, "keys": len(want.get("ssh_keys") or []) if not site
             else len(tenant.get("ssh_keys") or []), "quota": want.get("quota") or now,
             "own": sorted(files.own) if quota and not site else []}
 

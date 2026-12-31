@@ -36,6 +36,11 @@ variables {
         image   = "nas-images:import/debian-13-20261217.qcow2", image_name = "debian-13"
         address = "10.43.1.13/24", mac = "02:00:00:00:00:03", ssh_public_key = "ssh-ed25519 AAAAOWN app"
       }
+      web4 = {
+        vm_id   = 4300104, vm_name = "web4.acme", node = "pve1", cores = 1, memory = 512, disk = 10
+        image   = "nas-images:import/debian-13-20261217.qcow2", image_name = "debian-13"
+        address = "10.43.1.14/24", mac = "02:00:00:00:00:04", ssh_public_key = "ssh-ed25519 AAAAOWN app", tenant_keys = false
+      }
     }
   }
 }
@@ -98,6 +103,10 @@ run "tenant" {
   assert {
     condition     = proxmox_virtual_environment_vm.instance["web3"].initialization[0].user_account[0].keys == tolist(concat(var.tenant.ssh_keys, ["ssh-ed25519 AAAAOWN app"]))
     error_message = "a key of its own comes after the tenant's"
+  }
+  assert {
+    condition     = proxmox_virtual_environment_vm.instance["web4"].initialization[0].user_account[0].keys == tolist(["ssh-ed25519 AAAAOWN app"])
+    error_message = "one that does without the tenant's keys has its own alone"
   }
 }
 

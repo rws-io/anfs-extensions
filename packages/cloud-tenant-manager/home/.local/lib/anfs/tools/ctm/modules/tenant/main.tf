@@ -133,10 +133,10 @@ resource "proxmox_virtual_environment_vm" "instance" {
 
     # The keys alone: they go to the image's own user, and no password is made. One with a login at
     # its console has that user in the image's place, keys and all, and its password's hash
-    # (Proxmox takes a $6$ one as it is). Its sshd takes no password either way. A key of its own
-    # comes after the tenant's; without one the list is the tenant's, untouched
+    # (Proxmox takes a $6$ one as it is). Its sshd takes no password either way. The tenant's
+    # keys are there unless it does without, and then its own: for its first boot alone (lifecycle)
     user_account {
-      keys     = each.value.ssh_public_key == null ? local.t.ssh_keys : concat(local.t.ssh_keys, [for k in [each.value.ssh_public_key] : k if !contains(local.t.ssh_keys, k)])
+      keys     = distinct(concat(each.value.tenant_keys ? local.t.ssh_keys : [], each.value.ssh_public_key == null ? [] : [each.value.ssh_public_key]))
       username = each.value.console_user
       password = each.value.console_user == null ? null : var.console[each.key]
     }
@@ -144,8 +144,9 @@ resource "proxmox_virtual_environment_vm" "instance" {
 
   lifecycle {
     replace_triggered_by = [terraform_data.image[each.key]]
-    # Where it runs is HA's to say after a failover; which file its image was, its past
-    ignore_changes = [node_name, disk[0].import_from]
+    # Where it runs is HA's to say after a failover; which file its image was, its past. Its keys were
+    # put in at its first boot: others on the drive would cut its power, and take none out inside
+    ignore_changes = [node_name, disk[0].import_from, initialization[0].user_account[0].keys]
   }
 
   depends_on = [proxmox_sdn_applier.this]

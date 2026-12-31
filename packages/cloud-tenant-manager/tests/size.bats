@@ -11,7 +11,7 @@ teardown() {
 }
 
 FOUR='{instances: 4, cores: 4, memory: 4G, disk: 40G}'
-sized=(--image debian-13 --cores 1 --memory 512M --disk 10G)
+sized=(--image debian-13 --cores 1 --memory 512M --disk 10G --tenant-keys)
 KEY='ssh-ed25519 AAAAOWN app@web: 1, #2'
 # how a private one begins; there is none here
 PEM='-----BEGIN OPENSSH PRIVATE KEY-----'
@@ -179,6 +179,29 @@ Y
   [ "$(web1 web2 | K="$KEY" yq -p=json '.ssh_public_key == strenv(K)')" = true ]
   "$CTM" -q instance remove acme web2
   go instance show acme web2 --json; [ "$(yq -p=json '.state + " " + .ssh_public_key' <<< "$output")" = "removed $KEY" ]
+}
+
+@test "ssh key: its own alone unless the tenant's are asked for; one way in at least" {
+  tenant acme 1 '{}' "$FOUR"
+  local bare=("${sized[@]:0:8}")
+  cp "$F" "$T/was"
+  go instance create acme web1 "${bare[@]}" --json; refused 64 "ssh_public_key required"
+  cmp "$F" "$T/was"
+  go instance create acme web1 "${bare[@]}" --ssh-public-key "$KEY"; [ "$status" -eq 0 ]
+  go instance create acme web2 "${bare[@]}" --tenant-keys; [ "$status" -eq 0 ]
+  go instance list acme --json
+  [ "$(yq -p=json -o=json -I=0 '[.[] | .tenant_keys]' <<< "$output")" = "[false,true]" ]
+  go plan acme; [ "$status" -eq 0 ]
+  [ "$(yq -p=json -o=json -I=0 '.tenant.instances | [.web1.tenant_keys, .web2 | has("tenant_keys")]' "$XDG_CACHE_HOME/anfs/tools/ctm/sites/lab/lab/acme/tenant.auto.tfvars.json")" = "[false,false]" ]
+  # a tenant with no key: the tenant's are none's
+  yq -i '.ssh_keys = []' "$ANFS_CTM_TENANTS_DIR/lab/acme/tenant.yml"
+  go validate acme; [ "$status" -eq 1 ]
+  [[ "$output" == *"web2.ssh_public_key: nobody could log in"* && "$output" != *"web1.ssh_public_key"* ]]
+  "$CTM" -q instance remove acme web2
+  go validate acme; [ "$status" -eq 0 ]
+  cp "$F" "$T/was"
+  go instance create acme web3 "${bare[@]}" --tenant-keys --json; [ "$status" -ne 0 ]
+  cmp "$F" "$T/was"
 }
 
 @test "ssh key: what is not a public one is refused, never quoted, by the command, the file and the door" {

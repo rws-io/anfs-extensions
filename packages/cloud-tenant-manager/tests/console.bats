@@ -79,7 +79,7 @@ nothing_left() { ! pgrep -f 'sh/terminal.py|instance attach'; }
 @test "console user: written with its hash, the file its owner's alone; shown without it" {
   tenant acme 1 '{}' "$FOUR"
   chmod 644 "$F"
-  go instance create acme web1 "${sized[@]}" --json; [ "$status" -eq 0 ]
+  go instance create acme web1 "${sized[@]}" --tenant-keys --json; [ "$status" -eq 0 ]
   [ "$(stat -c %a "$F")" = 644 ]
   go instance create acme web2 "${sized[@]}" --console-user rob --console-password-hash - --json <<< "$HASH"
   [ "$status" -eq 0 ]

@@ -50,11 +50,11 @@ code() { yq -p=json -oy '.error.code' <<< "${lines[${1:-0}]}"; }
   [ "$(jl .result.image)" = debian-13 ]
   rpc ctm.image.list '{"site": "lab"}' read
   [ "$(jl '.result[1].latest')" = debian-13 ]
-  rpc ctm.instance.create '{"tenant": "acme", "name": "web2", "image": "debian-13", "cores": 9, "memory": "512M", "disk": "10G"}'
+  rpc ctm.instance.create '{"tenant": "acme", "name": "web2", "image": "debian-13", "cores": 9, "memory": "512M", "disk": "10G", "tenant_keys": true}'
   [ "$(fault)" = "cores invalid" ]
-  rpc ctm.instance.create '{"tenant": "acme", "name": "web2", "image": "debian-13", "cores": 1, "memory": "512M", "disk": "10G"}' read
+  rpc ctm.instance.create '{"tenant": "acme", "name": "web2", "image": "debian-13", "cores": 1, "memory": "512M", "disk": "10G", "tenant_keys": true}' read
   [ "$(jl .error.code)" = -32002 ]
-  rpc ctm.instance.create '{"tenant": "acme", "name": "web2", "image": "debian-13", "cores": 1, "memory": "512M", "disk": "10G"}'
+  rpc ctm.instance.create '{"tenant": "acme", "name": "web2", "image": "debian-13", "cores": 1, "memory": "512M", "disk": "10G", "tenant_keys": true}'
   [ "$(jl '.result[] | select(has("result")) | .result.name')" = web2 ]
   rpc ctm.tenant.plan '{"tenant": "acme"}'
   id="$(jl '.result[] | select(has("result")) | .result.plan')"
@@ -209,11 +209,13 @@ code() { yq -p=json -oy '.error.code' <<< "${lines[${1:-0}]}"; }
   [[ "$output" != *"$SECRET"* ]]
   [ ! -s "$T/asked" ]
   call ctm.tenant.update "{\"tenant\":\"acme\",\"cores\":4,\"memory\":\"2G\",\"ssh_public_key\":[\"$k\",\"ssh-ed25519 AAAAONE op\"]}"
-  [ "$(jl '.result[] | select(has("result")) | .result | (.cores | tostring) + " " + .memory + " " + (.ssh_keys | tostring) + " " + (.apply | tostring)')" = "4 2G 2 true" ]
+  [ "$(jl '.result[] | select(has("result")) | .result | (.cores | tostring) + " " + .memory + " " + (.ssh_keys | tostring) + " " + (.apply | tostring)')" = "4 2G 2 false" ]
   [ "$(yq -o=json -I=0 '[.quota.cores, .ssh_keys[0]]' "$F")" = "[4,\"$k\"]" ]
   call ctm.tenant.update '{"tenant":"acme","site":"lab","memory":"256M"}'
   [ "$(fault)" = "memory invalid" ]
   [[ "$output" == *"over the quota at lab"* ]]
+  call ctm.tenant.update "{\"tenant\":\"acme\",\"no_keys\":true,\"ssh_public_key\":[\"$k\"]}"
+  [ "$(fault)" = "no_keys invalid" ]
   call ctm.tenant.show '{"tenant":"acme"}'
   [ "$(jl '.result | (.own_quota | tag) + " " + (.ssh_keys | length | tostring)')" = "!!bool 2" ]
 }
@@ -222,7 +224,7 @@ code() { yq -p=json -oy '.error.code' <<< "${lines[${1:-0}]}"; }
   door
   call rpc.discover
   [ "$(jl '.result.methods | map(.name) | sort | join(" ")')" = "anfs.version.show ctm.image.list ctm.instance.attach ctm.instance.create ctm.instance.down ctm.instance.list ctm.instance.remove ctm.instance.restart ctm.instance.show ctm.instance.up ctm.instance.update ctm.tenant.apply ctm.tenant.create ctm.tenant.list ctm.tenant.plan ctm.tenant.show ctm.tenant.test ctm.tenant.update rpc.discover" ]
-  [ "$(jl '.result.methods[] | select(.name == "ctm.instance.create") | .params | map(.name) | map(select(. != "rpc_timeout")) | join(" ")')" = "site image cores memory disk ssh_public_key console_user console_password_hash yes tenant name streaming" ]
+  [ "$(jl '.result.methods[] | select(.name == "ctm.instance.create") | .params | map(.name) | map(select(. != "rpc_timeout")) | join(" ")')" = "site image cores memory disk ssh_public_key tenant_keys console_user console_password_hash yes tenant name streaming" ]
   [ "$(jl '.result.methods[] | select(.name == "ctm.instance.attach") | [(.params | map(.name + " " + .schema.type) | join(",")), .["x-anfs-grant"], .result.schema.properties.open.type] | join("; ")')" = "site string,cols integer,rows integer,tenant string,name string; terminal; boolean" ]
   [ "$(jl '.result.methods[] | select(.name == "ctm.instance.down") | .params[] | select(.name == "force") | .schema.type')" = boolean ]
   [ "$(jl '.result.methods[] | select(.name == "ctm.tenant.update") | .params[] | select(.name == "ssh_public_key") | .schema.anyOf[1].type')" = array ]

@@ -92,7 +92,7 @@ no_change() { go plan acme; [ "$status" -eq 0 ]; [[ "$output" == *"as its files 
   cmp "$F" "$T/was"
   go instance restart acme web2 --json; refused "name stopped"
   go instance up acme nope --json; refused "name unknown"
-  "$CTM" instance create acme web3 --image debian-13 --cores 1 --memory 256M --disk 5G || true
+  "$CTM" instance create acme web3 --image debian-13 --cores 1 --memory 256M --disk 5G --tenant-keys || true
   tenant acme 1 '{web1: {image: debian-13, cores: 1, memory: 256M, disk: 5G}, web2: {image: debian-13, cores: 1, memory: 256M, disk: 5G, state: off}}'
   go validate acme; [ "$status" -eq 1 ]; [[ "$output" == *'instances.web2.state: "off" is not running or stopped'* ]]
   tenant acme 1 '{web2: {image: debian-13, cores: 1, memory: 256M, disk: 5G, state: stopped}}'
@@ -158,7 +158,7 @@ no_change() { go plan acme; [ "$status" -eq 0 ]; [[ "$output" == *"as its files 
   tenant acme 1
   "$CTM" -q apply acme -y
   # one more to make, so that the apply waits in the middle
-  "$CTM" instance create acme web2 --image debian-13 --cores 1 --memory 256M --disk 5G
+  "$CTM" instance create acme web2 --image debian-13 --cores 1 --memory 256M --disk 5G --tenant-keys
   FAKE_TOFU_WAIT="$T/go" "$CTM" apply acme -y > /dev/null 2>&1 3>&- &
   local pid=$!
   until_ok test -e "$T/go.on"
@@ -207,7 +207,7 @@ Y
   go show acme --json
   [ "$(yq -p=json -oy '.instances[] | select(.name == "db1") | .state' <<< "$output")" = removed ]
   go instance remove acme db1 --json; refused "name removed"
-  go instance create acme db1 --image debian-13 --cores 1 --memory 512M --disk 5G --json
+  go instance create acme db1 --image debian-13 --cores 1 --memory 512M --disk 5G --tenant-keys --json
   [ "$status" -eq 73 ]; [[ "$stderr" == *"still there: ctm apply destroys it first"* ]]
   go plan acme
   [[ "$output" == *"instance db1"*remove*"its disk goes with it"* ]]
@@ -222,7 +222,7 @@ Y
   cat "$F"
   grep -qx 'instances: {}' "$F"; grep -qx '  # the first' "$F"; grep -qx '# the end' "$F"
   "$CTM" -q apply acme -y
-  "$CTM" instance create acme web1 --image debian-13 --cores 1 --memory 512M --disk 10G
+  "$CTM" instance create acme web1 --image debian-13 --cores 1 --memory 512M --disk 10G --tenant-keys
   cat "$F"
   grep -q '# the end' "$F"; grep -q '# after the second' "$F"
 }

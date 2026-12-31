@@ -22,10 +22,9 @@ teardown() { ctm_teardown; }
   run "$CTM" plan acme
   [ "$status" -eq 0 ]
   [[ "$output" == *"pool"*create*"ctm/acme"* ]]
-  # beta has no key: nobody could log in
+  # beta has no key, and may: its instances say who logs in
   run "$CTM" plan beta
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"ssh_keys: none"* ]]
+  [ "$status" -eq 0 ]
 }
 
 @test "create: refuses a name in use, a private key (never quoted), a number used before" {
@@ -97,7 +96,7 @@ teardown() { ctm_teardown; }
 @test "quota: the site's own is what an instance is made and tested against" {
   tenant acme 1
   yq -i '.quota = {"instances": 1, "cores": 1, "memory": "512M", "disk": "10G"}' "$ANFS_CTM_TENANTS_DIR/lab/acme/lab.yml"
-  run "$CTM" instance create acme web2 --image debian-13 --cores 1 --memory 256M --disk 5G
+  run "$CTM" instance create acme web2 --image debian-13 --cores 1 --memory 256M --disk 5G --tenant-keys
   [ "$status" -ne 0 ]
   [[ "$output" == *"over the quota at lab: "*"the quota is 1"* ]]
   "$CTM" apply acme -y

@@ -91,7 +91,7 @@ teardown() { ctm_teardown; }
   [ "$(pve '.vnets | keys | join(" ")')" = "t430011 t430021" ]
 }
 
-@test "provider: one shut down stays so through an apply; a new key cuts a running one's power, no disk lost" {
+@test "provider: one shut down stays so through an apply; a new key touches none there is" {
   tenant acme 1 '{web1: {image: debian-13, cores: 1, memory: 512M, disk: 5G}, web2: {image: debian-13, cores: 1, memory: 256M, disk: 5G, state: stopped}}'
   "$CTM" -q apply acme -y
   # made and not started, nor with its node
@@ -113,18 +113,27 @@ teardown() { ctm_teardown; }
   [ "$(pve '.vms["4300101"] | .status + " " + (.did | join(" "))')" = "stopped stop" ]
   "$CTM" -q instance up acme web1
   pve_set 'del(.vms[].did)'
-  # the keys
+  # the keys: for those made from now on
   yq -i '.ssh_keys = ["ssh-ed25519 AAAANEW op"]' "$ANFS_CTM_TENANTS_DIR/lab/acme/tenant.yml"
+  run "$CTM" plan acme
+  echo "$output"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"no change"* ]]
+  "$CTM" -q update acme --instances 4 --cores 8
+  "$CTM" -q instance create acme web3 --image debian-13 --cores 1 --memory 256M --disk 5G --tenant-keys
   run "$CTM" apply acme -y
   echo "$output"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"instance web1"*update*"keys: it restarts"* ]]
-  [[ "$output" == *"instance web2"*update*"keys"* && "$output" != *remove* ]]
-  pve '.vms'
-  [ "$(pve '.vms["4300101"].did | join(" ")')" = "cloudinit stop start" ]
-  [ "$(pve '.vms["4300102"] | .status + " " + (.did | join(" "))')" = "stopped cloudinit" ]
-  [[ "$(pve '.vms["4300101"].config.sshkeys')" == *AAAANEW* ]]
+  [[ "$output" != *"instance web1"* && "$output" != *"instance web2"* ]]
+  [ "$(pve '[.vms["4300101"], .vms["4300102"]] | map(has("did")) | join(" ")')" = "false false" ]
+  [[ "$(pve '.vms["4300101"].config.sshkeys')" != *AAAANEW* && "$(pve '.vms["4300103"].config.sshkeys')" == *AAAANEW* ]]
   run ! grep ' 40[13]$' "$T/calls"
+  # made again from another image, it is a new one: today's keys
+  sed -i 's/web1: {image: debian-13,/web1: {image: debian-13-20261101,/' "$ANFS_CTM_TENANTS_DIR/lab/acme/lab.yml"
+  "$CTM" -q apply acme -y
+  [[ "$(pve '.vms["4300101"].config.sshkeys')" == *AAAANEW* ]]
+  # the provider's own look for the one it removed, as in a destroy (above)
+  [ "$(grep ' 40[13]$' "$T/calls")" = "GET /nodes/pve3/qemu/4300101/status/current 403" ]
   no_secret
 }
 
@@ -133,7 +142,7 @@ teardown() { ctm_teardown; }
   tenant acme 1 '{web1: {image: debian-13, cores: 1, memory: 256M, disk: 5G}}'
   "$CTM" -q apply acme -y
   run "$CTM" plan acme; [[ "$output" == *"no change"* ]]
-  "$CTM" instance create acme web2 --image debian-13 --cores 1 --memory 256M --disk 5G --console-user rob --console-password-hash "$h"
+  "$CTM" instance create acme web2 --image debian-13 --cores 1 --memory 256M --disk 5G --tenant-keys --console-user rob --console-password-hash "$h"
   run "$CTM" plan acme
   echo "$output"
   [[ "$output" == *"1 to change"* && "$output" != *"instance web1"* && "$output" != *"$h"* ]]
@@ -150,10 +159,16 @@ teardown() { ctm_teardown; }
   echo "$output"
   [[ "$output" == *"no change"* ]]
   run "$CTM" test acme; [ "$status" -eq 0 ]
-  # a new key makes the drive again, the login with it
+  # a new key changes nothing of it, its login neither
   yq -i '.ssh_keys = ["ssh-ed25519 AAAANEW op"]' "$ANFS_CTM_TENANTS_DIR/lab/acme/tenant.yml"
   "$CTM" -q apply acme -y
   [ "$(H="$h" pve '.vms["4300102"].config | .ciuser + " " + (.cipassword == strenv(H) | tostring)')" = "rob true" ]
+  run "$CTM" plan acme; [[ "$output" == *"no change"* ]]
+  # its console alone, no key at all
+  "$CTM" -q update acme --instances 3 --cores 3
+  "$CTM" -q instance create acme web3 --image debian-13 --cores 1 --memory 256M --disk 5G --console-user rob --console-password-hash "$h"
+  "$CTM" -q apply acme -y
+  [ "$(pve '.vms["4300103"].config | .ciuser + " " + (.sshkeys // "none")')" = "rob none" ]
   run "$CTM" plan acme; [[ "$output" == *"no change"* ]]
   # in nothing others read, and in no log
   [ -z "$(find "$HOME" -type f -perm /077 -exec grep -lF -- "$h" {} +)" ]
@@ -196,7 +211,7 @@ did() { pve ".vms[\"430010$1\"] | .status + \" \" + ((.did // []) | join(\" \"))
   [[ "$output" == *"no change"* ]]
   cmp "$FAKE_PVE_STATE" "$T/was"
   "$CTM" -q update acme --cores 8
-  "$CTM" -q instance create acme app1 --image debian-13 --cores 1 --memory 256M --disk 5G --ssh-public-key "ssh-ed25519 AAAAOWN app"
+  "$CTM" -q instance create acme app1 --image debian-13 --cores 1 --memory 256M --disk 5G --tenant-keys --ssh-public-key "ssh-ed25519 AAAAOWN app"
   run "$CTM" apply acme -y
   echo "$output"
   [ "$status" -eq 0 ]
@@ -204,11 +219,16 @@ did() { pve ".vms[\"430010$1\"] | .status + \" \" + ((.did // []) | join(\" \"))
   [ "$(pve '.vms["4300104"].config.sshkeys')" = "$(pve '.vms["4300101"].config.sshkeys')%0Assh-ed25519%20AAAAOWN%20app" ]
   run "$CTM" plan acme; [[ "$output" == *"no change"* ]]
   [ "$(did 1); $(did 2); $(did 3)" = "running ; stopped ; running " ]
-  # by hand, later: said before it is done
+  # its own alone
+  "$CTM" -q update acme --instances 5
+  "$CTM" -q instance create acme app2 --image debian-13 --cores 1 --memory 256M --disk 5G --ssh-public-key "ssh-ed25519 AAAAOWN app"
+  "$CTM" -q apply acme -y
+  [ "$(pve '.vms["4300105"].config.sshkeys')" = "ssh-ed25519%20AAAAOWN%20app" ]
+  # by hand, later: nothing is done to it
   yq -i 'del(.instances.app1.ssh_public_key)' "$ANFS_CTM_TENANTS_DIR/lab/acme/lab.yml"
   run "$CTM" plan acme
   echo "$output"
-  [[ "$output" == *"instance app1"*update*"keys: it restarts"* && "$output" == *"1 to change"* ]]
+  [[ "$output" == *"no change"* ]]
 }
 
 @test "provider: cores, memory, a larger disk change in place: the power cut for the first two alone, deaf or not; the others left alone" {
