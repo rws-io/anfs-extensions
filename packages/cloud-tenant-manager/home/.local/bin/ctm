@@ -267,6 +267,8 @@ cli_standard
 cli_help_epilogue() { echo "The files: ctm help files. Settings: ctm config ls."; }
 cli_topic files "A tenant's two files, and the numbers ctm gives"
 cli_topic door "How a program asks ctm, and what it may ask"
+cli_topic public "Public addresses and security groups: what each does, and when"
+cli_topic public-door "Their methods on the door: params, results, failures"
 cli_topic isolation "The drills that prove tenants apart, from inside an instance"
 
 topic_files() {
@@ -338,6 +340,9 @@ refuses every other, with nothing run:
   ctm.tenant.list, show, create, update, plan, apply, test
   ctm.instance.list, show, create, update, remove, down, up, restart
   ctm.instance.attach                a stream, below
+  ctm.public_address.list, create, connect, disconnect, remove
+  ctm.public_address_pool.list
+  ctm.security_group.list, create, update, remove
   ctm.image.list
   rpc.discover, anfs.version.show    what a client asks first; ctm's part alone
                                      (discover takes method: one of these)
@@ -385,6 +390,9 @@ unknown (no such instance), stopped (restart: it does not run), unresponsive
 unconfirmed (what came of it is not known) and unwritten (done, and the file
 not written).
 
+Public addresses and security groups (ctm help public) are done at once, with no
+plan, no apply and nothing restarted; ctm help public-door has their methods.
+
 An apply goes on when its caller goes away: ctm.tenant.show then says
 applying, and at its end ok or failed.
 
@@ -405,6 +413,110 @@ at a terminal. It ends when either side closes, and after 15 minutes with nothin
 open at once (-32003). Its failures have field name and code stopped, pending,
 unknown or removed. anfs's log has which, for which process, and how long; never what
 was typed or shown.
+TOPIC
+}
+
+topic_public_door() {
+  cat <<'TOPIC'
+Public addresses and security groups on ctm's door (ctm help door). tenant is
+<env>/<tenant>, or its name; site is needed when the tenant is at more than one.
+Each method that changes something acts at once and answers when it is so: no plan,
+no apply, no restart. Ask for these with a time limit of two minutes.
+
+THE POOLS
+
+  ctm.public_address_pool.list {site}
+      [{pool, total, free}]        pool: dynamic, static; [] at a site with none.
+                                   A block that is not split is one pool, any
+
+STATIC ADDRESSES: the tenant's until it gives them back
+
+  ctm.public_address.list {tenant}
+      [{name, address, kind, instance, status, site}]
+      Every public address of the tenant's. kind static: name is its name. kind
+      dynamic: its instance's own, name is "". status: attached; held (static, on
+      no instance); pending (its instance is not made yet: ctm apply)
+  ctm.public_address.create {tenant, name, site}
+      {tenant, site, name, address, instance: "", status: "held"}
+      Fails: name invalid (not a name; or over the quota, the message begins "over
+      the quota at"), taken, exhausted (no static address is free); site
+      unavailable (it has no public addresses)
+  ctm.public_address.connect {tenant, name, instance, site}
+      {tenant, site, name, address, instance, was, dynamic, changed, made}
+      The instance answers on it from then on, and its dynamic address goes back, in
+      one step. One on another instance moves: was is that instance ("": none).
+      dynamic: what the one it left has now ("": none). made false: the instance is
+      not made yet, and the address is its when it is
+      Fails: name unknown; instance unknown, removed, taken (it has another static one)
+  ctm.public_address.disconnect {tenant, name, site}
+      {tenant, site, name, address, instance: "", was, dynamic, changed}
+      It stays the tenant's. dynamic: the address its instance has in its place, ""
+      when it wants none, is shut down, or none is free
+      Fails: name unknown
+  ctm.public_address.remove {tenant, name, site}
+      {tenant, site, name, address, state: "removed"}
+      Given back. Fails: name unknown, used (it is on an instance: disconnect first)
+
+SECURITY GROUPS: what is let in to an instance by its public address
+
+  A rule is text, <protocol>:<port>:<from>, one network each:
+      tcp:443:0.0.0.0/0    udp:8000-8100:172.31.3.0/24    icmp:0.0.0.0/0  (ping)
+  No group, or no rule: closed.
+
+  ctm.security_group.list {tenant}
+      [{name, rules: [..], instances: [..], site}]
+  ctm.security_group.create {tenant, name, rule: [..], site}
+      {tenant, site, name, rules#}
+      Fails: name invalid, taken; rule invalid
+  ctm.security_group.update {tenant, name, rule: [..] or no_rules: true, site}
+      {tenant, site, name, rules#, changed}
+      The rules given are all it has from then on
+      Fails: name unknown; rule invalid, required
+  ctm.security_group.remove {tenant, name, site}
+      {tenant, site, name, state: "removed"}
+      Fails: name unknown, used (an instance has it)
+
+INSTANCES, beside what they take and give in ctm help door
+
+  ctm.instance.create     no_public_address: true    without one; else, where the site
+                                                     has them, it gets a dynamic one
+                          security_group: [..]       the groups' names
+      Fails: public_address exhausted (none is free), security_group unknown
+  ctm.instance.update     public_address: true, or no_public_address: true
+                          security_group: [..], or no_security_groups: true
+      Done at once, where cores, memory and disk wait for an apply: its result has
+      apply (true: something waits). Fails: public_address exhausted, unavailable;
+      security_group unknown
+  ctm.instance.list, show
+      public_address            the one it has now, "" for none
+      public_address_kind       dynamic, static or ""
+      public_address_name       the static one's name, or ""
+      dynamic_address           true: it is given one when it runs with no static one
+      security_groups           [..]
+  ctm.instance.down       gives the dynamic one back; a static one stays
+  ctm.instance.up         gives one again. Fails, not started: public_address
+                          exhausted
+  ctm.instance.restart    keeps it
+
+THE REST
+
+  ctm.tenant.create, update   public_addresses: how many static ones (default 1)
+  ctm.tenant.show             quota has an entry public_addresses
+  ctm.tenant.plan, apply      an instance's row says the dynamic address that comes or
+      goes with it. Rows of their own, when there is one:
+        public-address <instance>   its address or what is open on it: create, update,
+                                    remove
+        static-address <name>       create, remove
+        public-addresses            run: given to the site's routers again
+      Fails: public_address exhausted, before anything is made
+
+Any of those that change something may fail with field public_address and code
+  locked        75: cim is at work on the site; nothing is done, ask again
+  refused       cim did not take it; nothing is done
+  unconfirmed   it is kept, and a router may not have it yet: ctm.tenant.show says
+                failed until the next plan and apply, which give it again. The rest of
+                what was asked for is done
+Another tenant's address, or its name, is in no answer.
 TOPIC
 }
 
