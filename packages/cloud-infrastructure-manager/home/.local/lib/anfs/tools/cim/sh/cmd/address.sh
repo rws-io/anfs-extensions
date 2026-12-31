@@ -40,7 +40,7 @@ cmd_network_address_allocate() {
   local a how
   cim_address_ready
   cim_site_lock
-  cim_address_py allocate "$1" "$2" "${CLI_OPT[address]:-}"
+  cim_address_py allocate "$1" "$2" "${CLI_OPT[address]:-}" "${CLI_OPT[pool]:-}"
   read -r a how <<< "$REPLY"
   if [[ "$how" == new ]]; then anfs_item "$a" allocated "$1's $2; it goes to no VM and is closed"
   else anfs_item "$a" unchanged "$1's $2 already"

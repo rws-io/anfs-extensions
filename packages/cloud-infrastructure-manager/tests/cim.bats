@@ -7912,7 +7912,7 @@ SH
 .public_host = "nobody"|nobody is not in hosts.yml
 .public_host = "nas1"|nas1 is os truenas
 .public_host = "" , .public_block = "172.31.1.160/29"|not all of it in ip_blocks' exposed
-del(.public_block)|public_host without public_block
+del(.public_block)|public_host or public_pools without public_block
 T
   cp "$HOME/all.yml" "$all"; yq -i '.public_host = "nobody"' "$all"
   ANFS_CIM_PROXMOX_API_TOKEN='cim@pve!t=x' run "$CIM" network plan router
@@ -7990,7 +7990,7 @@ T
   grep -q '10.0.2.11 . tcp . 443 . 0.0.0.0/0' "$HOME/table-172.31.1.41.2"
   [ "$(tail -n1 "$HOME/table-172.31.1.41.2")" = "# cim: the end" ]
   run "$CIM" network address list
-  [[ "$output" == *$'172.31.9.160\tattached\tdemo\tweb\t10.0.1.11\ttcp/22<-203.0.113.0/24 icmp<-0.0.0.0/0'* ]] || { echo "$output"; false; }
+  [[ "$output" == *$'172.31.9.160\tattached\t-\tdemo\tweb\t10.0.1.11\ttcp/22<-203.0.113.0/24 icmp<-0.0.0.0/0'* ]] || { echo "$output"; false; }
 }
 
 @test "a member that does not take the public addresses: the other has them, 1, sync named; an address is nobody's only when both are closed" {
@@ -8002,7 +8002,7 @@ T
   STUB_MEMBER_RC="172.31.1.42=3" run "$CIM" network address release demo web
   [[ "$status" -eq 1 && "$output" == *"no sets for public addresses yet (cim network apply router)"* ]] || { echo "$output"; false; }
   run "$CIM" network address list --owner=demo
-  [[ "$output" == *$'172.31.9.160\theld\tdemo\tweb'* ]]
+  [[ "$output" == *$'172.31.9.160\theld\t-\tdemo\tweb'* ]]
   run "$CIM" network address release demo web
   [ "$status" -eq 0 ]
   run "$CIM" network address list --status=free
@@ -8029,7 +8029,7 @@ T
   # acme leaves the entry: its address is still its own, and goes nowhere
   yq -i 'del(.router.legs[1])' "$SITES/sg/network.yml"
   run "$CIM" network address list --owner=acme
-  [[ "$output" == *$'\tclosed\tacme'* ]] || { echo "$output"; false; }
+  [[ "$output" == *$'\tclosed\t-\tacme'* ]] || { echo "$output"; false; }
   "$CIM" network address sync
   ! grep -q '10.0.2.11' "$HOME/table-172.31.1.41.3"
 }
@@ -8060,4 +8060,41 @@ T
   lib 'cim_site sg; cim_record_apply network router passed 0000000000000000'
   STUB_PLAN="0 0 0" run "$CIM" network plan router
   [[ "$status" -eq 0 && "$output" == *"its plan found nothing to change"*"cim network apply router records it, changing nothing"* ]] || { echo "$output"; false; }
+}
+
+@test "public_pools: the block in two, all of it; an address asked for is static, dynamic when said; one pool empty is not the other's; the router's facts do not know" {
+  local all want edit i
+  public_site; all="$SITES/sg/inventory/group_vars/all.yml"
+  render network router; cp "$(STATE_SG)/tofu/network/router/site.auto.tfvars.json" "$HOME/before.json"
+  run "$CIM" network address allocate demo x --pool static
+  [[ "$status" -eq 65 && "$output" == *"is not split"* ]]
+  yq -i '.public_pools = {"dynamic": "172.31.9.160/30", "static": "172.31.9.164/30"}' "$all"
+  render network router
+  cmp "$(STATE_SG)/tofu/network/router/site.auto.tfvars.json" "$HOME/before.json"
+  run "$CIM" network address allocate demo web
+  [[ "$status" -eq 0 && "$output" == *172.31.9.164*allocated* ]] || { echo "$output"; false; }
+  run "$CIM" network address allocate demo web --pool dynamic
+  [[ "$status" -eq 65 && "$output" == *"172.31.9.164 already, and not dynamic"* ]]
+  run "$CIM" network address allocate demo one --pool dynamic --address 172.31.9.165
+  [[ "$status" -eq 65 && "$output" == *"not in the site's dynamic pool (172.31.9.160/30)"* ]]
+  for i in 1 2 3 4; do "$CIM" network address allocate demo "d$i" --pool dynamic; done
+  run "$CIM" network address allocate demo d5 --pool dynamic
+  [[ "$status" -eq 65 && "$output" == *"no dynamic address is free: all 4 of 172.31.9.160/30 are given out"* ]] || { echo "$output"; false; }
+  run "$CIM" network address list --kind=static --status=free
+  [ "$(grep -c '172.31.9.16[567]' <<< "$output")" -eq 3 ] || { echo "$output"; false; }
+  run "$CIM" network address allocate demo d5 --pool other
+  [ "$status" -eq 65 ]
+  cp "$all" "$HOME/all.yml"
+  while IFS='|' read -r edit want; do
+    cp "$HOME/all.yml" "$all"; yq -i "$edit" "$all"
+    run "$CIM" site validate sg
+    [[ "$status" -eq 1 && "$output" == *"$want"* ]] || { echo "$edit: $output"; false; }
+  done <<'T'
+del(.public_pools.static)|both of them
+.public_pools.static = "172.31.9.168/30"|is not in public_block
+.public_pools.static = "172.31.9.160/30"|dynamic and static overlap
+.public_pools.static = "172.31.9.164/31"|are not all of 172.31.9.160/29
+.public_pools.static = "upper"|is not an IPv4 network
+del(.public_block)|public_host or public_pools without public_block
+T
 }

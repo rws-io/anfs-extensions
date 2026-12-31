@@ -32,7 +32,7 @@ run "public_block_of_a_nested_lab" {
     error_message = "a member without today's table leaves the shared address to its peer"
   }
   assert {
-    condition     = alltrue([for w in ["set public_open {", "set public_ping {", "map public_in {", "map public_out {", "ip daddr @public drop", "include \"/etc/cim/public*.nft\""] : strcontains(output.files.router2["/etc/nftables.conf"], w)])
+    condition     = alltrue([for w in ["set public_pair {", "set public_open {", "set public_ping {", "map public_in {", "map public_out {", "ip daddr @public drop", "include \"/etc/cim/public*.nft\""] : strcontains(output.files.router2["/etc/nftables.conf"], w)])
     error_message = "the fixed rules look in sets"
   }
   assert {

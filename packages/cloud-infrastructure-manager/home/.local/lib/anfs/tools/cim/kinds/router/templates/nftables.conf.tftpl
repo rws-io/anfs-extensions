@@ -32,6 +32,13 @@ table inet filter {
     elements = { ${public} }
   }
 
+  # which address is which VM's, for the connections that stand: one through an address that is not
+  # the VM's any more ends in the very change that gives the VM another (public_in and public_out are
+  # asked for a new connection alone)
+  set public_pair {
+    type ipv4_addr . ipv4_addr
+  }
+
   set public_open {
     type ipv4_addr . inet_proto . inet_service . ipv4_addr
     flags interval
@@ -89,6 +96,10 @@ table inet filter {
 %{ for g in guests ~}
     iifname "${g.interface}" ip saddr != { ${join(", ", g.sources)} } drop
 %{ endfor ~}
+%{ if public != "" ~}
+    ct original ip daddr @public ct original ip daddr . ct reply ip saddr != @public_pair counter drop
+    ct reply ip daddr @public ct reply ip daddr . ct original ip saddr != @public_pair counter drop
+%{ endif ~}
     ct state established,related accept
 %{ if public != "" ~}
     ct original ip daddr @public goto public_in

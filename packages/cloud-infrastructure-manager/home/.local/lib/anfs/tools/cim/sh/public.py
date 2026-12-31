@@ -6,7 +6,8 @@ is open on it; and the table the site's router looks in, made from that. The sta
 
   check                       what is wrong with public_block and public_host, a line; nothing when right
   list                        a row an address, its fields separated by $US
-  allocate <owner> <name> [<address>]    an address of the block: prints it, and new or kept
+  allocate <owner> <name> <address> <pool>    an address of the block, of a pool, or the one given
+                              ("" for either: cim's choice): prints it, and new or kept
   owned <owner> <name>        the address, and the VM's it goes to (- none)
   detach <owner> <name>       it goes to nobody, nothing is open on it; the owner keeps it
   release <owner> <name>      it is nobody's
@@ -59,6 +60,27 @@ def address(text, what):
 
 # --- What the site declares ---------------------------------------------------------------------
 
+def pools(req):
+    """The block's two pools, by name (public_pools), {} when it is not split."""
+    return {n: ipaddress.IPv4Network(c) for n, c in req["pools"].items()}
+
+
+def check_pools(req, block):
+    want = req["pools"]
+    if not want:
+        return
+    if not isinstance(want, dict) or set(want) != {"dynamic", "static"}:
+        raise No("public_pools: both of them, {dynamic: <network>, static: <network>}")
+    got = {n: network(c, f"public_pools: {n}") for n, c in want.items()}
+    for n, p in got.items():
+        if not p.subnet_of(block):
+            raise No(f"public_pools: {n} ({p}) is not in public_block ({block})")
+    if got["dynamic"].overlaps(got["static"]):
+        raise No("public_pools: dynamic and static overlap")
+    if sum(p.num_addresses for p in got.values()) != block.num_addresses:
+        raise No(f"public_pools: {got['dynamic']} and {got['static']} are not all of {block}: an address of neither would be nobody's to have")
+
+
 def derive(req):
     """The routers' shared address, and each leg's network and the addresses in it that are the
     routers' own, as the router kind makes them (kinds/router/main.tf)."""
@@ -75,10 +97,11 @@ def derive(req):
 
 def check(req):
     if not req["block"]:
-        raise No("public_host without public_block: the addresses it passes in, e.g. public_block: 172.31.1.160/29")
+        raise No("public_host or public_pools without public_block: the addresses it passes in, e.g. public_block: 172.31.1.160/29")
     block = network(req["block"], "public_block")
     if block.prefixlen < 24:
         raise No(f"public_block: {block} is more than 256 addresses")
+    check_pools(req, block)
     lan = ipaddress.IPv4Network(req["lan"], strict=False)
     for what, net in (("tenant_supernet", req["supernet"]), ("storage_cidr", req["storage"])):
         if net and block.overlaps(ipaddress.IPv4Network(net, strict=False)):
@@ -151,27 +174,36 @@ def owned(state, owner, name):
     return a
 
 
-def allocate(req, state, owner, name, want=""):
+def allocate(req, state, owner, name, want="", pool=""):
     leg(req, owner)
     if not NAME.match(name):
         raise No(f"{name!r} is not an address's name: lowercase letters, digits and -, a letter first")
-    block = [str(a) for a in ipaddress.IPv4Network(req["block"])]
+    split = pools(req)
+    if pool and not split:
+        raise No("--pool: the site's public block is not split (public_pools)")
+    if pool and pool not in split:
+        raise No(f"--pool: {pool} is not dynamic or static")
+    # an address asked for by name is one to keep: static, unless said
+    pool = pool or ("static" if split and not want else "")
+    block = [str(a) for a in (split[pool] if pool else ipaddress.IPv4Network(req["block"]))]
     has = find(state, owner, name)
     if has is not None:
         if want and want != has:
             raise No(f"{owner}'s {name} is {has} already, not {want}: release it first")
+        if has not in block:
+            raise No(f"{owner}'s {name} is {has} already, and not {pool}: release it first, or another name")
         return has, "kept"
     if want:
         want = str(address(want, "--address"))
         if want not in block:
-            raise No(f"{want} is not in the site's public block ({req['block']})")
+            raise No(f"{want} is not in the site's " + (f"{pool} pool ({split[pool]})" if pool else f"public block ({req['block']})"))
         if want in state["addresses"]:
             raise No(f"{want} is another's")  # whose is not the caller's to know
         got = want
     else:
         free = [a for a in block if a not in state["addresses"]]
         if not free:
-            raise No(f"no public address is free: all {len(block)} of {req['block']} are given out")
+            raise No(f"no {pool or 'public'} address is free: all {len(block)} of {split[pool] if pool else req['block']} are given out")
         # one never given out, else the one given back longest ago: an old DNS name does not at once
         # point at somebody new
         got = min(free, key=lambda a: (state["released"].get(a, 0), block.index(a)))
@@ -298,9 +330,10 @@ def table(req, state):
         heads.append(f"# address {a} {e['to']} {hashlib.sha256(chr(10).join(mine + ['ping'] + pinged).encode()).hexdigest()[:16]}")
     out = [f"# Made by cim ({req['site']}): the public addresses, the VM each goes to, and what is open on it.",
            "# Loaded whole or not at all; never edited here (cim network address)."] + heads
-    out += ["flush map ip nat public_in", "flush map ip nat public_out", "flush set inet filter public_open", "flush set inet filter public_ping"]
+    out += ["flush map ip nat public_in", "flush map ip nat public_out", "flush set inet filter public_pair", "flush set inet filter public_open", "flush set inet filter public_ping"]
     for kind, name, elements in (("ip nat", "public_in", [f"{a} : {e['to']}" for a, e in going.items()]),
                                  ("ip nat", "public_out", [f"{e['to']} : {a}" for a, e in going.items()]),
+                                 ("inet filter", "public_pair", [f"{a} . {e['to']}" for a, e in going.items()]),
                                  ("inet filter", "public_open", opened), ("inet filter", "public_ping", ping)):
         if elements:
             out.append(f"add element {kind} {name} {{ " + ",\n  ".join(elements) + " }")
@@ -311,15 +344,17 @@ def table(req, state):
 def rows(req, state):
     going = live(req, state)
     block = [str(a) for a in ipaddress.IPv4Network(req["block"])]
+    split = pools(req)
+    in_pool = lambda a: next((n for n, p in split.items() if ipaddress.IPv4Address(a) in p), "")
     for a in block + sorted(set(state["addresses"]) - set(block)):
         e = state["addresses"].get(a)
         if e is None:
-            yield a, "free", "", "", "", ""
+            yield a, "free", in_pool(a), "", "", "", ""
             continue
         status = "attached" if a in going else "closed" if e["to"] else "held"
         # a list of the table's is of words, so a rule is one: tcp/443<-0.0.0.0/0
         said = [r["protocol"] + (f"/{r['port']}" if "port" in r else "") + "<-" + ",".join(r["from"]) for r in e["open"]]
-        yield a, status, e["owner"], e["name"], e["to"] or "", " ".join(said)
+        yield a, status, in_pool(a), e["owner"], e["name"], e["to"] or "", " ".join(said)
 
 
 def main(argv):

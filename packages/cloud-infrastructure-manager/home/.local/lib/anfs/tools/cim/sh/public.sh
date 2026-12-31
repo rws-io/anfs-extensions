@@ -3,6 +3,10 @@
 # site declares the block in inventory/group_vars/all.yml:
 #
 #   public_block: 172.31.1.160/29   eight addresses, all of which can be used
+#   public_pools: {dynamic: 172.31.1.160/30, static: 172.31.1.164/30}
+#                                   optional: the block in two, all of it. Which pool an address is of is
+#                                   cim's alone: the routers and the host do not know, so a change of it
+#                                   is no plan's
 #   public_host: node2              a nested lab's host, which passes the block in (the public_host role
 #                                   of the hosts layer); left out, the router is on the LAN and answers
 #
@@ -18,7 +22,7 @@ cim_public_block() { cim_yq .public_block "$SITE_INV/group_vars/all.yml"; }
 
 # Whether the site declares anything of it: a site that does not has nothing of this file's
 cim_public_declared() {
-  [[ -n "$(cim_public_block)" || -n "$(cim_yq .public_host "$SITE_INV/group_vars/all.yml")" ]]
+  [[ -n "$(cim_yq '.public_block // .public_host // (.public_pools | keys | .[0])' "$SITE_INV/group_vars/all.yml")" ]]
 }
 
 # The entry of network.yml that serves the block: the first of kind router, "" when none
@@ -36,7 +40,7 @@ cim_public_request() {
   [[ -f "$hosts" ]] || hosts=/dev/null
   SITE="$SITE_NAME" NET="$net" HOSTS="$hosts" yq -o=json -I=0 '
     ([load(strenv(NET)) | select(tag == "!!map") | to_entries | .[] | select(.value.kind == "router")]) as $r | {
-      "site": strenv(SITE), "block": (.public_block // ""), "host": (.public_host // ""),
+      "site": strenv(SITE), "block": (.public_block // ""), "host": (.public_host // ""), "pools": (.public_pools // {}),
       "lan": .lan_cidr, "storage": (.storage_cidr // ""), "supernet": (.tenant_supernet // ""),
       "routing": (.ip_blocks.routing // []), "exposed": (.ip_blocks.exposed // []),
       "hosts": ((load(strenv(HOSTS)).all.hosts // {}) | map_values(.os // "")),

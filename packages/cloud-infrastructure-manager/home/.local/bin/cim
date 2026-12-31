@@ -554,20 +554,22 @@ cli_cmd "network address list" "The public block's addresses, and what each is f
 
 For a site that declares public_block. STATUS free, held (its owner's, for no VM: closed), attached
 (translated to the VM at TO, both ways) or closed (its VM's address is in no leg of its owner's, or
-the block has changed). OPEN, what is let in: <protocol>/<port><-<networks>. As cim keeps them:
+the block has changed). KIND, dynamic or static, where the site splits its block. OPEN, what is let in: <protocol>/<port><-<networks>. As cim keeps them:
 sync gives them to the routers. Writes nothing." --alias ls \
-  --table "ENTRY:address STATUS:status OWNER:owner NAME:name TO:to OPEN:open[]" "${_site[@]}" \
+  --table "ENTRY:address STATUS:status KIND:kind OWNER:owner NAME:name TO:to OPEN:open[]" "${_site[@]}" \
   --example "cim network address list --status=attached" \
   --example "cim network address list --json"
 cli_cmd "network address allocate" "An address for an owner, by a name of theirs
 
 The owner is a leg of the router's entry (a tenant). One never given out, else the one given back
-longest ago; or the one --address names, when it is free. It goes to no VM and is closed until
+longest ago; or the one --address names, when it is free. Where the site splits its block
+(public_pools), of the static pool, unless --pool says dynamic. It goes to no VM and is closed until
 set says otherwise. Asked again, the same address. Refused (65): no such leg, none free." \
-  --opt "--address ADDRESS: This one, when it is free" "${_site[@]}" \
+  --opt "--address ADDRESS: This one, when it is free" --opt "--pool POOL: Of this pool, dynamic or static" "${_site[@]}" \
   --arg "owner: A leg of the router's entry: the tenant" --arg "name: The owner's name for it" \
   --example "cim network address allocate demo web" \
-  --example "cim network address allocate demo web --address 172.31.1.161"
+  --example "cim network address allocate demo web --address 172.31.1.161" \
+  --example "cim network address allocate demo web1 --pool dynamic"
 cli_cmd "network address release" "An address given back: closed, then nobody's
 
 Closed on every router first. When one does not take it, the address stays its owner's, for no VM
@@ -578,7 +580,8 @@ cli_cmd "network address set" "All of an owner's: each address's VM, and what is
 
 Read from standard input, as JSON, and whole: an address of the owner's not named goes to no VM.
 Then given to every router over ssh, all of it or nothing: no new router, no restart, and the open
-connections of what was closed or moved end. to is a VM's private address in the owner's leg, one
+connections of what was closed or moved end. A VM goes from one address to another in one step:
+never both, never neither. to is a VM's private address in the owner's leg, one
 address a VM. open is closed when left out, ping too; a rule has protocol (tcp, udp, icmp), port (443
 or \"8000-8100\") and from, networks, which has to be said. Refused (65) before anything is kept or
 sent. When a router does not take it, 1, and what it lets in may be the old: cim network address sync." --host "${_site[@]}" \

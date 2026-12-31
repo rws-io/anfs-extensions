@@ -156,6 +156,7 @@ ip_blocks: {routing: [40, 49], exposed: [150, 199], node: [10, 19]}
 storage_cidr: 10.40.102.0/24
 tenant_supernet: 10.43.0.0/16
 public_block: 172.31.1.160/29
+public_pools: {dynamic: 172.31.1.160/30, static: 172.31.1.164/30}
 public_host: h
 YML
   cat > "$d/inventory/hosts.yml" <<'YML'

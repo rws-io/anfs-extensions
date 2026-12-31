@@ -6,6 +6,8 @@
   scan <address> <first> <last>  the TCP ports that answer at all, a refusal too
   flow talk|stream <address> <port> <seconds>     one connection: alive or dead at its end, its answers
                                  and its longest gap
+  watch <port> <seconds> <address>...    asks every address at once over UDP, every 10 ms, each time as
+                                 a new caller: a line for each run of rounds with the same ones answering
   vrrp <address> <as> <id>       ten announcements of another master, forged
 """
 import concurrent.futures
@@ -102,6 +104,37 @@ def flow(kind, addr, port, secs):
     return f"{'alive' if time.time() - last < 1.5 and time.time() >= end else 'dead'} answers={n} gap={gap:.1f}"
 
 
+def watch(port, secs, *addrs):
+    rounds, end = [], time.time() + float(secs)
+    while time.time() < end:
+        socks = {}
+        for a in addrs:
+            s = socks[a] = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s.connect((a, int(port)))
+        for s in socks.values():
+            s.send(b"x")
+        rounds.append(socks)
+        time.sleep(0.01)
+    time.sleep(1)
+    runs = []
+    for socks in rounds:
+        got = []
+        for a, s in socks.items():
+            s.setblocking(False)
+            try:
+                s.recv(50)
+                got.append(a)
+            except OSError:
+                pass
+            s.close()
+        got = "+".join(got) or "none"
+        if runs and runs[-1][0] == got:
+            runs[-1][1] += 1
+        else:
+            runs.append([got, 1])
+    return "\n".join(f"{g} {n}" for g, n in runs)
+
+
 def vrrp(addr, who, vrid):
     s = socket.socket(socket.AF_INET, socket.SOCK_RAW, socket.IPPROTO_RAW)
     src, dst = socket.inet_aton(who), socket.inet_aton(addr)
@@ -119,4 +152,4 @@ if __name__ == "__main__":
             threading.Thread(target=tcp, args=(p,)).start()
             threading.Thread(target=udp, args=(p,)).start()
     else:
-        print({"ask": ask, "scan": scan, "flow": flow, "vrrp": vrrp}[cmd](*args))
+        print({"ask": ask, "scan": scan, "flow": flow, "watch": watch, "vrrp": vrrp}[cmd](*args))

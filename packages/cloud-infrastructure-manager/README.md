@@ -78,6 +78,10 @@ byte for byte the same (`kinds/router/tests`).
   over ssh (`sh/public-member.sh`): all of it or nothing, the connections of what was closed ended.
 - A member that restarted has what its disk had, and leaves the shared address to its peer until cim has
   given it today's table (`cim network address sync`). With both restarted the first serves from its disk.
+- `public_pools: {dynamic: 172.31.1.160/30, static: 172.31.1.164/30}` splits the block in two, all of it:
+  `allocate` gives a static one, `--pool dynamic` the other. The routers know nothing of it.
+- One `set` that takes a VM's address away and gives it another is one change of a router's rules: the
+  VM never has both, nor neither, and the connections through the old one end with it.
 - The host's table is all there is between the LAN and the lab, so its network is pmm's kind `open`
   (libvirt adds no rules of its own): what comes in by the card is refused but for the block on its way to
   the routers, and the lab goes out as the host. It is loaded before the network, at boot too, and works

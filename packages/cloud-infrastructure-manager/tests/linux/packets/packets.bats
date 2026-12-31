@@ -214,6 +214,57 @@ ACME='{"addresses": {"api": {"to": "10.43.2.11", "open": [
   [ "$status" -eq 0 ] || { echo "$output"; false; }
 }
 
+@test "a VM's dynamic address for a static one: one step, never both nor neither; what is open through the old ends, sent or asked" {
+  local x new r
+  # there, back, and there again
+  run cim network address allocate demo dyn --pool dynamic --address 172.31.1.163
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  run cim network address allocate demo eip
+  [[ "$status" -eq 0 && "$output" == *172.31.1.164* ]] || { echo "$output"; false; }
+  give() { cim network address set demo <<< '{"addresses": {"'"$1"'": {"to": "10.43.1.12", "open": [
+    {"protocol": "udp", "port": 443, "from": ["0.0.0.0/0"]}, {"protocol": "tcp", "port": 8080, "from": ["0.0.0.0/0"]}]}}}'; }
+  give dyn
+  for new in eip dyn eip; do
+    local from=172.31.1.163 to=172.31.1.164
+    [ "$new" = eip ] || { from=172.31.1.164; to=172.31.1.163; }
+    N c python3 "$WIRE" watch 443 14 "$from" "$to" > "$W/watch" 3>&- &
+    x=$!
+    N c python3 "$WIRE" flow stream "$from" 8080 14 > "$W/f1" 3>&- & N c python3 "$WIRE" flow talk "$from" 8080 14 > "$W/f2" 3>&- &
+    sleep 2
+    give "$new"
+    # at once, on what was open too
+    expect nothing c "$from" 8080
+    expect 172.31.3.9 c "$to" 8080
+    ! N r1 conntrack -L --orig-dst "$from" 2>/dev/null | grep -q ESTABLISHED
+    wait "$x"; sleep 3
+    [[ "$(cat "$W/f1")" == dead* && "$(cat "$W/f2")" == dead* ]] || { cat "$W/f1" "$W/f2"; false; }
+    # the old, then the new; between them at most the one round that the change fell into
+    mapfile -t r < "$W/watch"
+    [[ "${r[0]}" == "$from "* && "${r[-1]}" == "$to "* ]] || { cat "$W/watch"; false; }
+    case "${#r[@]}" in 2) ;; 3) [[ "${r[1]}" == *" 1" ]] || { cat "$W/watch"; false; } ;; *) cat "$W/watch"; false ;; esac
+  done
+  # and out: the VM is seen as the one it has
+  for x in r1 r2; do M "$x" nft delete element inet filter private '{ 172.16.0.0/12 }'; done
+  expect 172.31.1.164 a2 172.31.3.9 7000
+  for x in r1 r2; do M "$x" nft add element inet filter private '{ 172.16.0.0/12 }'; done
+  run cim network address release demo dyn
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  cim network address set demo <<< "$DEMO"
+}
+
+@test "a connection through an address that is not the VM's any more ends by the rules alone, before its entry is taken out" {
+  # what the table does by itself: loaded as the member's script does, and nothing after it
+  cim network address set demo <<< '{"addresses": {"eip": {"to": "10.43.1.12", "open": [{"protocol": "tcp", "port": 8080, "from": ["0.0.0.0/0"]}]}}}'
+  N c python3 "$WIRE" flow stream 172.31.1.164 8080 8 > "$W/f1" 3>&- &
+  sleep 2
+  M r1 bash -c 'sed -e "s/172.31.1.164/172.31.1.165/g" /etc/cim/public.nft > /run/moved.nft; nft -f /run/moved.nft'
+  N r1 conntrack -L --orig-dst 172.31.1.164 2>/dev/null | grep -q ESTABLISHED   # it is there still
+  sleep 9
+  [[ "$(cat "$W/f1")" == dead* ]] || { cat "$W/f1"; false; }
+  cim network address set demo <<< "$DEMO"
+  cim network address release demo eip
+}
+
 @test "a table that is wrong, or cut short, changes nothing; nftables loaded again has the addresses" {
   local before s="$PKG/home/.local/lib/anfs/tools/cim/sh/public-member.sh"
   rules() { M r1 nft list ruleset | sed 's/counter packets [0-9]* bytes [0-9]*//' | tr -s ' \t,' '\n' | LC_ALL=C sort; }   # a hashed map lists in any order
@@ -268,7 +319,7 @@ ACME='{"addresses": {"api": {"to": "10.43.2.11", "open": [
   CUT=r2 run cim network address release demo web
   [ "$status" -ne 0 ]
   run cim network address list --owner=demo
-  [[ "$output" == *$'172.31.1.161\theld\tdemo\tweb'* ]] || { echo "$output"; false; }
+  [[ "$output" == *$'172.31.1.161\theld\tdynamic\tdemo\tweb'* ]] || { echo "$output"; false; }
   expect nothing c 172.31.1.161 8080
   run cim network address release demo web
   [ "$status" -eq 0 ] || { echo "$output"; false; }
