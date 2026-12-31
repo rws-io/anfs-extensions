@@ -9,6 +9,7 @@ the source), cloned at `~/.local/share/anfs/sources/rws/extensions`.
 ```
 packages/<name>/     ppm: package.yml, home/ (linked into $HOME), install.sh, tests/
 stacks/<name>/       stm: stack.yml (resources installed together)
+releases/<name>/     vrm: release.yml (what a release is made of)
 docs/home-lab.md     the guide: a home lab, from nothing to a site cim converges
 ```
 
