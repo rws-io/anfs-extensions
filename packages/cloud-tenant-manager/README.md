@@ -154,6 +154,13 @@ network, so ctm looks at what its rights show: the serial console, until it asks
 that once cloud-init has put the keys in, as ssh starts. After 120 seconds it says "made, not answering yet",
 and nothing has failed. One without an ssh key is not waited for. What was made is recorded before the wait.
 
+**A new instance upgrades nothing at its first boot** (Proxmox's `ciupgrade: 0`; its own default has cloud-init
+upgrade every package then, minutes with dpkg locked). The image keeps itself up to date: Debian's
+has `unattended-upgrades`, run daily between 06:00 and 07:00 UTC, and `apt-daily`, which fetches the package
+lists twice a day at a random time. Either can meet an install, on a new instance rarely, so what installs by itself
+waits for the lock: `apt-get -o DPkg::Lock::Timeout=300 install ...`. An instance made before ctm 0.7.2 has done
+its first boot and is not touched.
+
 ## Shut down, started
 
 `ctm instance down` presses the guest's power button (ACPI), by Proxmox's API and ctm's token, and

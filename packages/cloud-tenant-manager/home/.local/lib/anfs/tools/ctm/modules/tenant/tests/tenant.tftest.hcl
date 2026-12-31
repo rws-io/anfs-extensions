@@ -65,6 +65,10 @@ run "tenant" {
     error_message = "SDN is applied once made, and once removed"
   }
   assert {
+    condition     = alltrue([for i in proxmox_virtual_environment_vm.instance : i.initialization[0].upgrade == false])
+    error_message = "no instance upgrades its packages at its first boot: dpkg is locked meanwhile"
+  }
+  assert {
     condition     = proxmox_virtual_environment_vm.instance["web1"].pool_id == "ctm/acme" && proxmox_virtual_environment_vm.instance["web1"].vm_id == 4300101
     error_message = "the instance is in the tenant's pool, or ctm's token could not make it"
   }

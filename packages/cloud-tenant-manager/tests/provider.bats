@@ -231,6 +231,35 @@ did() { pve ".vms[\"430010$1\"] | .status + \" \" + ((.did // []) | join(\" \"))
   [[ "$output" == *"no change"* ]]
 }
 
+@test "provider: a new instance upgrades nothing at its first boot; one of before is left as it is, until it is made again" {
+  made_by_0_4_0
+  upgrades() { pve ".vms[\"430010$1\"].config.ciupgrade // \"not said\""; }
+  # by the state they were made with it on: no plan has it
+  [ "$(yq -p=json -oy '[.resources[] | select(.type == "proxmox_virtual_environment_vm") | .instances[].attributes.initialization[0].upgrade] | unique | join(" ")' "$STATE/sites/lab/lab/acme/terraform.tfstate")" = true ]
+  cp "$FAKE_PVE_STATE" "$T/was"
+  run "$CTM" plan acme; echo "$output"
+  [[ "$output" == *"no change"* ]]
+  "$CTM" -q update acme --cores 8
+  "$CTM" -q instance create acme app1 --image debian-13 --cores 1 --memory 256M --disk 5G --tenant-keys
+  run "$CTM" apply acme -y; echo "$output"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"instance app1"*create* && "$output" != *"instance web"* && "$output" != *"instance db1"* ]]
+  [ "$(upgrades 4)" = 0 ]
+  cmp <(pve '.vms | pick(["4300101", "4300102", "4300103"])') <(yq -p=json -oy '.vms | pick(["4300101", "4300102", "4300103"])' "$T/was")
+  run "$CTM" plan acme; [[ "$output" == *"no change"* ]]
+  # changed for something else: it is not sent along
+  "$CTM" -q instance update acme web1 --cores 2
+  "$CTM" -q apply acme -y
+  [ "$(upgrades 1)" = "not said" ]
+  # from another image it is a new one
+  sed -i '/web1/s/debian-13/debian-13-20261101/' "$ANFS_CTM_TENANTS_DIR/lab/acme/lab.yml"
+  run "$CTM" apply acme -y; echo "$output"
+  [ "$status" -eq 0 ]
+  [ "$(upgrades 1)" = 0 ]
+  [ "$(upgrades 2) $(upgrades 3)" = "not said not said" ]
+  run ! grep ' 40[13]$' <(grep -v 'status/current 403' "$T/calls")
+}
+
 @test "provider: cores, memory, a larger disk change in place: the power cut for the first two alone, deaf or not; the others left alone" {
   made_by_0_4_0
   "$CTM" -q update acme --cores 8

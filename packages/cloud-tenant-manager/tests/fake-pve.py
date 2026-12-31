@@ -307,8 +307,9 @@ class H(BaseHTTPRequestHandler):
             may(str(d.get("pool", "")).startswith("ctm/") and d["pool"] in s["pools"], f"/vms/{i}, VM.Allocate")
             if i in s["vms"]:
                 raise No(500, f"unable to create VM {i}: VM {i} already exists on node 'pve1'")
-            for bad in ("cicustom", "ciupgrade", "args", "hookscript", "arch"):
+            for bad in ("cicustom", "args", "hookscript", "arch"):
                 may(bad not in d, f"only root can set '{bad}' config")
+            # ciupgrade: anybody's with VM.Config.Cloudinit since qemu-server 8.0.7
             o = dict(p.split("=", 1) for p in d["net0"].split(",") if "=" in p)
             may(o["bridge"] in s["vnets"], f"/sdn/zones/localnetwork/{o['bridge']}, SDN.Use")
             if o["bridge"] not in s["running"]:
@@ -322,7 +323,7 @@ class H(BaseHTTPRequestHandler):
             start = d.pop("start", "0")
             c = {**d, "virtio0": ",".join([f"{STORAGE}:vm-{i}-disk-0", *keep, "size=3G"]),
                  "ide2": f"{STORAGE}:vm-{i}-cloudinit,media=cdrom", "digest": "0" * 40}
-            for k in ("cores", "sockets", "onboot", "numa", "tablet", "acpi", "protection", "template", "balloon"):
+            for k in ("cores", "sockets", "onboot", "numa", "tablet", "acpi", "protection", "template", "balloon", "ciupgrade"):
                 if k in c:
                     c[k] = int(c[k])
             s["vms"][i] = {"node": x[1], "pool": pool, "status": "running" if start == "1" else "stopped", "config": c, "disk": 3}

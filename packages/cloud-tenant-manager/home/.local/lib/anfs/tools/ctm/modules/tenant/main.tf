@@ -119,6 +119,10 @@ resource "proxmox_virtual_environment_vm" "instance" {
   initialization {
     datastore_id = local.t.datastore
     interface    = "ide2"
+    # Not said, Proxmox has cloud-init upgrade every package at the end of the first boot: minutes with
+    # dpkg locked, after it answers. The image's own unattended-upgrades does it, daily. (Proxmox takes
+    # this with VM.Config.Cloudinit since qemu-server 8.0.7; the provider's docs still say root alone.)
+    upgrade = false
 
     ip_config {
       ipv4 {
@@ -145,8 +149,9 @@ resource "proxmox_virtual_environment_vm" "instance" {
   lifecycle {
     replace_triggered_by = [terraform_data.image[each.key]]
     # Where it runs is HA's to say after a failover; which file its image was, its past. Its keys were
-    # put in at its first boot: others on the drive would cut its power, and take none out inside
-    ignore_changes = [node_name, disk[0].import_from, initialization[0].user_account[0].keys]
+    # put in at its first boot: others on the drive would cut its power, and take none out inside. The
+    # upgrade was its first boot's too: one made before it was off is left as it is
+    ignore_changes = [node_name, disk[0].import_from, initialization[0].user_account[0].keys, initialization[0].upgrade]
   }
 
   depends_on = [proxmox_sdn_applier.this]
