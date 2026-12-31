@@ -11,7 +11,7 @@ one that goes on is not in another's way. What is passed on is written here agai
 read (one method, params that are plain values), never the caller's bytes. Which params a method
 takes is ctm's declaration, and anfs rpc refuses any other.
 
-An instance's console is no call: ctm.instance.terminal takes its connection over (Caller.terminal),
+An instance's console is no call: ctm.instance.attach takes its connection over (Caller.terminal),
 to a ctm of its own whose lines are the console's (sh/terminal.py). That one ends with its caller.
 
 A call runs to its end whether or not its caller is still there: what it says is read all the same.
@@ -59,7 +59,7 @@ KEY = re.compile(r"(ssh-(ed25519|rsa)|ecdsa-sha2-[^ ]+|sk-[^ ]+) ")
 # what an SDK asks of any anfs before its first call; both say only what concerns ctm
 ABOUT = ("rpc.discover", "anfs.version.show")
 # a stream, not a call. Its params, each with its type and whether it has to be there
-TERMINAL = "ctm.instance.terminal"
+TERMINAL = "ctm.instance.attach"
 TAKES = {"tenant": (str, True), "name": (str, True), "site": (str, False), "cols": (int, False), "rows": (int, False)}
 TERMINALS = threading.BoundedSemaphore(8)
 LINE = 64 * 1024
@@ -282,7 +282,7 @@ class Caller:
         pid, uid, _ = struct.unpack("3i", self.conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
         said = [f"--{k}={params[k]}" for k in ("site", "cols", "rows") if k in params]
         with tempfile.TemporaryFile() as err:
-            p = subprocess.Popen([CTM, "instance", "terminal", "--json", *said, "--", params["tenant"], params["name"]],
+            p = subprocess.Popen([CTM, "instance", "attach", "--json", *said, "--", params["tenant"], params["name"]],
                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, start_new_session=True, cwd="/",
                                  env={**os.environ, "_CTM_TERMINAL_BY": f"process {pid} of user {uid}, by the door"})
             reader = threading.Thread(target=self.typed, args=(lines, p.stdin), daemon=True)

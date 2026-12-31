@@ -48,7 +48,7 @@ import base64, json, os, socket, sys, time
 class T:
     def __init__(self, name="web1", tenant="acme", **more):
         self.s = socket.socket(socket.AF_UNIX); self.s.settimeout(60); self.s.connect(sys.argv[1]); self.f = self.s.makefile("rb")
-        self.line({"jsonrpc": "2.0", "id": 1, "method": "ctm.instance.terminal", "params": {"tenant": tenant, "name": name, **more}})
+        self.line({"jsonrpc": "2.0", "id": 1, "method": "ctm.instance.attach", "params": {"tenant": tenant, "name": name, **more}})
         self.first, self.seen, self.end = json.loads(self.f.readline()), b"", None
     def line(self, d): self.s.sendall((d if isinstance(d, bytes) else json.dumps(d).encode()) + b"\n")
     def type(self, b): self.line({"in": base64.b64encode(b).decode()})
@@ -72,7 +72,7 @@ P
   echo "$output"
   [ "$status" -eq 0 ]
 }
-nothing_left() { ! pgrep -f 'sh/terminal.py|instance terminal'; }
+nothing_left() { ! pgrep -f 'sh/terminal.py|instance attach'; }
 
 # --- a login at the console ---
 
@@ -172,11 +172,11 @@ nothing_left() { ! pgrep -f 'sh/terminal.py|instance terminal'; }
 @test "terminal: on a person's, raw, its size told, Ctrl-] leaves; the log says which, not what" {
   tenant acme 1
   "$CTM" -q apply acme -y
-  go instance terminal acme web1; [ "$status" -eq 77 ]
+  go instance attach acme web1; [ "$status" -eq 77 ]
   cat > "$T/person.py" <<'P'
 import fcntl, os, pty, struct, sys, termios
 pid, fd = pty.fork()
-if pid == 0: os.execv(sys.argv[1], [sys.argv[1], "instance", "terminal", "acme", "web1"])
+if pid == 0: os.execv(sys.argv[1], [sys.argv[1], "instance", "attach", "acme", "web1"])
 fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("4H", 33, 101, 0, 0))
 seen = b""
 def until(b):
@@ -265,7 +265,7 @@ s = open(f).read().replace("cores: 1", "cores: 2"); open(f, "w").write(s)
 a = subprocess.Popen([os.environ["HOME"] + "/.local/bin/ctm", "-q", "apply", "acme", "-y"], stdout=subprocess.DEVNULL, env={**os.environ, "FAKE_TOFU_WAIT": go})
 while not os.path.exists(go + ".on"): time.sleep(0.1)
 n.line({"jsonrpc": "2.0", "id": 10, "method": "ctm.tenant.plan", "params": {"tenant": "acme"}})
-n.line({"jsonrpc": "2.0", "id": 2, "method": "ctm.instance.terminal", "params": {"tenant": "acme", "name": "web1"}})
+n.line({"jsonrpc": "2.0", "id": 2, "method": "ctm.instance.attach", "params": {"tenant": "acme", "name": "web1"}})
 print(next(d for d in map(json.loads, n.f) if d["id"] == 2)["error"]["code"])
 open(go, "w").close(); a.wait()'
   [ "$output" = "-32003"$'\n'"lab/acme"$'\n'0$'\n'"its caller closed it"$'\n'"{'open': True}"$'\n'-32600 ]
@@ -275,7 +275,7 @@ open(go, "w").close(); a.wait()'
 @test "terminal: only the tenant's own that runs; what cannot be has its code" {
   tenant acme 1; tenant beta 2
   door
-  fails() { call ctm.instance.terminal "$1"; [ "$(fault)" = "$2" ]; }
+  fails() { call ctm.instance.attach "$1"; [ "$(fault)" = "$2" ]; }
   fails '{"tenant":"acme","name":"web1"}' "name pending"
   "$CTM" -q apply acme -y; "$CTM" -q apply beta -y
   fails '{"tenant":"acme","name":"nope"}' "name unknown"
@@ -284,13 +284,13 @@ open(go, "w").close(); a.wait()'
   fails '{"tenant":"acme","name":"web1","cols":"80"}' "cols invalid"
   fails '{"tenant":"acme","name":"web1","rows":0}' "rows invalid"
   fails '{"tenant":"acme","name":"web1","cols":true}' "cols invalid"
-  call ctm.instance.terminal '{"tenant":"acme","name":"web1","json":true}'; [ "$(jl .error.code)" = -32602 ]
-  call ctm.instance.terminal '{"tenant":"--trace","name":"web1"}'; [ "$(fault)" = "tenant invalid" ] || [ "$(fault)" = "tenant unknown" ]
+  call ctm.instance.attach '{"tenant":"acme","name":"web1","json":true}'; [ "$(jl .error.code)" = -32602 ]
+  call ctm.instance.attach '{"tenant":"--trace","name":"web1"}'; [ "$(fault)" = "tenant invalid" ] || [ "$(fault)" = "tenant unknown" ]
   # another tenant's VM ID in ctm's record: nothing is asked of Proxmox
   cp "$STATE/sites/lab/lab/acme/model.json" "$T/model"
   yq -i -p=json -o=json '.instances.web1.vm_id = 4300201' "$STATE/sites/lab/lab/acme/model.json"
   : > "$T/calls"
-  call ctm.instance.terminal '{"tenant":"acme","name":"web1"}'
+  call ctm.instance.attach '{"tenant":"acme","name":"web1"}'
   [[ "$(jl .error.message)" == *"refused"*"not the tenant's"* ]]
   [ ! -s "$T/calls" ]
   cp "$T/model" "$STATE/sites/lab/lab/acme/model.json"
@@ -310,7 +310,7 @@ open(go, "w").close(); a.wait()'
   door
   "$CTM" -q apply acme -y
   pve_set '.console = "none"'
-  call ctm.instance.terminal '{"tenant":"acme","name":"web1"}'
+  call ctm.instance.attach '{"tenant":"acme","name":"web1"}'
   [ "$(jl .error.code)" = 1 ]
   [[ "$(jl .error.message)" == *"has no VM.Console, which cim 0.17.5's cim cluster apply gives it"* ]]
   [[ "$(jl .error.data.next)" == "cim cluster apply"* ]]
@@ -318,12 +318,12 @@ open(go, "w").close(); a.wait()'
   local how
   for how in deny mute; do
     pve_set ".console = \"$how\""
-    call ctm.instance.terminal '{"tenant":"acme","name":"web1"}'
+    call ctm.instance.attach '{"tenant":"acme","name":"web1"}'
     [[ "$(jl .error.message)" == *"web1's console did not open"* ]]
     [[ "$output" != *PVEVNC* ]]
   done
   kill "$PVE_PID"; wait "$PVE_PID" 2>/dev/null || true
-  call ctm.instance.terminal '{"tenant":"acme","name":"web1"}'
+  call ctm.instance.attach '{"tenant":"acme","name":"web1"}'
   [[ "$(jl .error.message)" == *"the cluster could not be asked"* ]]
   run ! grep -r PVEVNC "$HOME" "$T/door.log"
   no_secret

@@ -11,7 +11,7 @@ command of cim's, `cim cluster offer`: nothing else of cim's is read.
     ctm apply acme       # the same plan, a question, then that plan
     ctm instance list acme; ctm instance show acme web1
     ctm instance down acme web1; ctm instance up acme web1; ctm instance restart acme web1
-    ctm instance terminal acme web1  # its serial console; Ctrl-] leaves
+    ctm instance attach acme web1    # its serial console; Ctrl-] leaves
     ctm instance update acme web1 --cores 2 --disk 20G    # in the file; the next apply does it
     ctm instance remove acme web1    # out of the file; the next apply destroys it
     ctm update acme --cores 4 --memory 4G
@@ -122,7 +122,7 @@ Only a VM in the tenant's own pool, with an ID of its own number, is touched (`s
 
 ## At its console
 
-For when ssh does not reach an instance: `ctm instance terminal acme web1` is its serial console, as
+For when ssh does not reach an instance: `ctm instance attach acme web1` is its serial console, as
 at its keyboard, with no network needed in it. It is Proxmox's own (`termproxy` and its websocket),
 opened with ctm's token, for a VM of the tenant's own pool and number alone, which has to run. It
 takes no lock. The console has no size of its own: a guest shows 80 by 24 until told otherwise
@@ -220,7 +220,7 @@ that takes these and refuses everything else, with nothing run.
 
     ctm.tenant.list, show, create, update, plan, apply, test
     ctm.instance.list, show, create, update, remove, down, up, restart
-    ctm.instance.terminal                a stream (ctm help door)
+    ctm.instance.attach                  a stream (ctm help door)
     ctm.image.list
     rpc.discover, anfs.version.show      what an SDK asks first; ctm's part alone
 
@@ -238,7 +238,7 @@ Each request is one method and plain values, written again by the door before `a
 which values a method takes is ctm's declaration. 16 calls run at once; the next is told busy
 (`-32003`). `sh/door.py` is all of it.
 
-`ctm.instance.terminal` is no call but a stream: once it has answered `{"open": true}` its connection is
+`ctm.instance.attach` is no call but a stream: once it has answered `{"open": true}` its connection is
 the console's, until either side closes it or nothing was typed for 15 minutes; 8 are open at once,
 beside the 16 calls. A door that is open while ctm is upgraded goes on as it was: `ctm door up` opens
 the new one.

@@ -160,7 +160,7 @@ cli_cmd "instance create" "Write a new instance into the tenant's file
 Into <env>/<tenant>/<site>.yml, everything else in it as it was. What ctm validate refuses is
 refused, over the quota too, and nothing is written. Nothing in the cluster: ctm apply.
 --ssh-public-key logs in to it beside the tenant's keys. --console-user, with the hash of a password,
-logs in at its console (ctm instance terminal), in the place of the image's own user, for the ssh keys
+logs in at its console (ctm instance attach), in the place of the image's own user, for the ssh keys
 too; ssh takes no password. The file then is yours alone to read (0600). Each is for a new one alone." \
   "${_tenant[@]}" --arg "name: The instance: 1 to 20 lower-case letters, digits and dashes" "${_site[@]}" \
   --opt "--image IMAGE: One the site offers (ctm image list), its date left out or not" \
@@ -218,7 +218,7 @@ this fails and says so. One that does not run is not started: ctm instance up." 
   --opt "-n --dry-run: Say what would be done; change nothing" \
   "${_tenant[@]}" --arg "name: The instance" "${_site[@]}" \
   --example "ctm instance restart acme web1"
-cli_cmd "instance terminal" "An instance's serial console, as at its keyboard
+cli_cmd "instance attach" "An instance's serial console, as at its keyboard
 
 For when ssh does not reach it: it needs no network in the instance, which has to run. Ctrl-]
 leaves. It asks for a login, which is one with --console-user's when it was made; without that
@@ -227,7 +227,7 @@ door, or with --json: a JSON object a line, each way (ctm help door)." --grant t
   "${_tenant[@]}" --arg "name: The instance" "${_site[@]}" \
   --opt "--cols N: With --json, how wide it is shown (default 80)" \
   --opt "--rows N: With --json, how high (default 24)" \
-  --example "ctm instance terminal acme web1"
+  --example "ctm instance attach acme web1"
 cli_group image "The images a site offers"
 cli_cmd "image list" "The images a site offers
 
@@ -333,7 +333,7 @@ refuses every other, with nothing run:
 
   ctm.tenant.list, show, create, update, plan, apply, test
   ctm.instance.list, show, create, update, remove, down, up, restart
-  ctm.instance.terminal              a stream, below
+  ctm.instance.attach                a stream, below
   ctm.image.list
   rpc.discover, anfs.version.show    what a client asks first; ctm's part alone
                                      (discover takes method: one of these)
@@ -383,7 +383,7 @@ applying, and at its end ok or failed.
 A new instance's console_password_hash is the hash, made by who asks: the
 password itself is never sent. It is not in what a failure says.
 
-ctm.instance.terminal {tenant, name, site, cols, rows} is an instance's console.
+ctm.instance.attach {tenant, name, site, cols, rows} is an instance's console.
 It takes a connection of its own. Answered {"open": true}, the connection is the
 terminal's to its end, an object a line, bytes in base64:
 
@@ -1021,7 +1021,7 @@ cmd_instance_restart() { _power "$1" "$2" restart; }
 
 # An instance's console, here or, with --json, as lines for a program (sh/terminal.py). No lock is
 # taken, and the log says which and for whom, never what passed
-cmd_instance_terminal() {
+cmd_instance_attach() {
   local name="$2" how=person k ask err rc=0 at said code what by="${_CTM_TERMINAL_BY:-$(id -un), at a terminal}"
   if anfs_json_lines; then how=lines
   elif [[ ! -t 0 || ! -t 1 ]]; then

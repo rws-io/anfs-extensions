@@ -96,7 +96,7 @@ resource "proxmox_virtual_environment_vm" "instance" {
     enabled = false
   }
 
-  # The cloud images log to the serial console, and ask for a login there: ctm instance terminal
+  # The cloud images log to the serial console, and ask for a login there: ctm instance attach
   serial_device {
     device = "socket"
   }
