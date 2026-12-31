@@ -1,22 +1,28 @@
 # The release of RWS's OpenTofu provider (rws-94cq; anfs/vrm releases it: vrm help releases).
 #
 # vrm sets VERSION, tags the provider's repo v<version> and pushes it. The tag starts the repo's workflow
-# (.github/workflows/release.yml), which tests, builds the zips for every platform and makes the GitHub release that
-# OpenTofu's registry reads. vrm waits for its checksums. Nobody pushes a tag by hand.
+# (.github/workflows/release.yml), which tests, builds the zips for every platform and makes the GitHub release. vrm
+# waits for its checksums. Nobody pushes a tag by hand.
 #
 # Before a cut: CHANGELOG.md in the provider's repo has the new version's section (`## X.Y.Z`), written by hand for the
-# people who use the provider, and its tests passed on main. The workflow refuses a tag without the section, and uses it
-# as the GitHub release's text.
+# people who use the provider, and is pushed. The workflow refuses a tag without the section, and uses it as the GitHub
+# release's text.
 #
-# No part holds this file, so freeze does not set version: here. cut takes the next minor after the last release's
-# record or tag; a fix is cut with --version X.Y.Z.
+# cut takes the next minor after the last release; a fix is cut with --version X.Y.Z. freeze commits version: here, not
+# pushed: push this source after it.
 version: 0.2.0
 parts:
   - name: provider
     repo: rws-io/terraform-provider-rws
     version_file: VERSION
     releases_to: {sums: "{web}/releases/download/{tag}/terraform-provider-rws_{version}_SHA256SUMS"}
-# No publish: these notes list every item that RWS's store closed in the window, not the provider's alone. The store is
-# private and the provider's repo is public, so they stay in the store; the public words are CHANGELOG.md's.
-notes: {report: release-notes}
+    # As the repo's test workflow: a real tofu against the fake API; never a live one, which RWS_TEST_ENDPOINT would name.
+    check: >-
+      test -z "$(gofmt -l .)" && go vet ./... &&
+      env -u RWS_TEST_ENDPOINT -u RWS_TEST_MIRROR TF_ACC=1
+      mise exec opentofu@1.13 -- go test -count=1 -timeout 15m ./...
+    ci: required
+# The notes stay in RWS's document store, which is private: no publish. The provider's repo is public, and its words for
+# a release are CHANGELOG.md's. items: public is what publish would be held to.
+notes: {report: release-notes, items: public}
 gate: {waits: blocking}
