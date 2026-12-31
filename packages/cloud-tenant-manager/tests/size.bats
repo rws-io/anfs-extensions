@@ -38,7 +38,7 @@ Y
   chmod 644 "$F"; cp "$F" "$T/was"
   up web1 --cores 2 --disk 20G
   [ "$status" -eq 0 ]
-  [ "$(res)" = '{"tenant":"lab/acme","site":"lab","name":"web1","cores":2,"memory":"512M","disk":"20G","changed":true,"made":false}' ]
+  [ "$(res)" = '{"tenant":"lab/acme","site":"lab","name":"web1","cores":2,"memory":"512M","disk":"20G","changed":true,"made":false,"apply":true}' ]
   up db1 --memory 1536M
   [ "$status" -eq 0 ]
   cat "$F"
@@ -275,5 +275,5 @@ P
   call ctm.tenant.plan '{"tenant":"acme"}'
   [ "$(jl '.result[] | select(has("result")) | .result.changes')" = 1 ]
   call rpc.discover '{"method":"ctm.instance.update"}'
-  [ "$(jl '.result.methods[0].params | map(.name) | map(select(. != "rpc_timeout")) | join(" ")')" = "site cores memory disk yes tenant name streaming" ]
+  [ "$(jl '.result.methods[0].params | map(.name) | map(select(. != "rpc_timeout")) | join(" ")')" = "site cores memory disk public_address no_public_address security_group no_security_groups yes tenant name streaming" ]
 }

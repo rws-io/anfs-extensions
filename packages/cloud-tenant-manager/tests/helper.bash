@@ -52,9 +52,12 @@ J
   cat > "$T/bin/cim" <<'S'
 #!/usr/bin/env bash
 echo "$*" >> "${FAKE_OFFER%/*}/cim.log"
+[[ "$*" != "network address "* ]] || exec python3 "$FAKE_CIM_PY" "${@:3}"
 [[ "$*" == "cluster offer --site "* ]] || { echo "cim: not asked by ctm: $*" >&2; exit 64; }
 cat "$FAKE_OFFER"
 S
+  export FAKE_CIM_PY="$PKG/tests/fake-cim.py" FAKE_CIM_DIR="$T/cim" FAKE_ORDER="$T/order"
+  mkdir -p "$FAKE_CIM_DIR"; : > "$FAKE_ORDER"
   cat > "$T/bin/mise" <<S
 #!/usr/bin/env bash
 # mise x opentofu@<v> -- tofu ...
@@ -80,6 +83,39 @@ quota: ${4:-{instances: 2, cores: 2, memory: 1G, disk: 20G\}}
 ssh_keys: ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGV4YW1wbGVleGFtcGxlZXhhbXBsZWV4YW1wbGVleGFt op"]
 Y
   printf 'instances: %s\n' "${3:-{web1: {image: debian-13, cores: 1, memory: 512M, disk: 10G\}\}}" > "$d/lab.yml"
+}
+
+# The site has a public block, .160 to .163 dynamic, .164 to .167 static; its router a leg for each
+# tenant named. Usage: public_site [<name>=<number>...]
+public_site() {
+  local l legs=""
+  for l in "$@"; do legs+="${legs:+, }{\"name\": \"${l%=*}\", \"bridge\": \"t43${l#*=}\", \"cidr\": \"10.43.${l#*=}.0/24\", \"vip\": 1, \"first\": 2}"; done
+  cat > "$FAKE_CIM_DIR/site.json" <<J
+{"site": "lab", "block": "172.31.1.160/29", "host": "", "pools": {"dynamic": "172.31.1.160/30", "static": "172.31.1.164/30"},
+ "lan": "10.40.101.0/24", "storage": "", "supernet": "10.43.0.0/16", "routing": [40, 49], "exposed": [], "hosts": {}, "routers": ["router"],
+ "entry": {"kind": "router", "members": {"router1": {}, "router2": {}}, "legs": [$legs]}}
+J
+}
+# What the routers let in now, a line an address: <public> <private> <open, by commas>
+router() { cat "$FAKE_CIM_DIR/router" 2>/dev/null || true; }
+# cim's addresses, those that are not free: <address> <owner> <name> <to>
+held() { yq -p=json -oy -r '.addresses // {} | to_entries | .[] | .key + " " + .value.owner + " " + .value.name + " " + (.value.to // "-")' "$FAKE_CIM_DIR/public.json" 2>/dev/null | sort; }
+# At no moment did a router send to an instance that was not there: made after, gone before
+order_ok() {
+  python3 - "$FAKE_ORDER" <<'PYTHON'
+import sys
+there, last = set(), set()
+for n, l in enumerate(open(sys.argv[1]), 1):
+    what, *more = l.split()
+    if what == "made":
+        there.add(more[0])
+    elif what == "gone":
+        there.discard(more[0])
+    else:
+        last = set(more)
+    if last - there:
+        sys.exit(f"line {n}: {l.strip()}: open to {last - there}, which is not there:\n" + open(sys.argv[1]).read())
+PYTHON
 }
 
 offer() { yq -i -p=json -o=json "$1" "$FAKE_OFFER"; }

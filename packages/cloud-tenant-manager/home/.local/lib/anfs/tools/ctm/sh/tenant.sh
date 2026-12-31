@@ -10,6 +10,7 @@
 #                         (an instance it lost keeps its number, in numbers.json, until it is gone).
 #                         applied: {<instance>: GiB}, there until that apply has ended well: the
 #                         disks as the last one that did left them
+#     public.json, public.pending    its public addresses (public.sh)
 #     record              <ok|failed|applying> <epoch> <fingerprint of the files> [<the apply's pid>]
 
 # A tenant from what was typed ([<env>/]<tenant>, or its directory), into REF ENV TENANT DIR
@@ -229,6 +230,9 @@ ctm_model_try() {
   printf '%s\n' "$said" > "$1"
 }
 
+# The same, MODEL as it was
+ctm_made_beside() { local model="$MODEL"; ctm_made; MODEL="$model"; }
+
 # What the files, as REQUEST has them, say of an instance at SITE: running, stopped, removed (not
 # there). Usage: ctm_wanted <name>
 ctm_wanted() {
@@ -331,6 +335,8 @@ ctm_status() {
     applying) if grep -qs ctm "/proc/$pid/cmdline"; then REPLY=applying; else REPLY=failed; fi ;;
     *) REPLY=failed ;;
   esac
+  # a change of its public addresses that was not confirmed; one that is on its way is another's to end
+  if [[ "$REPLY" != applying && -f "$d/public.pending" ]] && read -r pid < "$d/public.pending" && ! grep -qs ctm "/proc/$pid/cmdline"; then REPLY=failed; fi
 }
 
 # What a plan is made from, as 16 characters: the files, the model (so the offer), the state

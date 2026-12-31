@@ -1,8 +1,8 @@
 # cloud-tenant-manager (ctm)
 
 What a cluster's tenants have on it: for each a pool, a network and its instances, made by OpenTofu
-from two small files. ctm runs on the site's host (Linux), beside cim, and learns the site from one
-command of cim's, `cim cluster offer`: nothing else of cim's is read.
+from two small files. ctm runs on the site's host (Linux), beside cim, learns the site from `cim cluster
+offer` and has its public addresses by `cim network address`: nothing else of cim's is read.
 
     ctm create lab/acme --site lab --ssh-key ~/.ssh/id_ed25519.pub
     ctm image list --site lab
@@ -14,7 +14,11 @@ command of cim's, `cim cluster offer`: nothing else of cim's is read.
     ctm instance attach acme web1    # its serial console; Ctrl-] leaves
     ctm instance update acme web1 --cores 2 --disk 20G    # in the file; the next apply does it
     ctm instance remove acme web1    # out of the file; the next apply destroys it
-    ctm update acme --cores 4 --memory 4G
+    ctm security-group create acme web --rule tcp:443:0.0.0.0/0
+    ctm instance update acme web1 --security-group web    # at once
+    ctm public-address create acme www; ctm public-address connect acme www web1    # at once
+    ctm public-address list acme; ctm public-address-pool list --site lab
+    ctm update acme --cores 4 --memory 4G --public-addresses 2
     ctm test acme        # what runs, against the files and the quota
     ctm destroy acme     # all of it, for good; its name is typed to confirm
     ctm list; ctm show acme; ctm validate
@@ -29,7 +33,7 @@ In `ANFS_CTM_TENANTS_DIR` (infra's `tenants/`: `ctm config set ANFS_CTM_TENANTS_
 name: acme
 number: 1                  # 1 to 254: its own for good, the same at every site
 sites: [lab]
-quota: {instances: 2, cores: 2, memory: 1G, disk: 20G}   # at each of its sites
+quota: {instances: 2, cores: 2, memory: 1G, disk: 20G, public_addresses: 1}   # at each of its sites
 ssh_keys: ["ssh-ed25519 AAAA... op"]   # optional: for the instances that take them
 ```
 
@@ -41,7 +45,8 @@ quota: {instances: 4, cores: 8, memory: 8G, disk: 80G}   # optional: this site's
 ```
 
 The quota holds at each site by itself: instances at one do not count at another. A site's own
-`quota:` takes the place of `tenant.yml`'s there, all four of its numbers. Over it is refused with
+`quota:` takes the place of `tenant.yml`'s there, its first four numbers all said. `public_addresses`, the
+static ones, may be left out: `tenant.yml`'s then, or 1. Over it is refused with
 the site's name and the numbers, before any site is asked.
 
 An instance is numbers, not a size's name. `image` is one the site offers, or its name without the
@@ -99,6 +104,47 @@ provider (0.123.1) does:
 
 A plan that would make an instance again, its disk lost, is refused unless its image's name changed
 (or its tenant's number, or its making had failed), and so is one with a smaller disk (`sh/rows.py`).
+
+## Public addresses
+
+Where a site has a public block (cim's `public_block`), an instance has at most one public address. The
+site's routers translate it both ways (1:1 NAT), so the instance knows nothing of it and is never
+restarted for it. `ctm help public` is the user's page, `ctm help public-door` the methods'.
+
+- **Dynamic**: given by itself to a new instance, unless `--no-public-address`. It goes back on `down` and when
+  the instance is removed, a restart keeps it, `up` gives one again.
+- **Static**: the tenant's, up to its quota, until it gives it back. `connect` puts it on an instance, running or
+  not; the instance's dynamic one goes back in the same step. `disconnect` gives it a dynamic one again.
+- **Security groups**: the tenant's named rules, given to instances. With none, all is closed.
+
+```yaml
+# lab/acme/lab.yml
+instances:
+  web1: {image: debian-13, cores: 1, memory: 512M, disk: 10G, public_address: true, security_groups: [web]}
+security_groups:
+  web:
+    - {protocol: tcp, port: 443, from: [0.0.0.0/0]}
+public_addresses:
+  www: {address: 172.31.1.164, instance: web1}
+```
+
+`public_address` not said is none: an instance of before 0.7.0 has none until it is asked for, and its
+plan shows no change. A site with no block, or a cim before 0.18.0, is as it was: `create` writes nothing of it,
+and cim is not asked again.
+
+`sh/public.py` is all of it: what the files want, what cim says is so, the steps between. cim has the
+list of who has what, under its lock; ctm asks with the tenant's name as the owner, so a tenant can name none
+but its own. An instance's dynamic one is `dynamic-<instance>` there.
+
+**The order.** What goes is closed before an instance is destroyed, as its private address is another's next;
+what comes is taken before anything is made, so an empty pool is said then; it is opened after the
+instance is made. `public.pending`, in ctm's state, is there from the first change until the last one is
+confirmed: a run that ends in between, or a router that did not answer, leaves the tenant `failed`, and the
+next apply gives the routers all of it again.
+
+A guest that shuts itself down keeps its dynamic address: ctm sees only what it did itself. A new
+tenant has no leg on the router yet, so its instances are made without an address, and the first apply after the
+leg gives it. An instance made again from another image is closed meanwhile and keeps its address.
 
 ## Shut down, started
 
@@ -225,6 +271,9 @@ that takes these and refuses everything else, with nothing run.
     ctm.instance.list, show, create, update, remove, down, up, restart
     ctm.instance.attach                  a stream (ctm help door)
     ctm.image.list
+    ctm.public_address.list, create, connect, disconnect, remove
+    ctm.public_address_pool.list
+    ctm.security_group.list, create, update, remove
     rpc.discover, anfs.version.show      what an SDK asks first; ctm's part alone
 
 Installing ctm does not open it. `ctm door up` does, as a service of yours that is there after a
@@ -253,13 +302,15 @@ the new one.
 `tests/power.bats` is an instance shut down, started and taken out.
 `tests/size.bats` is an instance's cores, memory and disk changed, and its own key.
 `tests/console.bats` is a login at the console, and the console on a terminal and by the door.
+`tests/public.bats` is public addresses and security groups, with cim's own `sh/public.py` behind the stand-in
+(`tests/fake-cim.py`), and checks after each run that no router sent to an instance that was not there.
 `tests/provider.bats` runs the real OpenTofu and provider against the stand-in API, which refuses
 what ctm's rights, as documented, do not allow; it needs the network. `tests/made-by-0.4.0` is what
 that ctm left (files, state, VMs), which a later one has to plan no change for. `tests/app.bats` is what a
 program needs of ctm, `tests/door.bats` the door, with core's own `anfs rpc` behind it. The bench needs a newer yq than its 4.52.4 (4.55.1 works): core's
 kinds register does not read with it, and then `-h` and `validate` end without a word.
 
-Only a cluster proves the rest: the provider with the real token, an instance's live status, that an
+Only a cluster proves the rest: a public address from outside (cim's part, tried in its own bench), the provider with the real token, an instance's live status, that an
 image reacts to its power button, that a disk grows under a running guest and its filesystem at its
 next start, what cloud-init does with an instance's keys and
 with a console's user, the console itself (Proxmox's websocket, and a second one on the same VM), the

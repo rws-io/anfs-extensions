@@ -28,11 +28,17 @@ import base64
 import hashlib
 import ipaddress
 import json
+import os
 import re
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import public  # noqa: E402  (beside this file: -I leaves its directory out)
+
 NAME = re.compile(r"^[a-z]([a-z0-9-]{0,18}[a-z0-9])?$")
 QUOTA = ("instances", "cores", "memory", "disk")
+# the static public addresses a tenant may hold at a site, and what holds where a quota does not say
+STATICS, STATICS_DEFAULT = "public_addresses", 1
 # what a plan needs of the offer; front_door and s3 are not among them
 NEEDS = ("api", "account", "zone", "range", "mtu", "cpu", "images", "storage", "vxlan")
 # a login at the console: a Linux user's name, and crypt(3)'s sha512, whole. Proxmox passes on what
@@ -90,7 +96,7 @@ class Files:
         self.r, self.problems = r, []
         # quota: the tenant's, which holds at each site by itself; own: that of a site which has one,
         # in its place there
-        self.quota, self.own, self.instances, self.dns, self.used = {}, {}, {}, {}, {}
+        self.quota, self.own, self.instances, self.dns, self.used, self.statics = {}, {}, {}, {}, {}, {}
         self.tenant_keys = True
         self.tenant()
         for site, doc in sorted(r["sites"].items()):
@@ -165,12 +171,14 @@ class Files:
         if not isinstance(q, dict):
             self.no(f, "quota", "quota: a map: {instances: 2, cores: 2, memory: 1G, disk: 20G}")
             return out
-        self.keys(f, "quota.", q, QUOTA)
+        self.keys(f, "quota.", q, (*QUOTA, STATICS))
         for k in QUOTA:
             if k not in q:
                 self.no(f, "quota", f"quota.{k}: not said")
             else:
                 out[k] = self.number(f, f"quota.{k}", k, q[k])
+        # not said: a site's own quota leaves it to tenant.yml's, and that to the default
+        out[STATICS] = self.number(f, f"quota.{STATICS}", STATICS, q[STATICS], 0) if STATICS in q else self.quota.get(STATICS, STATICS_DEFAULT)
         return out
 
     def at(self, site):
@@ -181,8 +189,8 @@ class Files:
         f = f"{site}.yml"
         doc = {} if doc is None else doc
         if not isinstance(doc, dict):
-            return self.no(f, "file", "not a map (quota, networks, instances)")
-        self.keys(f, "", doc, ("quota", "networks", "instances"))
+            return self.no(f, "file", "not a map (quota, networks, instances, public_addresses, security_groups)")
+        self.keys(f, "", doc, ("quota", "networks", "instances", "public_addresses", "security_groups"))
         if "quota" in doc:
             self.own[site] = self.quotas(f, doc["quota"])
         nets = doc.get("networks") or {"default": {}}
@@ -200,6 +208,8 @@ class Files:
         if not isinstance(want, dict):
             return self.no(f, "instances", "instances: a map, a name each")
         self.instances[site] = {}
+        groups = self.groups(f, doc)
+        self.statics[site] = self.addresses(f, doc, want)
         for name, i in want.items():
             where = f"instances.{name}"
             if not NAME.match(str(name)):
@@ -208,9 +218,18 @@ class Files:
             if not isinstance(i, dict):
                 self.no(f, "instances", f"{where}: a map: {{image: debian-13, cores: 1, memory: 512M, disk: 10G}}")
                 continue
-            self.keys(f, where + ".", i, ("image", "cores", "memory", "disk", "state", "tenant_keys", "ssh_public_key", "console"))
+            self.keys(f, where + ".", i, ("image", "cores", "memory", "disk", "state", "tenant_keys", "ssh_public_key", "console", "public_address", "security_groups"))
             if i.get("state", "running") not in ("running", "stopped"):
                 self.no(f, "instances", f"{where}.state: {json.dumps(i['state'])} is not running or stopped (not said: running)")
+            if not isinstance(i.get("public_address", False), bool):
+                self.no(f, "instances", f"{where}.public_address: {json.dumps(i['public_address'])} is not true or false (true: a dynamic one; not said: false)")
+            has = i.get("security_groups", [])
+            if not isinstance(has, list) or not all(isinstance(g, str) for g in has):
+                self.no(f, "instances", f"{where}.security_groups: a list of their names, e.g. [web]")
+            else:
+                for g in has:
+                    if g not in groups:
+                        self.no(f, "instances", f"{where}.security_groups: there is no group {json.dumps(g)} (security_groups: {', '.join(groups) or 'none'})")
             if not isinstance(i.get("image"), str) or not i["image"]:
                 self.no(f, "instances", f"{where}.image: not said")
             key = i.get("ssh_public_key")
@@ -233,6 +252,59 @@ class Files:
                 "key": key, "tenant_keys": shared,
                 "console": self.console(f, f"{where}.console", i.get("console")),
             }
+
+    def groups(self, f, doc):
+        """The names of the site's security groups, each a list of rules; what is wrong with them, said."""
+        all_, known = doc.get("security_groups") or {}, []
+        if not isinstance(all_, dict):
+            self.no(f, "security_groups", "security_groups: a map, a name each: {web: [{protocol: tcp, port: 443, from: [0.0.0.0/0]}]}")
+            return known
+        for name, rules in all_.items():
+            where = f"security_groups.{name}"
+            known.append(name)
+            if not NAME.match(str(name)):
+                self.no(f, "security_groups", f"{where}: a name is 1 to 20 lower-case letters, digits and dashes, a letter first")
+            if rules is not None and not isinstance(rules, list):
+                self.no(f, "security_groups", f"{where}: a list of rules")
+                continue
+            if len(rules or []) > public.RULES:
+                self.no(f, "security_groups", f"{where}: {len(rules)} rules, and a group has {public.RULES} at most")
+            for n, r in enumerate(rules or [], 1):
+                try:
+                    public.rule(r)
+                except ValueError as e:
+                    self.no(f, "security_groups", f"{where}: rule {n}: {e}")
+        return known
+
+    def addresses(self, f, doc, instances):
+        """How many static addresses the tenant holds at the site; what is wrong with them, said."""
+        all_, of, at = doc.get("public_addresses") or {}, {}, {}
+        if not isinstance(all_, dict):
+            self.no(f, "public_addresses", "public_addresses: a map, a name each: {web: {address: 172.31.1.164, instance: web1}}")
+            return 0
+        for name, a in all_.items():
+            where = f"public_addresses.{name}"
+            if not NAME.match(str(name)) or str(name).startswith(public.DYNAMIC):
+                self.no(f, "public_addresses", f"{where}: a name is 1 to 20 lower-case letters, digits and dashes, a letter first, and does not begin {public.DYNAMIC}")
+            if not isinstance(a, dict):
+                self.no(f, "public_addresses", f"{where}: a map: {{address: 172.31.1.164, instance: web1}}")
+                continue
+            self.keys(f, where + ".", a, ("address", "instance"))
+            try:
+                has = str(ipaddress.IPv4Address(a.get("address") if isinstance(a.get("address"), str) else ""))
+            except ValueError:
+                self.no(f, "public_addresses", f"{where}.address: {json.dumps(a.get('address'))} is not an address: ctm public-address create writes it")
+            else:
+                if at.setdefault(has, name) != name:
+                    self.no(f, "public_addresses", f"{where}.address: {has} is {at[has]}'s already")
+            inst = a.get("instance")
+            if inst is None:
+                continue
+            if not isinstance(inst, str) or inst not in instances:
+                self.no(f, "public_addresses", f"{where}.instance: there is no instance {json.dumps(inst)}")
+            elif of.setdefault(inst, name) != name:
+                self.no(f, "public_addresses", f"{where}.instance: {inst} has {of[inst]} already: an instance has one public address")
+        return len(all_)
 
     def console(self, f, where, c):
         """A login at the instance's console, {user, hash}, or None. What is wrong with it is said
@@ -265,6 +337,10 @@ class Files:
                     self.no(f"{site}.yml" if site in self.own else "tenant.yml", "quota",
                             f"over the quota at {site}: {k}: {said(k, used)} asked for by "
                             f"{n} instance{'s' * (n != 1)}, the quota is {said(k, quota[k])}")
+            held = self.used[site][STATICS] = self.statics.get(site, 0)
+            if self.r["site"] in ("", site) and quota.get(STATICS) is not None and held > quota[STATICS]:
+                self.no(f"{site}.yml" if site in self.own else "tenant.yml", "quota",
+                        f"over the quota at {site}: {STATICS}: {held} asked for, the quota is {quota[STATICS]}")
 
 
 def resolve(name, images):
@@ -371,9 +447,13 @@ def update(r):
     # a site's own quota is all of it: what is not said is what holds there now
     now = had or tenant.get("quota") or {}
     want, changed = dict(doc), []
+
+    def was(k):
+        return now.get(k, (tenant.get("quota") or {}).get(k, STATICS_DEFAULT) if k == STATICS else "none")
+
     if quota:
         want["quota"] = {**now, **quota}
-        changed += [f"{k}{' at ' + site if site else ''}: {now.get(k, 'none')} -> {v}" for k, v in quota.items() if now.get(k) != v]
+        changed += [f"{k}{' at ' + site if site else ''}: {was(k)} -> {v}" for k, v in quota.items() if was(k) != v or k not in now]
         if site and not had and not changed:
             changed = [f"quota at {site}: its own, as tenant.yml's is now"]
     old = doc.get("ssh_keys") or []
@@ -385,7 +465,7 @@ def update(r):
     r = {**r, "sites": {**r["sites"], site: want}} if site else {**r, "tenant": want}
     files, over, left, stop = Files(r), [], [], []
     for p in files.problems:
-        m = re.match(r"over the quota at ([^:]+): ([a-z]+): ", p[2])
+        m = re.match(r"over the quota at ([^:]+): ([a-z_]+): ", p[2])
         if m and m[2] in quota and (m[1] == site if site else m[1] not in files.own):
             over.append([m[2], p[2]])
         elif none and p not in before and ".ssh_public_key: nobody could log in" in p[2]:
@@ -408,7 +488,7 @@ def main(what, r):
     if not files.problems:
         if r["site"] in files.used:
             used, quota = files.used[r["site"]], files.at(r["site"])
-            out["sums"] = [[k, said(k, used[k]), said(k, quota[k])] for k in QUOTA]
+            out["sums"] = [[k, said(k, used[k]), said(k, quota[k])] for k in (*QUOTA, STATICS)]
         if what == "build":
             if r["site"] not in files.instances:
                 files.no(f"{r['site']}.yml", "file", "not there")

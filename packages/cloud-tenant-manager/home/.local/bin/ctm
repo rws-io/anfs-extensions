@@ -50,6 +50,8 @@ ANFS_CTM_LIB_HOME="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/
 source "$ANFS_CTM_LIB_HOME/sh/tenant.sh"
 # shellcheck source=/dev/null
 source "$ANFS_CTM_LIB_HOME/sh/tofu.sh"
+# shellcheck source=/dev/null
+source "$ANFS_CTM_LIB_HOME/sh/public.sh"
 
 # shellcheck disable=SC2034 # read by cli.sh
 CLI_TOOL=ctm
@@ -74,7 +76,7 @@ cli_cmd "tenant show" "One tenant: its number, quota, network, instances, router
 What its files say, and, once planned or applied, the network, the VM IDs and addresses it
 was given and the leg its site's router needs. An instance taken out of the file is there, as
 removed, until ctm apply has destroyed it. Asks no cluster." "${_tenant[@]}" "${_site[@]}" \
-  --detail "tenant:Name status number# site dir quota[name,used,limit] own_quota?:- ssh_keys[]:SSH_keys network cidr gateway instances[name,address,vmid,image,state]:Instances leg:Router_leg" \
+  --detail "tenant:Name status number# site dir quota[name,used,limit] own_quota?:- ssh_keys[]:SSH_keys network cidr gateway instances[name,address,vmid,image,state,public_address]:Instances leg:Router_leg" \
   --example "ctm show acme"
 cli_cmd "tenant create" "A new tenant's two files, to fill in
 
@@ -88,6 +90,7 @@ and <site>.yml (no instance yet) in ANFS_CTM_TENANTS_DIR. Nothing in the cluster
   --opt "--cores N: The quota: cores in all (default 2)" \
   --opt "--memory SIZE: The quota: memory in all (default 1G)" \
   --opt "--disk SIZE: The quota: disk in all (default 20G)" \
+  --opt "--public-addresses N: The quota: static public addresses (default 1)" \
   --example "ctm create lab/acme --site lab --ssh-key ~/.ssh/id_ed25519.pub"
 cli_cmd "tenant update" "Change a tenant's quota or its keys
 
@@ -101,6 +104,7 @@ were made with, until somebody changes them inside. Neither needs an apply." \
   --opt "--cores N: The quota: cores in all" \
   --opt "--memory SIZE: The quota: memory in all" \
   --opt "--disk SIZE: The quota: disk in all" \
+  --opt "--public-addresses N: The quota: static public addresses" \
   --opt "--ssh-public-key TEXT...: A public key, its one line; one for each who logs in" \
   --opt "--no-keys: No key: each new instance has its own" \
   --example "ctm update acme --cores 4 --memory 4G" --example "ctm update acme --site lab --disk 40G"
@@ -109,8 +113,8 @@ cli_cmd "tenant plan" "What apply would change; nothing is changed
 The files are checked first and summed against the quota: over it is refused with the
 numbers, before the site is asked anything. Then the site's offer (cim cluster offer), each
 item ctm needs being ok; then OpenTofu's plan, and whether what it would make is there
-already. Ends with the leg the site's router needs, and the plan's id: ctm apply --plan ID makes
-that and nothing else." "${_tenant[@]}" "${_site[@]}" \
+already. An instance's row says the public address that comes or goes with it. Ends with the leg
+the site's router needs, and the plan's id: ctm apply --plan ID makes that and nothing else." "${_tenant[@]}" "${_site[@]}" \
   --example "ctm plan acme"
 cli_cmd "tenant apply" "Make the tenant what its files say
 
@@ -125,8 +129,8 @@ have to be as they were. Its output piped, it goes on when the reader has gone."
 cli_cmd "tenant test" "What runs, against the files and the quota
 
 Asks the cluster, with ctm's token: the pool, the network applied on the nodes, each instance
-running with its cores, memory, network and address, nothing else in the pool, and the sums
-within the quota. Whether tenants are kept apart is tried from inside an instance, by hand:
+running with its cores, memory, network and address, nothing else in the pool, the sums
+within the quota, and, asked of cim, its public addresses and what is open on them. Whether tenants are kept apart is tried from inside an instance, by hand:
 ctm help isolation. Exit 1 when a check fails." "${_tenant[@]}" "${_site[@]}" \
   --example "ctm test acme"
 cli_cmd "tenant destroy" "Everything the tenant has at a site, for good
@@ -146,12 +150,13 @@ Those in its files, at every site it is at. STATUS, asked of the cluster now: ru
 pending (in the file, not made: ctm apply), unknown (the cluster could not be asked). STATE is
 what the file says: running, stopped (ctm instance down), removed (out of the file, and still
 there: ctm apply destroys it). The image, cores, memory and disk are the file's; the address and the VM ID, those given on its first apply;
-the node, where it is now." "${_tenant[@]}" \
-  --table "MACHINE:name STATUS:status STATE:state SITE:site ADDRESS:address IMAGE:image :vmid# :node :cores# :memory :disk :console_user :ssh_public_key :tenant_keys?" \
+the node, where it is now. The public address, dynamic, or static with its name, is the one ctm last had
+from the site." "${_tenant[@]}" \
+  --table "MACHINE:name STATUS:status STATE:state SITE:site ADDRESS:address IMAGE:image PUBLIC_ADDRESS:public_address SECURITY_GROUPS:security_groups[] :open[] :public_address_kind :public_address_name :dynamic_address? :vmid# :node :cores# :memory :disk :console_user :ssh_public_key :tenant_keys?" \
   --example "ctm instance list acme"
 cli_cmd "instance show" "One instance: its status, address, node and size" \
   "${_tenant[@]}" --arg "name: The instance" "${_site[@]}" \
-  --detail "name:Name status state site address image vmid#:VM node cores# memory disk console_user:Console_login ssh_public_key:SSH_key tenant_keys?" \
+  --detail "name:Name status state site address public_address public_address_kind public_address_name dynamic_address? security_groups[] open[] image vmid#:VM node cores# memory disk console_user:Console_login ssh_public_key:SSH_key tenant_keys?" \
   --example "ctm instance show acme web1"
 # An anfs of before 0.53 has no --sensitive, and logs an option's value with its command: hence - below
 _secret=()
@@ -159,12 +164,12 @@ _secret=()
 cli_cmd "instance create" "Write a new instance into the tenant's file
 
 Into <env>/<tenant>/<site>.yml, everything else in it as it was. What ctm validate refuses is
-refused, over the quota too, and nothing is written. Nothing in the cluster: ctm apply.
-Who logs in is said here, for good, one at least: --ssh-public-key, a key of its own; --tenant-keys, the
-tenant's; --console-user, with the hash of a password, at its console (ctm instance attach), in the
-place of the image's own user, for ssh's keys too. ssh takes no password." \
-  "${_tenant[@]}" --arg "name: The instance: 1 to 20 lower-case letters, digits and dashes" "${_site[@]}" \
-  --opt "--image IMAGE: One the site offers (ctm image list), its date left out or not" \
+refused, and nothing is written. Nothing in the cluster: ctm apply. Its public address: ctm help
+public. Who logs in is said here, for good, one way at least: --ssh-public-key, --tenant-keys,
+or --console-user, with a password's hash, at its console (ctm instance attach), in the place
+of the image's own user, for ssh's keys too. ssh takes no password." \
+  "${_tenant[@]}" --arg "name: 1 to 20 lower-case letters, digits, dashes" "${_site[@]}" \
+  --opt "--image IMAGE: One of ctm image list's, its date or not" \
   --opt "--cores N: How many" \
   --opt "--memory SIZE: 512M, 2G" \
   --opt "--disk SIZE: 10G" \
@@ -172,9 +177,11 @@ place of the image's own user, for ssh's keys too. ssh takes no password." \
   --opt "--tenant-keys: The tenant's keys log in to it too" \
   --opt "--console-user USER: Who logs in at its console (not root)" \
   --opt "--console-password-hash HASH: Its sha512 hash (openssl passwd -6); -: stdin" \
+  --opt "--no-public-address: Without a dynamic one from the site" \
+  --opt "--security-group NAME...: What is let in from outside; not said: nothing" \
   "${_secret[@]}" \
   --example "ctm instance new acme web1 --tenant-keys --image debian-13 --cores 1 ..."
-cli_cmd "instance update" "Change an instance's cores, memory or disk
+cli_cmd "instance update" "Change an instance's size, its public address or its groups
 
 In <env>/<tenant>/<site>.yml, everything else in it as it was; what is not named stays. Nothing in
 the cluster: ctm apply. Over the quota is refused, and so is a disk smaller than the last apply
@@ -182,11 +189,18 @@ made it: a disk only grows. Until the apply what was there before can be written
 made yet is made with the new numbers. The disk and what is on it stay. For new cores or memory the
 apply cuts the instance's power and starts it again: shut it down first (ctm instance down) to
 have nothing cut. One that is shut down stays so. A disk alone grows while the instance runs, and
-its filesystem at its next start (ctm instance restart)." \
+its filesystem at its next start (ctm instance restart).
+
+A dynamic public address and the security groups are changed at once, with no apply and nothing
+restarted. The groups given are all it has from then on (ctm help public)." \
   "${_tenant[@]}" --arg "name: The instance" "${_site[@]}" \
   --opt "--cores N: How many" \
   --opt "--memory SIZE: 512M, 2G" \
   --opt "--disk SIZE: 20G: no smaller than it is" \
+  --opt "--public-address: A dynamic public address, when it has no static one" \
+  --opt "--no-public-address: None" \
+  --opt "--security-group NAME...: All the groups it is to have" \
+  --opt "--no-security-groups: None: closed" \
   --example "ctm instance update acme web1 --cores 2 --memory 2G" --example "ctm instance update acme web1 --disk 20G"
 cli_cmd "instance remove" "Take an instance out of the tenant's file
 
@@ -201,7 +215,8 @@ cli_cmd "instance down" "Shut an instance down, and keep it so
 Presses its power button and waits 90 seconds for it to be off. A guest that does not react runs
 on, and this fails and says so: --force cuts its power, as pulling the plug does. Once it is off
 the tenant's file says state: stopped, so that the next ctm apply leaves it down; while the file
-says so it does not start with its node either. It still counts in the quota." --changes --host \
+says so it does not start with its node either. It still counts in the quota. Its
+dynamic public address goes back to the pool; a static one stays." --changes --host \
   --opt "-n --dry-run: Say what would be done; change nothing" \
   --opt "-f --force: Cut the power: what the guest has not written is lost" \
   "${_tenant[@]}" --arg "name: The instance" "${_site[@]}" \
@@ -209,14 +224,15 @@ says so it does not start with its node either. It still counts in the quota." -
 cli_cmd "instance up" "Start an instance that is shut down
 
 Once it runs the tenant's file says so too (state: running, what an instance is when nothing is
-said)." --changes --host \
+said). It gets a dynamic public address again, if it is to have one: with none free it is not started." --changes --host \
   --opt "-n --dry-run: Say what would be done; change nothing" \
   "${_tenant[@]}" --arg "name: The instance" "${_site[@]}" \
   --example "ctm instance up acme web1"
 cli_cmd "instance restart" "Shut an instance down and start it again
 
 By its power button, as ctm instance down: a guest that does not react in 90 seconds runs on, and
-this fails and says so. One that does not run is not started: ctm instance up." --changes --host \
+this fails and says so. One that does not run is not started: ctm instance up. Its
+public address stays." --changes --host \
   --opt "-n --dry-run: Say what would be done; change nothing" \
   "${_tenant[@]}" --arg "name: The instance" "${_site[@]}" \
   --example "ctm instance restart acme web1"
@@ -230,6 +246,68 @@ door, or with --json: a JSON object a line, each way (ctm help door)." --grant t
   --opt "--cols N: With --json, how wide it is shown (default 80)" \
   --opt "--rows N: With --json, how high (default 24)" \
   --example "ctm instance attach acme web1"
+cli_group public-address "A tenant's public addresses, and the instances they are on"
+cli_cmd "public-address list" "A tenant's public addresses: the static ones, the instances' own
+
+STATUS: attached (it goes to INSTANCE), held (the tenant's, on no instance), pending (its instance is
+not made yet: ctm apply). A dynamic one has no name: it is its instance's while that runs." "${_tenant[@]}" \
+  --table "ADDRESS:address NAME:name KIND:kind INSTANCE:instance STATUS:status SITE:site" \
+  --example "ctm public-address list acme"
+cli_cmd "public-address create" "Take a static address: the tenant's until it gives it back
+
+One of the site's static pool, at once, and written in the tenant's file. Counted in its quota
+(public_addresses). It is on no instance: ctm public-address connect. None free is said, and nothing is
+done." "${_tenant[@]}" --arg "name: Its name: 1 to 20 lower-case letters, digits and dashes" "${_site[@]}" \
+  --example "ctm public-address create acme web"
+cli_cmd "public-address connect" "Put a static address on an instance
+
+At once, running or not, with nothing restarted: from then on the instance answers on it, and is seen as
+it from outside, and its dynamic one goes back to the pool. One that is on another instance moves. What
+is open stays the instance's security groups' to say." --changes --host \
+  --opt "-n --dry-run: Say what would be done; change nothing" \
+  "${_tenant[@]}" --arg "name: The static address" --arg "instance: The instance" "${_site[@]}" \
+  --example "ctm public-address connect acme web web1"
+cli_cmd "public-address disconnect" "Take a static address off its instance
+
+It stays the tenant's. The instance gets a dynamic one again, if it is to have one and one is free." --changes --host \
+  --opt "-n --dry-run: Say what would be done; change nothing" \
+  "${_tenant[@]}" --arg "name: The static address" "${_site[@]}" \
+  --example "ctm public-address disconnect acme web"
+cli_cmd "public-address remove" "Give a static address back to the site
+
+Refused while it is on an instance. Another tenant may have it after." --changes --host \
+  --opt "-n --dry-run: Say what would be done; change nothing" \
+  "${_tenant[@]}" --arg "name: The static address" "${_site[@]}" \
+  --example "ctm public-address rm acme web"
+cli_group public-address-pool "The public addresses a site gives out"
+cli_cmd "public-address-pool list" "A site's pools of public addresses, and how many are free
+
+dynamic: given to an instance as it starts. static: taken by a tenant. any: a site that does not split
+its block. Nothing at a site with no public addresses." \
+  --opt "--site SITE: The site" --table "POOL:pool TOTAL:total# FREE:free#" \
+  --example "ctm public-address-pool list --site lab"
+cli_group security-group "What is let in to a tenant's instances from outside"
+_rule='--rule RULE...: <protocol>:<port or range>:<network>, tcp:443:0.0.0.0/0; ping: icmp:<network>'
+cli_cmd "security-group list" "A tenant's security groups, their rules and who has them" "${_tenant[@]}" \
+  --table "GROUP:name RULES:rules[] INSTANCES:instances[] SITE:site" \
+  --example "ctm security-group list acme"
+cli_cmd "security-group create" "A new group: its name and its rules
+
+In the tenant's file. It lets nothing in until an instance has it (ctm instance update --security-group)." \
+  "${_tenant[@]}" --arg "name: Its name: 1 to 20 lower-case letters, digits and dashes" "${_site[@]}" --opt "$_rule" \
+  --example "ctm security-group create acme web --rule tcp:443:0.0.0.0/0"
+cli_cmd "security-group update" "Change a group's rules: those given are all it has
+
+At once, for each instance that has it, with nothing restarted; the open connections of what is closed end." \
+  "${_tenant[@]}" --arg "name: The group" "${_site[@]}" --opt "$_rule" --opt "--no-rules: None: it lets nothing in" \
+  --example "ctm security-group update acme web --rule tcp:443:0.0.0.0/0"
+cli_cmd "security-group remove" "Take a group away
+
+Refused while an instance has it." --changes \
+  --opt "-n --dry-run: Say what would be done; change nothing" \
+  "${_tenant[@]}" --arg "name: The group" "${_site[@]}" \
+  --example "ctm security-group rm acme web"
+unset _rule
 cli_group image "The images a site offers"
 cli_cmd "image list" "The images a site offers
 
@@ -279,7 +357,8 @@ topic_files() {
   name: acme
   number: 1              # 1 to 254, its own for good, the same at every site
   sites: [lab]
-  quota: {instances: 2, cores: 2, memory: 1G, disk: 20G}   # at each site
+  quota: {instances: 2, cores: 2, memory: 1G, disk: 20G,    # at each site
+          public_addresses: 1}                              # not said: 1
   ssh_keys: ["ssh-ed25519 AAAA... op"]                      # public ones; optional
 
   # lab/acme/lab.yml: what it has at the site lab
@@ -290,7 +369,15 @@ topic_files() {
       {image: debian-13, cores: 1, memory: 512M, disk: 10G,
        ssh_public_key: "ssh-ed25519 AAAA... app",           # optional
        tenant_keys: false,                                  # not said: true
-       console: {user: rob, password_hash: "$6$..."}}       # optional
+       console: {user: rob, password_hash: "$6$..."},       # optional
+       public_address: true,                                # a dynamic one; not said: false
+       security_groups: [web]}                              # not said: closed
+  security_groups:
+    web:
+      - {protocol: tcp, port: 443, from: [0.0.0.0/0]}
+      - {protocol: tcp, port: 8000-8100, from: [172.31.3.0/24]}
+  public_addresses:                                         # the static ones
+    api: {address: 172.31.1.164, instance: db1}             # ctm writes the address
   quota: {instances: 4, cores: 8, memory: 8G, disk: 80G}    # optional
 
 The quota holds at each site by itself: what is at one does not count at
@@ -416,12 +503,54 @@ was typed or shown.
 TOPIC
 }
 
+topic_public() {
+  cat <<'TOPIC'
+Where a site has public addresses (public_block in cim's files), an instance has at
+most one. The site's routers translate it to the instance's private one, both ways;
+the instance knows nothing of it, so nothing in it changes and it never restarts.
+
+dynamic   An instance gets one by itself as it is made, unless it was made with
+          --no-public-address. ctm instance down gives it back, and so does the apply
+          that removes the instance; a restart keeps it; ctm instance up gives one
+          again, maybe another. One shut down from the inside keeps it: ctm does not
+          see that.
+static    A tenant takes one (ctm public-address create), up to its quota, and keeps it
+          until it gives it back (remove). connect puts it on an instance, running or
+          not, and the instance's dynamic one goes back to the pool in the same step.
+          disconnect takes it off: the instance has a dynamic one again.
+
+An instance from before ctm 0.7.0, or from before the site had any, has none, and no
+plan says so. ctm instance update <tenant> <name> --public-address asks for one; a static
+one can be connected without that.
+
+ALL IS CLOSED until a security group opens it: a name and rules, each a protocol, a port
+or a range, and the network it is open to. An instance has any number of them. They hold
+for what comes in by the public address; instances of one tenant reach each other on
+every port.
+
+  ctm security-group create acme web --rule tcp:443:0.0.0.0/0 --rule tcp:22:172.31.3.0/24
+  ctm instance update acme web1 --security-group web
+  ctm public-address create acme www
+  ctm public-address connect acme www web1
+
+These act at once. The files say the same (ctm help files); written there by hand, the
+next ctm apply does it. When a pool is empty a plan with a new instance is refused before
+anything is made. ctm public-address-pool list says how many are free.
+
+A new tenant gets none until the site's router has its leg (ctm plan says the line): the
+instance is made, and the next ctm apply gives it its address.
+
+A change that a router did not confirm is said, and ctm list has the tenant as failed: ctm
+apply gives the routers all of it again.
+TOPIC
+}
+
 topic_public_door() {
   cat <<'TOPIC'
 Public addresses and security groups on ctm's door (ctm help door). tenant is
 <env>/<tenant>, or its name; site is needed when the tenant is at more than one.
 Each method that changes something acts at once and answers when it is so: no plan,
-no apply, no restart. Ask for these with a time limit of two minutes.
+no apply, no restart. Ask for these with a time limit of four minutes.
 
 THE POOLS
 
@@ -434,23 +563,23 @@ STATIC ADDRESSES: the tenant's until it gives them back
   ctm.public_address.list {tenant}
       [{name, address, kind, instance, status, site}]
       Every public address of the tenant's. kind static: name is its name. kind
-      dynamic: its instance's own, name is "". status: attached; held (static, on
+      dynamic: its instance's own, name is null. status: attached; held (static, on
       no instance); pending (its instance is not made yet: ctm apply)
   ctm.public_address.create {tenant, name, site}
-      {tenant, site, name, address, instance: "", status: "held"}
+      {tenant, site, name, address, instance: null, status: "held"}
       Fails: name invalid (not a name; or over the quota, the message begins "over
       the quota at"), taken, exhausted (no static address is free); site
       unavailable (it has no public addresses)
   ctm.public_address.connect {tenant, name, instance, site}
       {tenant, site, name, address, instance, was, dynamic, changed, made}
       The instance answers on it from then on, and its dynamic address goes back, in
-      one step. One on another instance moves: was is that instance ("": none).
-      dynamic: what the one it left has now ("": none). made false: the instance is
+      one step. One on another instance moves: was is that instance (null: none).
+      dynamic: what the one it left has now (null: none). made false: the instance is
       not made yet, and the address is its when it is
       Fails: name unknown; instance unknown, removed, taken (it has another static one)
   ctm.public_address.disconnect {tenant, name, site}
-      {tenant, site, name, address, instance: "", was, dynamic, changed}
-      It stays the tenant's. dynamic: the address its instance has in its place, ""
+      {tenant, site, name, address, instance: null, was, dynamic, changed}
+      It stays the tenant's. dynamic: the address its instance has in its place, null
       when it wants none, is shut down, or none is free
       Fails: name unknown
   ctm.public_address.remove {tenant, name, site}
@@ -461,7 +590,10 @@ SECURITY GROUPS: what is let in to an instance by its public address
 
   A rule is text, <protocol>:<port>:<from>, one network each:
       tcp:443:0.0.0.0/0    udp:8000-8100:172.31.3.0/24    icmp:0.0.0.0/0  (ping)
-  No group, or no rule: closed.
+  No group, or no rule: closed. A group is given to any number of instances, an
+  instance has any number of groups: what one of them lets in is let in.
+  A group is there as soon as it is created, so that a new instance's can be made
+  right before it: security_group.create, then instance.create with its name.
 
   ctm.security_group.list {tenant}
       [{name, rules: [..], instances: [..], site}]
@@ -488,11 +620,13 @@ INSTANCES, beside what they take and give in ctm help door
       apply (true: something waits). Fails: public_address exhausted, unavailable;
       security_group unknown
   ctm.instance.list, show
-      public_address            the one it has now, "" for none
-      public_address_kind       dynamic, static or ""
-      public_address_name       the static one's name, or ""
+      public_address            the one it has now, or null
+      public_address_kind       dynamic, static or null
+      public_address_name       the static one's name, or null
       dynamic_address           true: it is given one when it runs with no static one
       security_groups           [..]
+      open                      [..] every rule of all its groups, each once: what is
+                                let in when it has a public address. [] is closed
   ctm.instance.down       gives the dynamic one back; a static one stays
   ctm.instance.up         gives one again. Fails, not started: public_address
                           exhausted
@@ -511,7 +645,8 @@ THE REST
       Fails: public_address exhausted, before anything is made
 
 Any of those that change something may fail with field public_address and code
-  locked        75: cim is at work on the site; nothing is done, ask again
+  locked        cim is at work on the site, and was waited for; nothing is done, ask
+                again
   refused       cim did not take it; nothing is done
   unconfirmed   it is kept, and a router may not have it yet: ctm.tenant.show says
                 failed until the next plan and apply, which give it again. The rest of
@@ -556,6 +691,8 @@ complete_name() {
   done
 }
 
+complete_instance() { complete_name; }
+
 _tenant_rows() {
   local d number instances applied s at fp r
   for d in "$ANFS_CTM_TENANTS_DIR"/*/*/tenant.yml; do
@@ -588,7 +725,7 @@ _tenant_rows() {
 cmd_list() { _tenant_rows | anfs_table; }
 
 cmd_show() {
-  local f k used limit name address vmid image status state own=false
+  local f k used limit name address vmid image status state own=false public
   local -a keys
   local -A said=()
   MODEL=""
@@ -636,8 +773,10 @@ cmd_show() {
       said[$name]=1
       state="$(ctm_wanted "$name")"
       [[ "$state" != removed || -n "${VM[$name]:-}" ]] || continue
-      anfs_entry instances "$name" "$address, VM $vmid${image:+, $image}$([[ "$state" == running ]] || echo ", $state")" \
-        "address=$address" "vmid=$vmid" "image=$image" "state=$state"
+      ctm_public_of "$name"
+      public="${REPLY%% *}"
+      anfs_entry instances "$name" "$address, VM $vmid${image:+, $image}$([[ "$state" == running ]] || echo ", $state")${public:+, public $public}" \
+        "address=$address" "vmid=$vmid" "image=$image" "state=$state" "public_address=$public"
     done < <(
       for k in "$f" "$MODEL"; do
         yq -p=json -oy -r '.instances // {} | to_entries | .[] | .key + "\t" + (.value.address | sub("/.*", "")) + "\t" + (.value.vm_id | tostring) + "\t" + .value.image_name' <<< "$k"
@@ -654,6 +793,7 @@ _quota_read() {
   for k in instances cores; do
     [[ "${CLI_OPT[$k]:-2}" =~ ^[1-9][0-9]{0,4}$ ]] || cli_field_err "$k" invalid "--$k: ${CLI_OPT[$k]} is not a number"
   done
+  [[ "${CLI_OPT[public-addresses]:-1}" =~ ^(0|[1-9][0-9]{0,2})$ ]] || cli_field_err public_addresses invalid "--public-addresses: ${CLI_OPT[public-addresses]} is not a number"
   [[ "${CLI_OPT[memory]:-1G}" =~ ^[1-9][0-9]{0,6}[MG]$ ]] || cli_field_err memory invalid "--memory: write 512M or 2G"
   [[ "${CLI_OPT[disk]:-20G}" =~ ^[1-9][0-9]{0,6}[GT]$ ]] || cli_field_err disk invalid "--disk: write 10G"
 }
@@ -707,7 +847,7 @@ cmd_create() {
 name: $name
 number: $number # its own for good, the same at every site
 sites: [$site]
-quota: {instances: ${CLI_OPT[instances]:-2}, cores: ${CLI_OPT[cores]:-2}, memory: ${CLI_OPT[memory]:-1G}, disk: ${CLI_OPT[disk]:-20G}} # at each site
+quota: {instances: ${CLI_OPT[instances]:-2}, cores: ${CLI_OPT[cores]:-2}, memory: ${CLI_OPT[memory]:-1G}, disk: ${CLI_OPT[disk]:-20G}${CLI_OPT[public-addresses]:+, public_addresses: ${CLI_OPT[public-addresses]}}} # at each site
 # Public keys: who logs in to the instances that take them (tenant_keys)
 ssh_keys:${key:+
   - "$key"}
@@ -731,11 +871,11 @@ cmd_update() {
   ctm_ref_die "$1"
   [[ -z "$site" ]] || ctm_site
   _quota_read
-  for k in instances cores memory disk; do
-    v="${CLI_OPT[$k]:-}"
+  for k in instances cores memory disk public_addresses; do
+    v="${CLI_OPT[${k//_/-}]:-}"
     [[ -n "$v" ]] || continue
     # checked above: no character in it to escape
-    [[ "$k" == instances || "$k" == cores ]] || v="\"$v\""
+    [[ "$k" != memory && "$k" != disk ]] || v="\"$v\""
     set+=".quota.$k = $v | "
     quota="${quota%\}}$([[ "$quota" == "{}" ]] || echo ,)\"$k\":$v}"
   done
@@ -753,7 +893,7 @@ cmd_update() {
     [[ -z "$site" ]] || cli_field_err no_keys invalid "a tenant's keys are the same at every site: without --site"
     (( ${#keys[@]} == 0 )) || cli_field_err no_keys invalid "--ssh-public-key or --no-keys, not both"
   fi
-  [[ "$quota" != "{}" || ${#keys[@]} -gt 0 || "$none" == true ]] || cli_usage_err "say what to change: --instances, --cores, --memory, --disk, --ssh-public-key or --no-keys"
+  [[ "$quota" != "{}" || ${#keys[@]} -gt 0 || "$none" == true ]] || cli_usage_err "say what to change: --instances, --cores, --memory, --disk, --public-addresses, --ssh-public-key or --no-keys"
   # tenant.yml is every site's
   while IFS= read -r SITE; do [[ -z "$SITE" ]] || { ctm_lock; fp[$SITE]="$(ctm_fp)"; }; done < <(ctm_sites)
   SITE=""
@@ -834,12 +974,14 @@ _live() {
 
 # The instances of the file at SITE, as rows
 _instance_rows() {
-  local f doc err live="" asked=true vmid name status state node cores image memory disk user key shared
+  local f doc err live="" asked=true vmid name status state node cores image memory disk user key shared wants groups open public kind static
   local -A now=() here=()
   ctm_yaml "$DIR/$SITE.yml" || anfs_die_next "ctm validate $REF" "$(anfs_display "$DIR/$SITE.yml") does not read: $REPLY"
-  doc="$(US=$'\x1f' yq -p=json -oy -r '.instances // {} | to_entries | .[]
+  doc="$(US=$'\x1f' yq -p=json -oy -r '(.security_groups // {}) as $g | .instances // {} | to_entries | .[]
     | [.key, .value.image // "", .value.cores // "", .value.memory // "", .value.disk // "", .value.state // "running", (.value.console | select(tag == "!!map") | .user) // "",
-      (.value.ssh_public_key // "" | tostring | split("\n") | .[0]), (.value.tenant_keys == false | not)] | map(tostring) | join(strenv(US))' <<< "$REPLY" 2>/dev/null)" \
+      (.value.ssh_public_key // "" | tostring | split("\n") | .[0]), (.value.tenant_keys == false | not),
+      (.value.public_address == true), (.value.security_groups // [] | map(tostring) | join(" ")),
+      ((.value.security_groups // []) as $has | [$g | to_entries | .[] | select(.key as $k | $has | any_c(. == $k)) | .value // [] | .[] | ([.protocol, .port // ""] | map(tostring) | map(select(. != "")) | join(":")) as $p | .from[] | $p + ":" + .] | unique | join(" "))] | map(tostring) | join(strenv(US))' <<< "$REPLY" 2>/dev/null)" \
     || anfs_die_next "ctm validate $REF" "the instances in $(anfs_display "$DIR/$SITE.yml") do not read"
   ctm_made
   err="$(mktemp)"
@@ -857,11 +999,11 @@ _instance_rows() {
   for name in "${!VM[@]}"; do [[ -n "${here[$name]:-}" ]] || printf '%s\n' "$name"; done | sort > "$err"
   while IFS= read -r name; do
     doc+=$'\n'"$(N="$name" US=$'\x1f' yq -p=json -oy -r '(.instances[strenv(N)] // {}) as $i
-      | [strenv(N), $i.image_name // "", $i.cores // "", ($i.memory // "" | tostring | sub("(.)$", "${1}M")), ($i.disk // "" | tostring | sub("(.)$", "${1}G")), "removed", $i.console_user // "", $i.ssh_public_key // "", ($i.tenant_keys == false | not)]
+      | [strenv(N), $i.image_name // "", $i.cores // "", ($i.memory // "" | tostring | sub("(.)$", "${1}M")), ($i.disk // "" | tostring | sub("(.)$", "${1}G")), "removed", $i.console_user // "", $i.ssh_public_key // "", ($i.tenant_keys == false | not), false, "", ""]
       | map(tostring) | join(strenv(US))' <<< "$MODEL")"
   done < "$err"
   rm -f "$err"
-  while IFS=$'\x1f' read -r name image cores memory disk state user key shared; do
+  while IFS=$'\x1f' read -r name image cores memory disk state user key shared wants groups open; do
     [[ -n "$name" ]] || continue
     vmid="${VM[$name]:-}" node=""
     if [[ -z "$vmid" ]]; then status=pending
@@ -876,7 +1018,9 @@ _instance_rows() {
     [[ "$cores" =~ ^[0-9]+$ ]] || cores=""
     # never what is not a public one
     [[ "$key" =~ $_KEY ]] || key=""
-    anfs_row "$name" "$status" "$state" "$SITE" "${ADDRESS[$name]:-}" "$image" "$vmid" "$node" "$cores" "$memory" "$disk" "$user" "$key" "$shared"
+    ctm_public_of "$name"
+    read -r public kind static <<< "$REPLY"
+    anfs_row "$name" "$status" "$state" "$SITE" "${ADDRESS[$name]:-}" "$image" "$public" "$groups" "$open" "$kind" "$static" "$wants" "$vmid" "$node" "$cores" "$memory" "$disk" "$user" "$key" "$shared"
   done <<< "$doc"
 }
 
@@ -895,15 +1039,20 @@ cmd_instance_show() {
   row="$(awk -F"$ANFS_US" -v n="$2" '$1 == n' <<< "$rows")"
   [[ -n "$row" ]] || cli_field_err --exit 1 --next "ctm instance list $REF" name unknown "$REF has no instance $2 at $SITE"
   IFS=$'\x1f' read -ra v <<< "$row"
-  for k in name status state site address image vmid node cores memory disk console_user ssh_public_key tenant_keys; do
-    anfs_field "$k" "${v[0]:-}"
+  for k in name status state site address image public_address security_groups open public_address_kind public_address_name dynamic_address \
+    vmid node cores memory disk console_user ssh_public_key tenant_keys; do
+    if [[ "$k" == security_groups || "$k" == open ]]; then
+      # shellcheck disable=SC2086 # names or rules, by spaces
+      anfs_items "$k" ${v[0]:-}
+    else anfs_field "$k" "${v[0]:-}"
+    fi
     v=("${v[@]:1}")
   done
   anfs_detail
 }
 
 cmd_instance_create() {
-  local name="$2" k v f new text
+  local name="$2" k v f new text public=""
   ctm_ref_die "$1"; ctm_site
   [[ "$name" =~ ^[a-z]([a-z0-9-]{0,18}[a-z0-9])?$ ]] \
     || cli_field_err name invalid "an instance's name is 1 to 20 lower-case letters, digits and dashes, a letter first"
@@ -951,6 +1100,18 @@ cmd_instance_create() {
   ctm_made
   [[ -z "${VM[$name]:-}" ]] \
     || cli_field_err --exit 73 --next "ctm plan $REF" name taken "$name was taken out of $REF's file at $SITE and is still there: ctm apply destroys it first"
+  _groups_known
+  # as on the site it is to be on: where there are none its file does not speak of one, now or later
+  if ! ${CLI_OPT[no-public-address]:-false}; then
+    ctm_public room "$(yq -p=json -o=json -I=0 '.sites[strenv(S)]' <<< "$REQUEST")" || ctm_public_no public_address "nothing is written (--no-public-address asks for none)"
+    if [[ "$(ctm_p .offered)" == true ]]; then
+      (( $(ctm_p .free) > 0 )) || cli_field_err --exit 1 public_address exhausted \
+        "no dynamic public address is free at $SITE for $name; nothing is written (--no-public-address makes it without)"
+      public=true
+    fi
+  fi
+  E="$(P="$public" G="$GROUPS_JSON" yq -p=json -o=json -I=0 '(select(strenv(P) != "") | .public_address) = true
+    | (select(strenv(G) != "[]") | .security_groups) = (strenv(G) | from_json)' <<< "$new")"
   REQUEST="$(yq -p=json -o=json -I=0 '.sites[strenv(S)].instances[strenv(N)] = (strenv(E) | from_json)' <<< "$REQUEST")"
   _instance_checked "$name"
   text="$(yq '.instances[strenv(N)] = (strenv(E) | from_json | ... style="" | . style="flow") | .instances style=""' "$f")"
@@ -959,6 +1120,17 @@ cmd_instance_create() {
   anfs_item "$name" created "in $REF's file at $SITE; not made yet"
   anfs_result tenant "$REF" site "$SITE" name "$name" status pending
   anfs_next "ctm plan $REF"
+}
+
+# The groups --security-group names, into GROUPS_JSON; one the site's file (S, in REQUEST) has not is
+# refused
+_groups_known() {
+  local g
+  GROUPS_JSON="$(G="${CLI_OPT[security-group]:-}" yq -n -o=json -I=0 'strenv(G) | split("\n") | map(select(. != "")) | unique')"
+  while IFS= read -r g; do
+    [[ -z "$g" || "$(G="$g" yq -p=json -oy '.sites[strenv(S)].security_groups // {} | has(strenv(G))' <<< "$REQUEST")" == true ]] \
+      || cli_field_err --exit 1 --next "ctm security-group list $REF" security_group unknown "$REF has no security group $g at $SITE"
+  done <<< "${CLI_OPT[security-group]:-}"
 }
 
 # REQUEST with an instance as it is to be, checked: what is wrong with it is the fault of the option
@@ -1005,23 +1177,33 @@ _instance_there() {
 }
 
 cmd_instance_update() {
-  local name="$2" k set="" want text least=0 disk="${CLI_OPT[disk]:-}" made=true off=false
+  local name="$2" k set="" want text least=0 disk="${CLI_OPT[disk]:-}" made=true off=false public=false size=false first=file ok=true
   local -a changed=()
   local -A had=()
   for k in cores memory disk; do
     [[ -n "${CLI_OPT[$k]+set}" ]] || continue
-    set+="${set:+ | }.instances[strenv(N)].$k = strenv(${k^^})"
+    set+="${set:+ | }.instances[strenv(N)].$k = strenv(${k^^})" size=true
   done
-  [[ -n "$set" ]] || cli_field_err cores required "say what to change: --cores, --memory or --disk"
+  ! ${CLI_OPT[public-address]:-false} || ! ${CLI_OPT[no-public-address]:-false} || cli_field_err public_address invalid "--public-address or --no-public-address, not both"
+  [[ -z "${CLI_OPT[security-group]+set}" ]] || ! ${CLI_OPT[no-security-groups]:-false} || cli_field_err security_group invalid "--security-group or --no-security-groups, not both"
+  if ${CLI_OPT[public-address]:-false}; then set+="${set:+ | }.instances[strenv(N)].public_address = true" public=true; fi
+  if ${CLI_OPT[no-public-address]:-false}; then set+="${set:+ | }.instances[strenv(N)].public_address = false" public=true first=cim; fi
+  if [[ -n "${CLI_OPT[security-group]+set}" ]] || ${CLI_OPT[no-security-groups]:-false}; then
+    set+="${set:+ | }.instances[strenv(N)].security_groups = (strenv(GROUPS_JSON) | from_json | ... style=\"\" | . style=\"flow\")" public=true
+  fi
+  ! ${CLI_OPT[no-security-groups]:-false} || first=cim
+  [[ -n "$set" ]] || cli_field_err cores required "say what to change: --cores, --memory, --disk, --public-address or --security-group (or --no- either)"
   if [[ -n "${CLI_OPT[cores]+set}" ]]; then
     [[ "${CLI_OPT[cores]}" =~ ^[1-9][0-9]{0,4}$ ]] || cli_field_err cores invalid "${CLI_OPT[cores]:-nothing} is not a number of cores"
     set="${set/strenv(CORES)/(strenv(CORES) | to_number)}"
   fi
   _instance_held "$@"
   export CORES="${CLI_OPT[cores]:-}" MEMORY="${CLI_OPT[memory]:-}" DISK="$disk" S="$SITE"
+  ctm_request
+  _groups_known
+  export GROUPS_JSON
   want="$(yq -p=json -o=json -I=0 "$set" <<< "$DOC" 2>/dev/null)" \
     || anfs_die_next "ctm validate $REF" "$name in $(anfs_display "$FILE") does not read"
-  ctm_request
   REQUEST="$(W="$want" yq -p=json -o=json -I=0 '.sites[strenv(S)] = (strenv(W) | from_json)' <<< "$REQUEST")"
   _instance_checked "$name"
   if [[ -z "${VM[$name]:-}" ]]; then made=false
@@ -1038,31 +1220,59 @@ cmd_instance_update() {
     had[$k]="$(K="$k" yq -p=json -oy -r '.instances[strenv(N)][strenv(K)] // "none"' <<< "$DOC")"
     [[ -z "${CLI_OPT[$k]:-}" || "${CLI_OPT[$k]}" == "${had[$k]}" ]] || changed+=("$k")
   done
-  if (( ${#changed[@]} == 0 )); then
+  size=false
+  (( ${#changed[@]} == 0 )) || size=true
+  if $public; then
+    if ${CLI_OPT[public-address]:-false}; then
+      ctm_public pools "$want" || ctm_public_no public_address "nothing is changed"
+      [[ "$(ctm_p .offered)" == true ]] || cli_field_err --exit 1 public_address unavailable "$SITE has no public addresses; nothing is changed"
+    fi
+    for k in public_address security_groups; do
+      had[$k]="$(K="$k" yq -p=json -oy -r '.instances[strenv(N)][strenv(K)] // [] | select(tag == "!!seq") |= join(" ")' <<< "$DOC")"
+      CLI_OPT[$k]="$(K="$k" yq -p=json -oy -r '.instances[strenv(N)][strenv(K)] // [] | select(tag == "!!seq") |= join(" ")' <<< "$want")"
+      [[ "${had[$k]}" == "${CLI_OPT[$k]}" ]] || changed+=("$k")
+    done
+  fi
+  if (( ${#changed[@]} == 0 )) && ! $public; then
     anfs_item "$name" unchanged "$REF's file at $SITE says so already"
   else
     text="$(yq "$set" "$FILE")"
-    ctm_file_put "$FILE" "$text" "$want" "change $name" || anfs_die "$(anfs_display "$FILE") could not be written"
-    for k in "${changed[@]}"; do anfs_item "$name" updated "$k: ${had[$k]} -> ${CLI_OPT[$k]}"; done
+    if $public; then
+      [[ "$(yq -p=json -oy '.instances[strenv(N)].state // "running"' <<< "$DOC")" != stopped ]] || off=true
+      ctm_public_write "$first" "$text" "$want" "change $name" \
+        "$(! ${CLI_OPT[public-address]:-false} || $off || ! $made || printf '{"start": ["%s"]}' "$name")" || ok=false
+      $ok || ctm_public_done || ctm_public_no public_address "nothing is changed"
+    else
+      ctm_file_put "$FILE" "$text" "$want" "change $name" || anfs_die "$(anfs_display "$FILE") could not be written"
+    fi
+    (( ${#changed[@]} > 0 )) || anfs_item "$name" unchanged "$REF's file at $SITE says so already"
+    for k in "${changed[@]}"; do anfs_item "$name" updated "${k//_/ }: ${had[$k]:-none} -> ${CLI_OPT[$k]:-none}"; done
+    $ok || ctm_public_no public_address "$REF's file says so"
     [[ "$(yq -p=json -oy '.instances[strenv(N)].state // "running"' <<< "$DOC")" != stopped ]] || off=true
     if ! $made; then anfs_note "it is not made yet: ctm apply makes it so"
+    elif ! $size; then :
     elif $off; then anfs_note "the next ctm apply does it; $name is shut down, and stays so"
-    elif [[ "${changed[*]}" == disk ]]; then
+    elif [[ " ${changed[*]} " != *" cores "* && " ${changed[*]} " != *" memory "* ]]; then
       anfs_note "the next ctm apply grows the disk as $name runs; its filesystem grows at its next start (ctm instance restart)"
     else
       anfs_note "the next ctm apply cuts $name's power and starts it again, its disk kept; ctm instance down before it, and up after, cuts nothing"
     fi
   fi
   anfs_result tenant "$REF" site "$SITE" name "$name" cores# "${CLI_OPT[cores]:-${had[cores]}}" memory "${CLI_OPT[memory]:-${had[memory]}}" \
-    disk "${CLI_OPT[disk]:-${had[disk]}}" changed? "$( (( ${#changed[@]} == 0 )) && echo false || echo true)" made? "$made"
+    disk "${CLI_OPT[disk]:-${had[disk]}}" changed? "$( (( ${#changed[@]} == 0 )) && echo false || echo true)" made? "$made" \
+    apply? "$(if $made && ! $size; then echo false; else echo true; fi)"
   anfs_next "ctm plan $REF"
 }
+
+# No static address is on the instance N any more: a yq expression
+_OFF_IT='del(.public_addresses[] | select(.instance == strenv(N)) | .instance)'
 
 cmd_instance_remove() {
   local name="$2" want text a b at made=true what="its VM and its disk are there until ctm apply"
   _instance_held "$@"
   [[ -n "${VM[$name]:-}" ]] || made=false what="it was never made"
-  want="$(yq -p=json -o=json -I=0 'del(.instances[strenv(N)])' <<< "$DOC")"
+  # a static address it has stays the tenant's, on nothing
+  want="$(yq -p=json -o=json -I=0 "del(.instances[strenv(N)]) | $_OFF_IT" <<< "$DOC")"
   # its own lines and no other: yq would take the comments beside them too
   text=""
   if [[ "$(yq '.instances | style' "$FILE")" != flow ]]; then
@@ -1071,8 +1281,9 @@ cmd_instance_remove() {
     # the last one leaves an empty map
     if [[ "$(yq '.instances | length' "$FILE")" == 1 ]]; then at+=' s/^(instances:)/\1 {}/;'; else at=""; fi
     text="$(sed -E "$at$a,${b}d" "$FILE")"
+    [[ "$(yq -p=json -oy '[.public_addresses[] | select(.instance == strenv(N))] | length' <<< "$DOC")" == 0 ]] || text="$(yq "$_OFF_IT" <<< "$text")"
   fi
-  [[ -n "$text" && "$(yq -o=json -I=0 '.' <<< "$text" 2>/dev/null)" == "$want" ]] || text="$(yq 'del(.instances[strenv(N)])' "$FILE")"
+  [[ -n "$text" && "$(yq -o=json -I=0 '.' <<< "$text" 2>/dev/null)" == "$want" ]] || text="$(yq "del(.instances[strenv(N)]) | $_OFF_IT" "$FILE")"
   if anfs_dry_run; then
     ctm_file_says "$FILE" "$text" "$want" "take $name out"
     anfs_change "$name" remove plan "out of $REF's file at $SITE; $what"
@@ -1091,7 +1302,7 @@ cmd_instance_remove() {
 # leaves a file that says what was so before, and the next apply makes that so again; list shows
 # the two side by side. Usage: _power <tenant> <name> <down|force|up|restart>
 _power() {
-  local name="$2" how="$3" had want=running text="" said="" doing did code why status fp wait=90
+  local name="$2" how="$3" had want=running text="" said="" doing did code why status fp wait=90 taken="[]" public=""
   case "$how" in
     down) want=stopped doing="shut down" ;;
     force) want=stopped doing="its power cut" ;;
@@ -1111,16 +1322,27 @@ _power() {
     ctm_file_says "$FILE" "$text" "$said" "write $name's state: $want"
   fi
   if anfs_dry_run; then
-    anfs_change "$name" run plan "VM ${VM[$name]} $doing, if it is not so$([[ -z "$text" ]] || echo "; state: $want in $REF's file at $SITE")"
+    if [[ -n "$text" ]]; then
+      ctm_public plan "$said" "$([[ "$how" != up ]] || _start_of "$name")" || ctm_public_no public_address
+      (( $(ctm_p .short) == 0 )) || cli_field_err --exit 1 public_address exhausted "$(ctm_p .why)"
+      public="$(ctm_p .rows | awk -F'\t' -v t="public-address $name" '$1 == t { print "; public address " $3 }')"
+    fi
+    anfs_change "$name" run plan "VM ${VM[$name]} $doing, if it is not so$([[ -z "$text" ]] || echo "; state: $want in $REF's file at $SITE")$public"
     anfs_changes_end "$REF at $SITE: $name"
     return
   fi
   ctm_way_in 20
+  if [[ "$how" == up ]]; then
+    # its public address is had before it is started, and opened after
+    ctm_public begin "${said:-$DOC}" "$([[ -z "$text" ]] || _start_of "$name")" || ctm_public_no public_address "$name is not started"
+    taken="$(yq -p=json -o=json -I=0 .taken <<< "$PUBLIC")"
+  fi
   ! anfs_json_lines || anfs_info "$name: asked of Proxmox"
   ctm_pve power "" "" "$(V="${VM[$name]}" H="$how" S="$wait" yq -n -o=json -I=0 '{"vmid": (strenv(V) | to_number), "how": strenv(H), "wait": (strenv(S) | to_number)}')" || true
   IFS=$'\t' read -r _ status why <<< "$FOUND"
   read -r code why <<< "$why"
   if [[ "$status" != ok ]]; then
+    [[ "$how" != up || "$code" == unknown ]] || _public_undo "$taken"
     case "$code" in
       pending) _power_pending ;;
       stopped) cli_field_err --exit 1 --next "ctm instance up $REF $name" name stopped "$name does not run: nothing is done" ;;
@@ -1137,11 +1359,26 @@ _power() {
       || cli_field_err --exit 1 name unwritten "$name is $code, and $(anfs_display "$FILE") could not be written: it says $had, and the next ctm apply makes that so"
     ctm_record_keep "$fp"
   fi
+  if [[ "$how" != restart ]]; then
+    # one that is down gives its dynamic address back; one that is up has it from now on
+    if ! { [[ "$how" == up ]] || ctm_public begin "${said:-$DOC}"; } || ! ctm_public end "${said:-$DOC}"; then
+      why="$(ctm_p .error.why)"
+      cli_field_err --exit 1 --next "ctm apply $REF" public_address unconfirmed "$name is $code, and its public address is not as it should be: $why"
+    fi
+  fi
   if [[ "$did" == same ]]; then doing="$code already"; fi
   [[ -z "$why" ]] || anfs_note "$name: $why"
   anfs_change "$name" "$([[ "$did" == same ]] && echo keep || echo run)" done "$doing"
   anfs_result tenant "$REF" site "$SITE" name "$name" status "$code" state "$want" acted? "$([[ "$did" == same ]] && echo false || echo true)"
   anfs_changes_end "$REF at $SITE: $name is $code"
+}
+
+_start_of() { printf '{"start": ["%s"]}' "$1"; }
+
+# The addresses just taken for what did not come about, given back. Usage: _public_undo <names, JSON>
+_public_undo() {
+  [[ "$1" == "[]" ]] || ctm_public undo null "$(T="$1" yq -n -o=json -I=0 '{"names": (strenv(T) | from_json)}')" \
+    || anfs_warn "the public address taken for it is not given back: ctm apply $REF does"
 }
 
 # The VM ID is ctm's record's: whose it is, is worked out as for a plan. Usage: _instance_own <name>
@@ -1195,6 +1432,292 @@ cmd_instance_attach() {
       "$SITE's Proxmox lets ctm open no console: its role ctm-vms has no VM.Console, which cim $CTM_CONSOLE_CIM's cim cluster apply gives it${said:+ (Proxmox: $said)}" ;;
     *) anfs_die "$name's console did not open: $said" ;;
   esac
+}
+
+# --- Public addresses and security groups -------------------------------------------------------
+
+_name_ok() { [[ "$1" =~ ^[a-z]([a-z0-9-]{0,18}[a-z0-9])?$ ]]; }
+
+# The tenant's file at its site, locked, whole and right, into FILE, DOC and REQUEST; what ctm made
+# there. Usage: _site_held <tenant> <name>
+_site_held() {
+  ctm_ref_die "$1"; ctm_site; ctm_lock
+  FILE="$(realpath "$DIR/$SITE.yml")"
+  ctm_yaml "$FILE" || anfs_die_next "ctm validate $REF" "$(anfs_display "$FILE") does not read: $REPLY"
+  DOC="$REPLY"
+  ctm_made
+  ctm_request; ctm_model check
+  ctm_refuse "$REF, as its files are"
+  export N="$2" S="$SITE"
+}
+
+# A value of the site's file. Usage: _doc <yq path>
+_doc() { US=$'\x1f' yq -p=json -oy -r "$1" <<< "$DOC"; }
+
+# REQUEST with the site's file as it is to be, checked. Usage: _site_checked <JSON> <field>
+_site_checked() {
+  REQUEST="$(W="$1" yq -p=json -o=json -I=0 '.sites[strenv(S)] = (strenv(W) | from_json)' <<< "$REQUEST")"
+  ctm_model check
+  [[ -z "$BAD" ]] || cli_field_err "$2" invalid "$(cut -f3 <<< "${BAD%%$'\n'*}")"
+}
+
+# Every site of the tenant's, <command> run for each: its rows, as one table. Usage: _each_site <command>
+_each_site() {
+  local rows=""
+  while IFS= read -r SITE; do
+    ctm_yaml "$DIR/$SITE.yml" || anfs_die_next "ctm validate $REF" "$(anfs_display "$DIR/$SITE.yml") does not read: $REPLY"
+    DOC="$REPLY"
+    rows+="$("$1")"$'\n' || exit
+  done < <(ctm_sites)
+  { grep . <<< "$rows" || true; } | anfs_table
+}
+
+_public_address_rows() {
+  local name address inst status kind static
+  local -A on=()
+  ctm_made
+  while IFS=$'\x1f' read -r name address inst; do
+    [[ -n "$name" ]] || continue
+    status=held
+    if [[ -n "$inst" ]]; then
+      on[$inst]=1
+      ctm_public_of "$inst"
+      status=pending
+      [[ "${REPLY##* }" != "$name" ]] || status=attached
+    fi
+    anfs_row "$address" "$name" static "$inst" "$status" "$SITE"
+  done < <(_doc '.public_addresses // {} | to_entries | .[] | [.key, .value.address // "", .value.instance // ""] | join(strenv(US))')
+  while IFS= read -r inst; do
+    [[ -n "$inst" && -z "${on[$inst]:-}" ]] || continue
+    ctm_public_of "$inst"
+    read -r address kind static <<< "$REPLY"
+    [[ "$kind" != dynamic ]] || { anfs_row "$address" "" dynamic "$inst" attached "$SITE"; continue; }
+    # it is to have one, and is not made or none was free
+    [[ "$(I="$inst" _doc '.instances[strenv(I)] | (.public_address == true and .state != "stopped")')" != true ]] || anfs_row "" "" dynamic "$inst" pending "$SITE"
+  done < <(printf '%s\n' "${!VM[@]}" "$(_doc '.instances // {} | keys | .[]')" | sort -u)
+}
+
+cmd_public_address_list() { ctm_ref_die "$1"; _each_site _public_address_rows; }
+
+cmd_public_address_create() {
+  local name="$2" want text at
+  _name_ok "$name" && [[ "$name" != dynamic-* ]] \
+    || { ctm_ref_die "$1"; cli_field_err name invalid "a public address's name is 1 to 20 lower-case letters, digits and dashes, a letter first, and does not begin dynamic-"; }
+  _site_held "$@"
+  [[ "$(_doc '.public_addresses // {} | has(strenv(N))')" == false ]] || cli_field_err --exit 73 name taken "$REF has a public address $name at $SITE already"
+  # the quota first: over it nothing is asked for. The address is any that is nobody's, for this check
+  _site_checked "$(yq -p=json -o=json -I=0 '.public_addresses[strenv(N)] = {"address": "0.0.0.0"}' <<< "$DOC")" name
+  ctm_public take "$DOC" "{\"name\": \"$name\"}" || {
+    [[ "$(ctm_p .error.code)" != unavailable ]] || cli_field_err --exit 1 site unavailable "$(ctm_p .error.why); nothing is done"
+    ctm_public_no name "nothing is done"
+  }
+  at="$(ctm_p .address)"
+  export A="$at"
+  want="$(yq -p=json -o=json -I=0 '.public_addresses[strenv(N)] = {"address": strenv(A)}' <<< "$DOC")"
+  text="$(yq '.public_addresses[strenv(N)] = {"address": strenv(A)} | .public_addresses[strenv(N)] style="flow" | .public_addresses style=""' "$FILE")"
+  local fp
+  fp="$(ctm_fp)"
+  if ! ( ctm_file_put "$FILE" "$text" "$want" "add the public address $name ($at)" ); then
+    ctm_public give "$DOC" "{\"names\": [\"$name\"]}" || anfs_warn "$at is not given back: ctm apply $REF does"
+    anfs_die "$(anfs_display "$FILE") could not be written: nothing is kept"
+  fi
+  ctm_record_keep "$fp"
+  anfs_item "$name" created "$at, on no instance"
+  anfs_result tenant "$REF" site "$SITE" name "$name" address "$at" instance "" status held
+  anfs_next "ctm public-address connect $REF $name <instance>"
+}
+
+# A static address that is there, its address and instance into AT and ON
+_static_there() {
+  [[ "$(_doc '.public_addresses // {} | has(strenv(N))')" == true ]] \
+    || cli_field_err --exit 1 --next "ctm public-address list $REF" name unknown "$REF has no static public address $1 at $SITE"
+  AT="$(_doc '.public_addresses[strenv(N)].address')" ON="$(_doc '.public_addresses[strenv(N)].instance // ""')"
+}
+
+cmd_public_address_connect() {
+  local name="$2" inst="$3" other want text changed=true made=true left="" ok=true
+  anfs_dry_run || ctm_outlive
+  _site_held "$1" "$name"
+  _static_there "$name"
+  export I="$inst"
+  if [[ "$(_doc '.instances // {} | has(strenv(I))')" != true ]]; then
+    [[ -z "${VM[$inst]:-}" ]] || cli_field_err --exit 1 --next "ctm plan $REF" instance removed "$inst is out of $REF's file at $SITE already: ctm apply destroys it"
+    cli_field_err --exit 1 --next "ctm instance list $REF" instance unknown "$REF has no instance $inst at $SITE"
+  fi
+  other="$(_doc '.public_addresses | to_entries | .[] | select(.value.instance == strenv(I) and .key != strenv(N)) | .key')"
+  [[ -z "$other" ]] || cli_field_err --exit 73 --next "ctm public-address disconnect $REF $other" instance taken "$inst has the static address $other already: it has one at most"
+  [[ -n "${VM[$inst]:-}" ]] || made=false
+  [[ "$ON" != "$inst" ]] || changed=false
+  if anfs_dry_run; then
+    if $changed; then anfs_change "$name" update plan "$AT to $inst${ON:+, from $ON}, at once; nothing is restarted"
+    else anfs_change "$name" keep plan "$AT is on $inst already"
+    fi
+    anfs_changes_end "$REF at $SITE: $name"
+    return
+  fi
+  want="$(yq -p=json -o=json -I=0 '.public_addresses[strenv(N)].instance = strenv(I)' <<< "$DOC")"
+  text="$(yq '.public_addresses[strenv(N)].instance = strenv(I)' "$FILE")"
+  _site_checked "$want" instance
+  ctm_public_write file "$text" "$want" "connect $name to $inst" || ok=false
+  $ok || ctm_public_done || ctm_public_no name "nothing is changed"
+  [[ -z "$ON" || "$ON" == "$inst" ]] || { ctm_public_of "$ON"; left="${REPLY%% *}"; }
+  anfs_change "$name" "$($changed && echo update || echo keep)" done "$AT is on $inst$($made || echo " once ctm apply has made it")${ON:+$($changed && echo ", $ON has ${left:-none}" || true)}"
+  $ok || ctm_public_no public_address "$REF's file says so"
+  anfs_result tenant "$REF" site "$SITE" name "$name" address "$AT" instance "$inst" was "$($changed && echo "$ON" || true)" dynamic "$left" changed? "$changed" made? "$made"
+  anfs_changes_end "$REF at $SITE: $name is on $inst" "$($made && echo "ctm public-address list $REF" || echo "ctm plan $REF")"
+}
+
+cmd_public_address_disconnect() {
+  local name="$2" want text changed=true left="" ok=true
+  anfs_dry_run || ctm_outlive
+  _site_held "$1" "$name"
+  _static_there "$name"
+  [[ -n "$ON" ]] || changed=false
+  if anfs_dry_run; then
+    if $changed; then anfs_change "$name" update plan "$AT off $ON, at once; it stays $REF's"
+    else anfs_change "$name" keep plan "$AT is on no instance"
+    fi
+    anfs_changes_end "$REF at $SITE: $name"
+    return
+  fi
+  if $changed; then
+    want="$(yq -p=json -o=json -I=0 'del(.public_addresses[strenv(N)].instance)' <<< "$DOC")"
+    text="$(yq 'del(.public_addresses[strenv(N)].instance)' "$FILE")"
+    ctm_public_write cim "$text" "$want" "disconnect $name" || ok=false
+    $ok || ctm_public_done || ctm_public_no name "nothing is changed"
+    ctm_public_of "$ON"; left="${REPLY%% *}"
+  fi
+  anfs_change "$name" "$($changed && echo update || echo keep)" done "$AT is on no instance$(! $changed || echo "; $ON has ${left:-none}")"
+  $ok || ctm_public_no public_address "$REF's file says so"
+  anfs_result tenant "$REF" site "$SITE" name "$name" address "$AT" instance "" was "$ON" dynamic "$left" changed? "$changed"
+  anfs_changes_end "$REF at $SITE: $name is on no instance" "ctm public-address list $REF"
+}
+
+cmd_public_address_remove() {
+  local name="$2" want text fp
+  anfs_dry_run || ctm_outlive
+  _site_held "$1" "$name"
+  _static_there "$name"
+  [[ -z "$ON" ]] || cli_field_err --exit 1 --next "ctm public-address disconnect $REF $name" name used "$AT is on $ON: disconnect it first"
+  want="$(yq -p=json -o=json -I=0 "$_NO_ADDRESS" <<< "$DOC")" text="$(yq "$_NO_ADDRESS" "$FILE")"
+  ctm_file_says "$FILE" "$text" "$want" "take the public address $name out"
+  if anfs_dry_run; then
+    anfs_change "$name" remove plan "$AT goes back to $SITE's pool"
+    anfs_changes_end "$REF at $SITE: $name"
+    return
+  fi
+  fp="$(ctm_fp)"
+  ctm_public give "$DOC" "{\"names\": [\"$name\"]}" || ctm_public_no name
+  ctm_file_put "$FILE" "$text" "$want" "take the public address $name out" || anfs_die "$(anfs_display "$FILE") could not be written, and $AT is given back"
+  ctm_record_keep "$fp"
+  anfs_change "$name" remove done "$AT is back in $SITE's pool"
+  anfs_result tenant "$REF" site "$SITE" name "$name" address "$AT" state removed
+  anfs_changes_end "$REF at $SITE: $name is given back"
+}
+_NO_ADDRESS='del(.public_addresses[strenv(N)]) | del(.public_addresses | select(length == 0))'
+
+cmd_public_address_pool_list() {
+  SITE="${CLI_OPT[site]:-}"
+  [[ -n "$SITE" ]] || cli_field_err site required "say the site: --site SITE"
+  [[ "$SITE" =~ ^[a-z][a-z0-9-]*$ ]] || cli_field_err site invalid "$SITE is not a site's name"
+  local -A ADDRESS=()
+  REF=-/-
+  ctm_public pools || ctm_public_no site
+  ctm_p '.pools[] | [.pool, .total, .free] | @tsv' | while IFS=$'\t' read -r pool total free; do
+    [[ -z "$pool" ]] || anfs_row "$pool" "$total" "$free"
+  done | anfs_table
+}
+
+_security_group_rows() {
+  local name rules has
+  while IFS=$'\x1f' read -r name rules has; do
+    [[ -z "$name" ]] || anfs_row "$name" "$rules" "$has" "$SITE"
+  done < <(_doc '(.instances // {} | to_entries) as $i | .security_groups // {} | to_entries | .[] | .key as $g
+    | [$g, ([.value // [] | .[] | ([.protocol, .port // ""] | map(tostring) | map(select(. != "")) | join(":")) as $p | .from[] | $p + ":" + .] | join(" ")),
+       ([$i[] | select(.value.security_groups // [] | any_c(. == $g)) | .key] | join(" "))] | join(strenv(US))')
+}
+
+cmd_security_group_list() { ctm_ref_die "$1"; _each_site _security_group_rows; }
+
+# --rule's rules as the file has them, into RULES (JSON)
+_rules_read() {
+  RULES="$(python3 -IB "$ANFS_CTM_LIB_HOME/sh/public.py" rules <<< "${CLI_OPT[rule]:-}")" || cli_field_err rule invalid "$(R="$RULES" yq -n -r 'strenv(R) | from_json | .error.why')"
+  export RULES
+}
+
+cmd_security_group_create() {
+  local name="$2" want text fp
+  _name_ok "$name" || { ctm_ref_die "$1"; cli_field_err name invalid "a group's name is 1 to 20 lower-case letters, digits and dashes, a letter first"; }
+  _rules_read
+  _site_held "$@"
+  [[ "$(_doc '.security_groups // {} | has(strenv(N))')" == false ]] || cli_field_err --exit 73 name taken "$REF has a security group $name at $SITE already"
+  _group_put "added"
+  anfs_item "$name" created "$(_rules_count); it is on no instance"
+  anfs_result tenant "$REF" site "$SITE" name "$name" rules# "$(yq -n 'strenv(RULES) | from_json | length')"
+  anfs_next "ctm instance update $REF <instance> --security-group $name"
+}
+
+_rules_count() {
+  local n
+  n="$(yq -n 'strenv(RULES) | from_json | length')"
+  printf '%s rule%s' "$n" "$([[ "$n" == 1 ]] || echo s)"
+}
+
+# The group N with RULES, in the file, and done at once where an instance has it
+_group_put() {
+  local want text ok=true first=file
+  want="$(yq -p=json -o=json -I=0 '.security_groups[strenv(N)] = (strenv(RULES) | from_json)' <<< "$DOC")"
+  text="$(yq '.security_groups[strenv(N)] = (strenv(RULES) | from_json | ... style="" | .[] style="flow") | .security_groups style=""' "$FILE")"
+  _site_checked "$want" rule
+  [[ "$RULES" != "[]" ]] || first=cim
+  ctm_public_write "$first" "$text" "$want" "change the security group $N" || ok=false
+  $ok || ctm_public_no public_address "$(ctm_public_done && echo "$REF's file says so" || echo "nothing is changed")"
+}
+
+cmd_security_group_update() {
+  local name="$2" had changed=true
+  if ${CLI_OPT[no-rules]:-false}; then
+    [[ -z "${CLI_OPT[rule]+set}" ]] || cli_field_err rule invalid "--rule or --no-rules, not both"
+  else [[ -n "${CLI_OPT[rule]:-}" ]] || cli_field_err rule required "say all the rules it is to have: --rule, or --no-rules"
+  fi
+  _rules_read
+  _site_held "$@"
+  _group_there "$name"
+  had="$(yq -p=json -o=json -I=0 '.security_groups[strenv(N)] // []' <<< "$DOC")"
+  [[ "$had" != "$RULES" ]] || changed=false
+  if $changed; then
+    _group_put
+    anfs_item "$name" updated "$(_rules_count)"
+  else anfs_item "$name" unchanged "$REF's file at $SITE says so already"
+  fi
+  anfs_result tenant "$REF" site "$SITE" name "$name" rules# "$(yq -n 'strenv(RULES) | from_json | length')" changed? "$changed"
+  anfs_next "ctm security-group list $REF"
+}
+
+_group_there() {
+  [[ "$(_doc '.security_groups // {} | has(strenv(N))')" == true ]] \
+    || cli_field_err --exit 1 --next "ctm security-group list $REF" name unknown "$REF has no security group $1 at $SITE"
+}
+
+cmd_security_group_remove() {
+  local name="$2" has want text fp what='del(.security_groups[strenv(N)]) | del(.security_groups | select(length == 0))'
+  _site_held "$@"
+  _group_there "$name"
+  has="$(_doc '[.instances // {} | to_entries | .[] | select(.value.security_groups // [] | any_c(. == strenv(N))) | .key] | join(", ")')"
+  [[ -z "$has" ]] || cli_field_err --exit 1 --next "ctm instance update $REF ${has%%,*} --no-security-groups" name used "$has has it: take it off first"
+  want="$(yq -p=json -o=json -I=0 "$what" <<< "$DOC")" text="$(yq "$what" "$FILE")"
+  if anfs_dry_run; then
+    ctm_file_says "$FILE" "$text" "$want" "take the security group $name out"
+    anfs_change "$name" remove plan "out of $REF's file at $SITE; no instance has it"
+    anfs_changes_end "$REF at $SITE: $name"
+    return
+  fi
+  fp="$(ctm_fp)"
+  ctm_file_put "$FILE" "$text" "$want" "take the security group $name out" || anfs_die "$(anfs_display "$FILE") could not be written"
+  ctm_record_keep "$fp"
+  anfs_change "$name" remove done "out of $REF's file at $SITE"
+  anfs_result tenant "$REF" site "$SITE" name "$name" state removed
+  anfs_changes_end "$REF at $SITE: the group $name is gone"
 }
 
 cmd_image_list() {
@@ -1295,11 +1818,20 @@ _plan_shown() {
   local thing ok detail
   ctm_render "$1"
   ctm_plan
+  TOFU_ROWS="$ROWS"
+  _plan_public
   PLAN="$(ctm_inputs)${CHANGES}"
   if [[ -n "${CLI_OPT[plan]:-}" && "${CLI_OPT[plan]}" != "$PLAN" ]]; then
     rm -f "$WD/tfplan"
     ctm_stale "what it would change"
   fi
+  if (( $(ctm_p .short) > 0 )); then
+    rm -f "$WD/tfplan"
+    cli_field_err --exit 1 public_address exhausted "$REF at $SITE: refused: $(ctm_p .why); nothing is made (--no-public-address makes an instance without)"
+  fi
+  while IFS= read -r thing; do
+    [[ -z "$thing" ]] || anfs_note "$thing is to have a dynamic public address, and none is free at $SITE: it goes without until one is"
+  done < <(ctm_p '.without[]')
   [[ -n "$ROWS" ]] || return 0
   if [[ -n "$CREATES" ]] && ! ctm_pve taken "$CREATES"; then
     while IFS=$'\t' read -r thing ok detail; do anfs_warn "$thing: $detail"; done <<< "$FOUND"
@@ -1308,6 +1840,21 @@ _plan_shown() {
   fi
   ctm_rows plan
 }
+
+# What the plan does to the tenant's public addresses, into PUBLIC and ROWS; it is part of the plan's id
+# where the site has any. DOC and ADDRESS for what follows it
+_plan_public() {
+  local k v
+  DOC="$(yq -p=json -o=json -I=0 ".sites[\"$SITE\"]" <<< "$REQUEST")"
+  ctm_made_beside
+  while IFS=$'\t' read -r k v; do [[ -z "$k" ]] || ADDRESS[$k]="$v"; done < <(ctm_m '.instances | to_entries | .[] | .key + "\t" + (.value.address | sub("/.*", ""))')
+  if ! ctm_public plan "$DOC" "$(_rows_json)"; then rm -f "$WD/tfplan"; ctm_public_no public_address "$REF at $SITE"; fi
+  [[ "$(ctm_p .offered)" == true ]] || return 0
+  ROWS="$(ctm_p .rows)"
+  CHANGES="$({ printf '%s\n' "$CHANGES"; yq -p=json -o=json -I=0 'pick(["rows", "want", "have"])' <<< "$PUBLIC"; } | sha256sum | cut -c1-16)"
+}
+
+_rows_json() { R="$TOFU_ROWS" yq -n -o=json -I=0 '{"tofu": strenv(R)}'; }
 
 # --plan's id, as far as it can be told before a plan is made: what it was made from
 _plan_held() {
@@ -1340,7 +1887,7 @@ cmd_plan() {
 }
 
 cmd_apply() {
-  local d fp why
+  local d fp why was="" leg=true public=true name
   if anfs_dry_run; then cmd_plan "$1"; return; fi
   _plan_id_read
   ctm_outlive
@@ -1352,12 +1899,23 @@ cmd_apply() {
   if [[ -n "$ROWS" ]]; then
     anfs_changes_plan "$REF at $SITE" "apply changes $REF at $SITE as the plan above says" "Apply?"
     # before it: what an apply that stops half way has made is found by these
-    ctm_m '.numbers' | yq -o=json -I=0 '.' > "$d/numbers.json"
-    ctm_model_try "$d/model.json"
     ctm_number_keep
+    [[ ! -s "$d/record" ]] || was="$(cat "$d/record")"
     ctm_record applying "$fp"
     ! anfs_json_lines || anfs_info "$REF at $SITE: applying, $(_count) to change"
-    if ! ctm_tofu "tofu apply" apply -input=false -no-color tfplan; then
+    # what goes is closed before it goes: its private address is the next one's
+    if ! ctm_public begin "$DOC" "$(_rows_json)"; then
+      rm -f "$WD/tfplan"
+      if ctm_public_done; then ctm_record failed "$fp"
+      elif [[ -n "$was" ]]; then anfs_write_atomic "$d/record" "$was"$'\n' 0600
+      else rm -f "$d/record"
+      fi
+      ctm_public_no public_address "$REF at $SITE: no instance is touched"
+    fi
+    leg="$(ctm_p .leg)"
+    ctm_m '.numbers' | yq -o=json -I=0 '.' > "$d/numbers.json"
+    ctm_model_try "$d/model.json"
+    if [[ -n "$TOFU_ROWS" ]] && ! ctm_tofu "tofu apply" apply -input=false -no-color tfplan; then
       ctm_record failed "$fp"
       rm -f "$WD/tfplan"
       ctm_why
@@ -1367,13 +1925,29 @@ cmd_apply() {
       # the last line is what a program is told
       anfs_die "$REF at $SITE stopped part way: ${why:-OpenTofu did not say why (its log has all of it)}"
     fi
-    ctm_rows done
+    # and what is new is opened once it is there
+    ctm_public end "$DOC" || public=false
+    if $public; then ctm_rows done
+    else
+      why="$(ctm_p .error.why)"
+      anfs_change public-addresses run failed "the instances are as their file says, and what is let in to them may not be: $why"
+    fi
   fi
   rm -f "$WD/tfplan"
   printf '%s\n' "$MODEL" > "$d/model.json"
   # an instance that is gone gives its number back
   yq -p=json -o=json -I=0 '.numbers as $n | .instances | with_entries(.value = $n[.key])' <<< "$MODEL" > "$d/numbers.json"
+  if ! $public; then
+    ctm_record failed "$fp"
+    anfs_changes_end "$REF at $SITE: failed" "ctm apply $REF" || true
+    ctm_public_no public_address "$REF at $SITE"
+  fi
   ctm_record ok "$fp"
+  if [[ -n "$ROWS" ]] && ! $leg; then
+    while IFS= read -r name; do
+      [[ -z "$name" ]] || anfs_warn "$name has no public address yet: $SITE's router has no leg for $TENANT (below). With it, ctm apply $REF gives it one"
+    done < <(ctm_p '.without[]')
+  fi
   if [[ -z "$ROWS" ]]; then anfs_changes_end "$REF at $SITE is as its files say: no change" "ctm test $REF"; return; fi
   ctm_leg_say plan "$PLAN" changes# "$(_count)"
   anfs_changes_end "$REF at $SITE: applied" "ctm test $REF"
@@ -1384,6 +1958,14 @@ cmd_test() {
   local -a things
   ctm_prepare "$1"
   ctm_pve test || rc=$?
+  DOC="$(yq -p=json -o=json -I=0 ".sites[\"$SITE\"]" <<< "$REQUEST")"
+  ctm_made_beside
+  ctm_public test "$DOC" || ctm_public_no public_address
+  detail="$(ctm_p '.checks[] | @tsv')"
+  if [[ -n "$detail" ]]; then
+    FOUND+=$'\n'"$detail"
+    [[ "$(ctm_p '.checks | any_c(.[1] == "failed")')" != true ]] || rc=1
+  fi
   mapfile -t things < <(cut -f1 <<< "$FOUND")
   anfs_item_width "${things[@]}"
   while IFS=$'\t' read -r thing ok detail; do
@@ -1442,6 +2024,9 @@ cmd_destroy() {
   fi
   read -r -p "This removes all of $REF at $SITE, its disks with it; its leg is out of the router. Type $TENANT to go on: " answer || true
   [[ "$answer" == "$TENANT" ]] || { rm -f "$WD/tfplan"; anfs_die "not confirmed: nothing done"; }
+  # closed and given back first: its private addresses may be another's one day
+  ctm_made_beside
+  if ! ctm_public give null; then rm -f "$WD/tfplan"; ctm_record failed -; ctm_public_no public_address "nothing is destroyed"; fi
   if [[ -n "$ROWS" ]]; then
     ctm_record failed -
     if ! ctm_tofu "tofu destroy" apply -input=false -no-color tfplan; then

@@ -41,13 +41,24 @@ ALLOWED = {
     "ctm.instance.list": ("read", 60),
     "ctm.instance.show": ("read", 60),
     "ctm.instance.create": ("write", 60),
-    "ctm.instance.update": ("write", 60),
+    # those that ask cim wait up to a minute for another cim, then for the routers
+    "ctm.instance.update": ("write", 240),
     "ctm.instance.remove": ("write", 60),
     # a guest has 90 seconds to shut down, and Proxmox some more to say so
-    "ctm.instance.down": ("write", 300),
-    "ctm.instance.up": ("write", 300),
+    "ctm.instance.down": ("write", 540),
+    "ctm.instance.up": ("write", 540),
     "ctm.instance.restart": ("write", 300),
     "ctm.image.list": ("read", 60),
+    "ctm.public_address.list": ("read", 60),
+    "ctm.public_address.create": ("write", 240),
+    "ctm.public_address.connect": ("write", 240),
+    "ctm.public_address.disconnect": ("write", 240),
+    "ctm.public_address.remove": ("write", 240),
+    "ctm.public_address_pool.list": ("read", 60),
+    "ctm.security_group.list": ("read", 60),
+    "ctm.security_group.create": ("write", 240),
+    "ctm.security_group.update": ("write", 240),
+    "ctm.security_group.remove": ("write", 60),
 }
 # what a method takes on the command line and not here: a file of this host's to read
 KEPT = {"ctm.tenant.create": {"ssh_key"}}

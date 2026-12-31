@@ -52,7 +52,8 @@ Y
   new beta a "${sized[@]}"
   [ "$status" -eq 0 ]
   grep -q '^# lab/beta at lab' "$ANFS_CTM_TENANTS_DIR/lab/beta/lab.yml"
-  [ ! -s "$T/cim.log" ]
+  # cim is asked for one thing, whether there are public addresses
+  [ "$(sort -u "$T/cim.log")" = "network address list --json --site lab" ]
   [ ! -s "$FAKE_TOFU_LOG" ]
 }
 
@@ -119,14 +120,14 @@ Y
   # never applied: the cluster is not asked
   [ ! -s "$T/calls" ]
   "$CTM" apply acme -y
-  is '.[0] | @json' '{"name":"web1","status":"running","state":"running","site":"lab","address":"10.43.1.11","image":"debian-13","vmid":4300101,"node":"pve3","cores":1,"memory":"512M","disk":"10G","console_user":null,"ssh_public_key":null,"tenant_keys":true}'
+  is '.[0] | @json' '{"name":"web1","status":"running","state":"running","site":"lab","address":"10.43.1.11","image":"debian-13","public_address":null,"security_groups":[],"open":[],"public_address_kind":null,"public_address_name":null,"dynamic_address":false,"vmid":4300101,"node":"pve3","cores":1,"memory":"512M","disk":"10G","console_user":null,"ssh_public_key":null,"tenant_keys":true}'
   pve_set '.vms["4300101"].status = "stopped" | .vms["4300101"].node = "pve1"'
   is '.[0] | .status + " " + .node' "stopped pve1"
   "$CTM" instance create acme web2 --image debian-13 --cores 1 --memory 512M --disk 10G --tenant-keys
   is '[.[] | .name + " " + .status] | join(",")' "web1 stopped,web2 pending"
   is '.[1].address' null
   run "$CTM" instance list acme
-  [ "$output" = web1$'\t'stopped$'\t'running$'\t'lab$'\t'10.43.1.11$'\t'debian-13$'\n'web2$'\t'pending$'\t'running$'\t'lab$'\t-\t'debian-13 ] || [ "$output" = web1$'\t'stopped$'\t'running$'\t'lab$'\t'10.43.1.11$'\t'debian-13$'\n'web2$'\t'pending$'\t'running$'\t'lab$'\t\t'debian-13 ]
+  [ "$(tr '\t' ' ' <<< "$output" | sed 's/ -/ /g; s/ *$//')" = $'web1 stopped running lab 10.43.1.11 debian-13\nweb2 pending running lab  debian-13' ]
   run "$CTM" instance show acme web1 --json
   [ "$(yq -p=json -oy '.status + " " + (.vmid | tostring) + " " + .address' <<< "$output")" = "stopped 4300101 10.43.1.11" ]
   run --separate-stderr "$CTM" instance show acme nope --json

@@ -9,6 +9,7 @@ module's tofu test and tests/provider.bats, not this.
                    and FAKE_TOFU_QUOTE's text
   FAKE_TOFU_DRIFT  something in the cluster is not as the plan before found it
   FAKE_TOFU_REBUILD an instance that changes is made again, as a provider that cannot change it would
+  FAKE_ORDER       a line for each instance made or gone, beside fake-cim.py's
   FAKE_TOFU_WAIT   a file: an apply makes <file>.on and goes on when <file> is there
 """
 import json
@@ -70,6 +71,12 @@ def changes(want):
     return out
 
 
+def order(what, vm):
+    if at := os.environ.get("FAKE_ORDER"):
+        with open(at, "a") as f:
+            f.write(f"{what} {vm['address'].split('/')[0]}\n")
+
+
 def apply(plan):
     cluster_file = os.environ["FAKE_PVE_STATE"]
     c = json.load(open(cluster_file))
@@ -87,7 +94,10 @@ def apply(plan):
         elif k.startswith("vm/"):
             if gone:
                 c["vms"].pop(str(b["vm_id"]))
+                order("gone", b)
             if a:
+                if does[-1] == "create":
+                    order("made", a)
                 c["vms"][str(a["vm_id"])] = {"node": a["node_name"], "pool": a["pool_id"], "status": "running" if a["started"] else "stopped", "disk": a["disk"][0]["size"], "config": {
                     "name": a["name"], "onboot": int(a["on_boot"]), "cores": a["cpu"][0]["cores"], "memory": a["memory"][0]["dedicated"],
                     "net0": f"virtio=02:00:00:00:00:00,bridge={a['bridge']},mtu=1", "ipconfig0": f"gw=x,ip={a['address']}"}}
