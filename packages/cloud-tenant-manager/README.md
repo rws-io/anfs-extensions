@@ -51,7 +51,10 @@ resolvers than `ANFS_CTM_DNS`'s (public ones: a tenant does not reach the site's
 
 `ctm instance create` writes an instance into the site's file and nothing in the cluster. Its
 comments and other entries stay; blank lines may go. What `ctm validate` refuses, the quota
-included, is refused, and nothing is written.
+included, is refused, and nothing is written. `--ssh-public-key` gives it one key of its own beside
+the tenant's (`ssh_public_key` in the file, in `list` and in `show`). It is for a new instance:
+written, changed or taken out by hand later, the next apply cuts its power and starts it, its
+cloud-init drive made again, and a key taken out stays inside.
 
 `ctm instance list` has a status for each: `running` or `stopped`, asked of Proxmox then with
 ctm's token; `pending`, in the file and not made (or not there any more); `unknown`, when the
@@ -229,7 +232,7 @@ apply that is running goes on. `ctm door status` says where it is and whether it
 `$XDG_RUNTIME_DIR/anfs/sockets/ctm.sock`, 0600 in a directory 0700, and listens to no network;
 reach it from another host by ssh (`ctm help door`). The program in front of it says which user may
 see which tenant. A new tenant's key is its text there, `ssh_public_key`: `ssh_key`, a
-file of this host's, is refused.
+file of this host's, is refused. An instance's own is `ssh_public_key` too.
 
 Each request is one method and plain values, written again by the door before `anfs rpc` has it;
 which values a method takes is ctm's declaration. 16 calls run at once; the next is told busy
@@ -245,7 +248,7 @@ the new one.
 `tests/linux/run` in the bench (its head has the podman line), never on macOS: `bats`, `tofu`,
 `validate`. `tests/ctm.bats` uses stand-ins for cim, OpenTofu and Proxmox's API.
 `tests/power.bats` is an instance shut down, started and taken out.
-`tests/size.bats` is an instance's cores, memory and disk changed.
+`tests/size.bats` is an instance's cores, memory and disk changed, and its own key.
 `tests/console.bats` is a login at the console, and the console on a terminal and by the door.
 `tests/provider.bats` runs the real OpenTofu and provider against the stand-in API, which refuses
 what ctm's rights, as documented, do not allow; it needs the network. `tests/made-by-0.4.0` is what

@@ -181,7 +181,7 @@ made_by_0_4_0() {
 }
 did() { pve ".vms[\"430010$1\"] | .status + \" \" + ((.did // []) | join(\" \"))"; }
 
-@test "provider: what 0.4.0 made is as it was: no change" {
+@test "provider: what 0.4.0 made is as it was: no change; a key of a new one's own touches no other" {
   made_by_0_4_0
   cp "$FAKE_PVE_STATE" "$T/was"
   run "$CTM" list; [[ "$output" == *$'\t'ok$'\t'* ]]
@@ -195,6 +195,20 @@ did() { pve ".vms[\"430010$1\"] | .status + \" \" + ((.did // []) | join(\" \"))
   run "$CTM" apply acme -y
   [[ "$output" == *"no change"* ]]
   cmp "$FAKE_PVE_STATE" "$T/was"
+  "$CTM" -q update acme --cores 8
+  "$CTM" -q instance create acme app1 --image debian-13 --cores 1 --memory 256M --disk 5G --ssh-public-key "ssh-ed25519 AAAAOWN app"
+  run "$CTM" apply acme -y
+  echo "$output"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"instance app1"*create* && "$output" != *"instance web"* && "$output" != *"instance db1"* ]]
+  [ "$(pve '.vms["4300104"].config.sshkeys')" = "$(pve '.vms["4300101"].config.sshkeys')%0Assh-ed25519%20AAAAOWN%20app" ]
+  run "$CTM" plan acme; [[ "$output" == *"no change"* ]]
+  [ "$(did 1); $(did 2); $(did 3)" = "running ; stopped ; running " ]
+  # by hand, later: said before it is done
+  yq -i 'del(.instances.app1.ssh_public_key)' "$ANFS_CTM_TENANTS_DIR/lab/acme/lab.yml"
+  run "$CTM" plan acme
+  echo "$output"
+  [[ "$output" == *"instance app1"*update*"keys: it restarts"* && "$output" == *"1 to change"* ]]
 }
 
 @test "provider: cores, memory, a larger disk change in place: the power cut for the first two alone, deaf or not; the others left alone" {

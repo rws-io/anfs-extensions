@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# An instance's cores, memory and disk changed: the files and what ctm says of
+# An instance's cores, memory and disk changed, and a key of its own: the files and what ctm says of
 # them, against the stand-ins. What the provider does with it is provider.bats'.
 
 bats_require_minimum_version 1.5.0
@@ -12,6 +12,9 @@ teardown() {
 
 FOUR='{instances: 4, cores: 4, memory: 4G, disk: 40G}'
 sized=(--image debian-13 --cores 1 --memory 512M --disk 10G)
+KEY='ssh-ed25519 AAAAOWN app@web: 1, #2'
+# how a private one begins; there is none here
+PEM='-----BEGIN OPENSSH PRIVATE KEY-----'
 go() { run --separate-stderr "$CTM" "$@"; echo "$*: $status: $output$stderr"; }
 up() { go instance update acme "$@" --json; }
 refused() { [ "$status" -eq "$1" ]; [ "$(yq -p=json -oy '.field + " " + .code' <<< "${stderr_lines[-1]}")" = "$2" ]; }
@@ -155,4 +158,88 @@ Y
   sed -i 's/disk: 5G/disk: 10G/; s/image: debian-13/image: debian-13-20261101/' "$F"
   go plan acme; [ "$status" -eq 0 ]
   [[ "$output" == *"rebuilt, what is on its disk is lost"* ]]
+}
+
+@test "ssh key: one of the instance's own, in its file, list and show; no other's" {
+  tenant acme 1 '{web1: {image: debian-13, cores: 1, memory: 512M, disk: 10G}}' "$FOUR"
+  go instance create acme web2 "${sized[@]}" --ssh-public-key "$KEY" --json; [ "$status" -eq 0 ]
+  cat "$F"
+  [ "$(K="$KEY" yq '.instances.web2.ssh_public_key == strenv(K)' "$F")" = true ]
+  go validate acme; [ "$status" -eq 0 ]
+  go instance list acme --json
+  [ "$(yq -p=json -o=json -I=0 '[.[] | .ssh_public_key]' <<< "$output")" = "[null,\"$KEY\"]" ]
+  go instance show acme web2 --json; [ "$(yq -p=json .ssh_public_key <<< "$output")" = "$KEY" ]
+  go instance show acme web1 --json; [ "$(yq -p=json .ssh_public_key <<< "$output")" = null ]
+  go plan acme; [ "$status" -eq 0 ]
+  local m="$XDG_CACHE_HOME/anfs/tools/ctm/sites/lab/lab/acme/tenant.auto.tfvars.json"
+  [ "$(yq -p=json -o=json -I=0 '.tenant | [.ssh_keys | length, (.instances.web1 | has("ssh_public_key")), .instances.web2.ssh_public_key]' "$m")" = "[1,false,\"$KEY\"]" ]
+  # a change of size leaves it, and one taken out has it until it is gone
+  "$CTM" -q apply acme -y
+  up web2 --cores 2; [ "$status" -eq 0 ]
+  [ "$(web1 web2 | K="$KEY" yq -p=json '.ssh_public_key == strenv(K)')" = true ]
+  "$CTM" -q instance remove acme web2
+  go instance show acme web2 --json; [ "$(yq -p=json '.state + " " + .ssh_public_key' <<< "$output")" = "removed $KEY" ]
+}
+
+@test "ssh key: what is not a public one is refused, never quoted, by the command, the file and the door" {
+  tenant acme 1 '{}' "$FOUR"
+  cp "$F" "$T/was"
+  local bad
+  for bad in "$PEM" "ssh-ed25519 AAAA x"$'\n'"SECRETLINE" 'ssh-ed25519 AAAA x" ]' SECRETLINE ""; do
+    go instance create acme web1 "${sized[@]}" --ssh-public-key="$bad" --json
+    refused 64 "ssh_public_key invalid"
+    [[ "$output$stderr" != *PRIVATE* && "$output$stderr" != *SECRETLINE* && "$output$stderr" != *AAAA* ]]
+  done
+  cmp "$F" "$T/was"
+  for bad in '"'"$PEM"' SECRETLINE"' '[ssh-ed25519 AAAA x]' '"ssh-ed25519 AAAA x\nSECRETLINE"' 5; do
+    printf 'instances:\n  web1: {image: debian-13, cores: 1, memory: 512M, disk: 10G, ssh_public_key: %s}\n' "$bad" > "$F"
+    go validate acme; [ "$status" -eq 1 ]
+    [[ "$output$stderr" == *"web1.ssh_public_key: that is not a public key on one line"* ]]
+    [[ "$output$stderr" != *SECRETLINE* ]]
+    go instance list acme --json; [[ "$output$stderr" != *SECRETLINE* ]]
+    [ "$(yq -p=json length <<< "$output")" = 1 ]
+  done
+}
+
+@test "door: an instance's update and its key; a private one stops there" {
+  tenant acme 1 '{}' "$FOUR"
+  rpc_setup
+  "$CTM" __door > "$T/door.log" 2>&1 3>&- &
+  DOOR_PID=$!
+  local s="$T/run/anfs/sockets/ctm.sock"
+  until_ok python3 -IB "$PKG/home/.local/lib/anfs/tools/ctm/sh/door.py" ask "$s"
+  call() {
+    run python3 - "$s" "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"$1\",\"params\":$2}" <<'P'
+import socket, sys
+s = socket.socket(socket.AF_UNIX); s.settimeout(90); s.connect(sys.argv[1])
+s.sendall(sys.argv[2].encode() + b"\n"); s.shutdown(socket.SHUT_WR)
+while b := s.recv(65536):
+    sys.stdout.write(b.decode())
+P
+    echo "$output"
+  }
+  fault() { jl '(.error.data | select(has("field")) | .field + " " + .code) // (.error.message | from_json | .field + " " + .code)'; }
+  local new='"tenant":"acme","name":"web1","image":"debian-13","cores":1,"memory":"512M","disk":"10G"'
+  for bad in "\"$PEM $SECRET\"" "[\"ssh-ed25519 AAAA a\",\"$SECRET\"]" 5 '""'; do
+    call ctm.instance.create "{$new,\"ssh_public_key\":$bad}"; [ "$(fault)" = "ssh_public_key invalid" ]
+    [[ "$output" != *"$SECRET"* ]]
+  done
+  run ! grep -rq "$SECRET" "$XDG_STATE_HOME"
+  # one, not a list
+  call ctm.instance.create "{$new,\"ssh_public_key\":[\"ssh-ed25519 AAAA a\",\"ssh-ed25519 AAAA b\"]}"; [ -n "$(jl .error.code)" ]
+  [ "$(cat "$F")" = "instances: {}" ]
+  call ctm.instance.create "{$new,\"ssh_public_key\":\"$KEY\"}"
+  call ctm.instance.show '{"tenant":"acme","name":"web1"}'; [ "$(jl .result.ssh_public_key)" = "$KEY" ]
+  "$CTM" -q apply acme -y
+  call ctm.instance.update '{"tenant":"acme","name":"web1"}'; [ "$(fault)" = "cores required" ]
+  call ctm.instance.update '{"tenant":"acme","name":"web1","disk":"5G"}'; [ "$(fault)" = "disk invalid" ]
+  call ctm.instance.update '{"tenant":"acme","name":"web1","cores":9}'; [ "$(fault)" = "cores invalid" ]
+  call ctm.instance.update '{"tenant":"acme","name":"web1","image":"debian-13"}'; [ "$(jl .error.code)" = -32602 ]
+  call ctm.instance.update '{"tenant":"acme","name":"nope","cores":2}'; [ "$(fault)" = "name unknown" ]
+  call ctm.instance.update '{"tenant":"acme","name":"web1","site":"lab","cores":2,"memory":"1G","disk":"20G"}'
+  [ "$(jl '.result[] | select(has("result")) | .result | [.cores, .memory, .disk, .changed, .made] | join(" ")')" = "2 1G 20G true true" ]
+  call ctm.tenant.plan '{"tenant":"acme"}'
+  [ "$(jl '.result[] | select(has("result")) | .result.changes')" = 1 ]
+  call rpc.discover '{"method":"ctm.instance.update"}'
+  [ "$(jl '.result.methods[0].params | map(.name) | map(select(. != "rpc_timeout")) | join(" ")')" = "site cores memory disk yes tenant name streaming" ]
 }

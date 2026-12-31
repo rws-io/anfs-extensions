@@ -146,11 +146,11 @@ pending (in the file, not made: ctm apply), unknown (the cluster could not be as
 what the file says: running, stopped (ctm instance down), removed (out of the file, and still
 there: ctm apply destroys it). The image, cores, memory and disk are the file's; the address and the VM ID, those given on its first apply;
 the node, where it is now." "${_tenant[@]}" \
-  --table "MACHINE:name STATUS:status STATE:state SITE:site ADDRESS:address IMAGE:image :vmid# :node :cores# :memory :disk :console_user" \
+  --table "MACHINE:name STATUS:status STATE:state SITE:site ADDRESS:address IMAGE:image :vmid# :node :cores# :memory :disk :console_user :ssh_public_key" \
   --example "ctm instance list acme"
 cli_cmd "instance show" "One instance: its status, address, node and size" \
   "${_tenant[@]}" --arg "name: The instance" "${_site[@]}" \
-  --detail "name:Name status state site address image vmid#:VM node cores# memory disk console_user:Console_login" \
+  --detail "name:Name status state site address image vmid#:VM node cores# memory disk console_user:Console_login ssh_public_key:SSH_key" \
   --example "ctm instance show acme web1"
 # An anfs of before 0.53 has no --sensitive, and logs an option's value with its command: hence - below
 _secret=()
@@ -159,7 +159,7 @@ cli_cmd "instance create" "Write a new instance into the tenant's file
 
 Into <env>/<tenant>/<site>.yml, everything else in it as it was. What ctm validate refuses is
 refused, over the quota too, and nothing is written. Nothing in the cluster: ctm apply.
---console-user, with the hash of a password,
+--ssh-public-key logs in to it beside the tenant's keys. --console-user, with the hash of a password,
 logs in at its console (ctm instance terminal), in the place of the image's own user, for the ssh keys
 too; ssh takes no password. The file then is yours alone to read (0600). Each is for a new one alone." \
   "${_tenant[@]}" --arg "name: The instance: 1 to 20 lower-case letters, digits and dashes" "${_site[@]}" \
@@ -167,6 +167,7 @@ too; ssh takes no password. The file then is yours alone to read (0600). Each is
   --opt "--cores N: How many" \
   --opt "--memory SIZE: 512M, 2G" \
   --opt "--disk SIZE: 10G" \
+  --opt "--ssh-public-key TEXT: One more public key, for this instance alone" \
   --opt "--console-user USER: Who may log in at its console, with a password (not root)" \
   --opt "--console-password-hash HASH: That password's sha512-crypt hash; - reads it from stdin: openssl passwd -6 | ctm ..." \
   "${_secret[@]}" \
@@ -283,6 +284,7 @@ topic_files() {
     web1: {image: debian-13, cores: 1, memory: 512M, disk: 10G}
     db1:
       {image: debian-13, cores: 1, memory: 512M, disk: 10G,
+       ssh_public_key: "ssh-ed25519 AAAA... app",           # optional
        console: {user: rob, password_hash: "$6$..."}}       # optional
   quota: {instances: 4, cores: 8, memory: 8G, disk: 80G}    # optional
 
@@ -302,6 +304,11 @@ cores, memory, disk: the next apply's, the disk and what is on it kept. New
 cores or memory cut its power and start it again; a disk grows as it runs. A
 smaller disk is refused, and so is any plan that would make an instance again
 for anything but another image.
+
+ssh_public_key: one more key, for this instance alone, beside the tenant's. It is
+for an instance being made: written, changed or taken out later, the next apply
+cuts its power and starts it again, with new host keys; a key taken out stays
+inside until it is removed there.
 
 console: who may log in at the instance's console, with a password, and with the
 tenant's ssh keys too, in the place of the image's own user. The hash is
@@ -352,7 +359,8 @@ ssh_public_key, its text: ssh_key, a file of this host's, is not taken here.
 An apply without a plan's id is refused. Nothing lists the sites a tenant can
 be made at.
 
-An update's ssh_public_key is a list, all the keys there are to be.
+A tenant's update takes ssh_public_key as a list, all the keys there are to be;
+ctm.instance.create takes one, the instance's own, and list and show give it.
 
 ctm.instance.update {tenant, name, site, cores, memory, disk} writes the file
 alone, at least one of the three given. Its failures have field cores, memory or
@@ -692,11 +700,12 @@ _live() {
 
 # The instances of the file at SITE, as rows
 _instance_rows() {
-  local f doc err live="" asked=true vmid name status state node cores image memory disk user
+  local f doc err live="" asked=true vmid name status state node cores image memory disk user key
   local -A now=() here=()
   ctm_yaml "$DIR/$SITE.yml" || anfs_die_next "ctm validate $REF" "$(anfs_display "$DIR/$SITE.yml") does not read: $REPLY"
   doc="$(US=$'\x1f' yq -p=json -oy -r '.instances // {} | to_entries | .[]
-    | [.key, .value.image // "", .value.cores // "", .value.memory // "", .value.disk // "", .value.state // "running", (.value.console | select(tag == "!!map") | .user) // ""] | map(tostring) | join(strenv(US))' <<< "$REPLY" 2>/dev/null)" \
+    | [.key, .value.image // "", .value.cores // "", .value.memory // "", .value.disk // "", .value.state // "running", (.value.console | select(tag == "!!map") | .user) // "",
+      (.value.ssh_public_key // "" | tostring | split("\n") | .[0])] | map(tostring) | join(strenv(US))' <<< "$REPLY" 2>/dev/null)" \
     || anfs_die_next "ctm validate $REF" "the instances in $(anfs_display "$DIR/$SITE.yml") do not read"
   ctm_made
   err="$(mktemp)"
@@ -714,11 +723,11 @@ _instance_rows() {
   for name in "${!VM[@]}"; do [[ -n "${here[$name]:-}" ]] || printf '%s\n' "$name"; done | sort > "$err"
   while IFS= read -r name; do
     doc+=$'\n'"$(N="$name" US=$'\x1f' yq -p=json -oy -r '(.instances[strenv(N)] // {}) as $i
-      | [strenv(N), $i.image_name // "", $i.cores // "", ($i.memory // "" | tostring | sub("(.)$", "${1}M")), ($i.disk // "" | tostring | sub("(.)$", "${1}G")), "removed", $i.console_user // ""]
+      | [strenv(N), $i.image_name // "", $i.cores // "", ($i.memory // "" | tostring | sub("(.)$", "${1}M")), ($i.disk // "" | tostring | sub("(.)$", "${1}G")), "removed", $i.console_user // "", $i.ssh_public_key // ""]
       | map(tostring) | join(strenv(US))' <<< "$MODEL")"
   done < "$err"
   rm -f "$err"
-  while IFS=$'\x1f' read -r name image cores memory disk state user; do
+  while IFS=$'\x1f' read -r name image cores memory disk state user key; do
     [[ -n "$name" ]] || continue
     vmid="${VM[$name]:-}" node=""
     if [[ -z "$vmid" ]]; then status=pending
@@ -731,7 +740,9 @@ _instance_rows() {
     # out of the file and gone
     [[ "$state" != removed || "$status" != pending ]] || continue
     [[ "$cores" =~ ^[0-9]+$ ]] || cores=""
-    anfs_row "$name" "$status" "$state" "$SITE" "${ADDRESS[$name]:-}" "$image" "$vmid" "$node" "$cores" "$memory" "$disk" "$user"
+    # never what is not a public one
+    [[ "$key" =~ $_KEY ]] || key=""
+    anfs_row "$name" "$status" "$state" "$SITE" "${ADDRESS[$name]:-}" "$image" "$vmid" "$node" "$cores" "$memory" "$disk" "$user" "$key"
   done <<< "$doc"
 }
 
@@ -750,7 +761,7 @@ cmd_instance_show() {
   row="$(awk -F"$ANFS_US" -v n="$2" '$1 == n' <<< "$rows")"
   [[ -n "$row" ]] || cli_field_err --exit 1 --next "ctm instance list $REF" name unknown "$REF has no instance $2 at $SITE"
   IFS=$'\x1f' read -ra v <<< "$row"
-  for k in name status state site address image vmid node cores memory disk console_user; do
+  for k in name status state site address image vmid node cores memory disk console_user ssh_public_key; do
     anfs_field "$k" "${v[0]:-}"
     v=("${v[@]:1}")
   done
@@ -777,6 +788,9 @@ cmd_instance_create() {
     CLI_OPT[console-password-hash]="$v"
   fi
   unset _CTM_CONSOLE_PASSWORD_HASH
+  # never quoted: it may be the private one
+  [[ -z "${CLI_OPT[ssh-public-key]+set}" || "${CLI_OPT[ssh-public-key]}" =~ $_KEY ]] \
+    || cli_field_err ssh_public_key invalid "the text of --ssh-public-key is not a public key (the .pub file's one line)"
   # neither is ever quoted: the one may be written in the other's place, or the password itself
   for k in user password-hash; do
     [[ -z "${CLI_OPT[console-user]+set}${CLI_OPT[console-password-hash]+set}" || -n "${CLI_OPT[console-$k]:-}" ]] \
@@ -787,8 +801,9 @@ cmd_instance_create() {
   ctm_request; ctm_model check
   ctm_refuse "$REF, as its files are"
   new="$(I="${CLI_OPT[image]}" M="${CLI_OPT[memory]}" D="${CLI_OPT[disk]}" C="${CLI_OPT[cores]}" \
-    U="${CLI_OPT[console-user]:-}" H="${CLI_OPT[console-password-hash]:-}" \
+    K="${CLI_OPT[ssh-public-key]:-}" U="${CLI_OPT[console-user]:-}" H="${CLI_OPT[console-password-hash]:-}" \
     yq -n -o=json -I=0 '{"image": strenv(I), "cores": (strenv(C) | to_number), "memory": strenv(M), "disk": strenv(D)}
+      | (select(strenv(K) != "") | .ssh_public_key) = strenv(K)
       | (select(strenv(U) != "") | .console) = {"user": strenv(U), "password_hash": strenv(H)}')"
   export S="$SITE" N="$name" E="$new"
   [[ "$(yq -p=json -oy '(.sites[strenv(S)].instances // {}) | has(strenv(N))' <<< "$REQUEST")" == false ]] \

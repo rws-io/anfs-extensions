@@ -37,6 +37,8 @@ NEEDS = ("api", "account", "zone", "range", "mtu", "cpu", "images", "storage", "
 # begins $6$ as it is, and would hash anything else again
 LOGIN = re.compile(r"[a-z_][a-z0-9_-]{0,31}")
 SHA512 = re.compile(r"\$6\$(rounds=[1-9][0-9]{3,8}\$)?[./A-Za-z0-9]{1,16}\$[./A-Za-z0-9]{86}")
+# a public key on its one line
+KEY = re.compile(r"^(ssh-(ed25519|rsa)|ecdsa-sha2-\S+|sk-\S+) [A-Za-z0-9+/=]+( [^\n]*)?$")
 MIN_MEMORY, MIN_DISK = 256, 3  # MiB; GiB (Debian 13's cloud image is 3: a disk does not shrink)
 FIRST_HOST = 10
 UNITS = {"memory": ({"M": 1, "G": 1024}, "512M or 2G"), "disk": ({"G": 1, "T": 1024}, "10G")}
@@ -128,7 +130,7 @@ class Files:
             self.no(f, "ssh_keys", "ssh_keys: none: nobody could log in to an instance (a list of public keys)")
         else:
             for k in keys:
-                if not isinstance(k, str) or not re.match(r"^(ssh-(ed25519|rsa)|ecdsa-sha2-\S+|sk-\S+) [A-Za-z0-9+/=]+( [^\n]*)?$", k):
+                if not isinstance(k, str) or not KEY.match(k):
                     # never quoted: a private key pasted here must not be printed
                     self.no(f, "ssh_keys", f"ssh_keys: entry {keys.index(k) + 1} is not a public key on one line")
 
@@ -181,17 +183,22 @@ class Files:
             if not isinstance(i, dict):
                 self.no(f, "instances", f"{where}: a map: {{image: debian-13, cores: 1, memory: 512M, disk: 10G}}")
                 continue
-            self.keys(f, where + ".", i, ("image", "cores", "memory", "disk", "state", "console"))
+            self.keys(f, where + ".", i, ("image", "cores", "memory", "disk", "state", "ssh_public_key", "console"))
             if i.get("state", "running") not in ("running", "stopped"):
                 self.no(f, "instances", f"{where}.state: {json.dumps(i['state'])} is not running or stopped (not said: running)")
             if not isinstance(i.get("image"), str) or not i["image"]:
                 self.no(f, "instances", f"{where}.image: not said")
+            key = i.get("ssh_public_key")
+            if key is not None and not (isinstance(key, str) and KEY.fullmatch(key)):
+                # never quoted, as the tenant's
+                self.no(f, "instances", f"{where}.ssh_public_key: that is not a public key on one line")
             self.instances[site][name] = {
                 "image": i.get("image"),
                 "cores": self.number(f, f"{where}.cores", "cores", i.get("cores")),
                 "memory": self.number(f, f"{where}.memory", "memory", i.get("memory"), MIN_MEMORY),
                 "disk": self.number(f, f"{where}.disk", "disk", i.get("disk"), MIN_DISK),
                 "running": i.get("state", "running") == "running",
+                "key": key,
                 "console": self.console(f, f"{where}.console", i.get("console")),
             }
 
@@ -295,6 +302,8 @@ def build(r, files):
             "address": f"{subnet.network_address + FIRST_HOST + nn}/24",
             "mac": ":".join(["02"] + [mac[j:j + 2] for j in range(0, 10, 2)]).upper(),
         }
+        if i["key"]:
+            made[name]["ssh_public_key"] = i["key"]
         if i["console"]:
             made[name]["console_user"], hashes[name] = i["console"]["user"], i["console"]["hash"]
     if files.problems:

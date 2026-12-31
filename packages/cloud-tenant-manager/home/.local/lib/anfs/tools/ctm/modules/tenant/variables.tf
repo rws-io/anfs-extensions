@@ -28,6 +28,8 @@ variable "tenant" {
       address    = string # 10.43.1.11/24
       mac        = string
       running    = optional(bool, true) # false: shut down, and left so when its node boots
+      # one more key, for it alone, beside the tenant's
+      ssh_public_key = optional(string)
       # who may log in at its console, in the place of the image's user; the hash is var.console's
       console_user = optional(string)
     }))

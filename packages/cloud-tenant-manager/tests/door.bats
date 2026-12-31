@@ -222,7 +222,7 @@ code() { yq -p=json -oy '.error.code' <<< "${lines[${1:-0}]}"; }
   door
   call rpc.discover
   [ "$(jl '.result.methods | map(.name) | sort | join(" ")')" = "anfs.version.show ctm.image.list ctm.instance.create ctm.instance.down ctm.instance.list ctm.instance.remove ctm.instance.restart ctm.instance.show ctm.instance.terminal ctm.instance.up ctm.instance.update ctm.tenant.apply ctm.tenant.create ctm.tenant.list ctm.tenant.plan ctm.tenant.show ctm.tenant.test ctm.tenant.update rpc.discover" ]
-  [ "$(jl '.result.methods[] | select(.name == "ctm.instance.create") | .params | map(.name) | map(select(. != "rpc_timeout")) | join(" ")')" = "site image cores memory disk console_user console_password_hash yes tenant name streaming" ]
+  [ "$(jl '.result.methods[] | select(.name == "ctm.instance.create") | .params | map(.name) | map(select(. != "rpc_timeout")) | join(" ")')" = "site image cores memory disk ssh_public_key console_user console_password_hash yes tenant name streaming" ]
   [ "$(jl '.result.methods[] | select(.name == "ctm.instance.terminal") | [(.params | map(.name + " " + .schema.type) | join(",")), .["x-anfs-grant"], .result.schema.properties.open.type] | join("; ")')" = "site string,cols integer,rows integer,tenant string,name string; terminal; boolean" ]
   [ "$(jl '.result.methods[] | select(.name == "ctm.instance.down") | .params[] | select(.name == "force") | .schema.type')" = boolean ]
   [ "$(jl '.result.methods[] | select(.name == "ctm.tenant.update") | .params[] | select(.name == "ssh_public_key") | .schema.anyOf[1].type')" = array ]

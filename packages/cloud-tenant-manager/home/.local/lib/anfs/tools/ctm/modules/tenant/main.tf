@@ -133,9 +133,10 @@ resource "proxmox_virtual_environment_vm" "instance" {
 
     # The keys alone: they go to the image's own user, and no password is made. One with a login at
     # its console has that user in the image's place, keys and all, and its password's hash
-    # (Proxmox takes a $6$ one as it is). Its sshd takes no password either way
+    # (Proxmox takes a $6$ one as it is). Its sshd takes no password either way. A key of its own
+    # comes after the tenant's; without one the list is the tenant's, untouched
     user_account {
-      keys     = local.t.ssh_keys
+      keys     = each.value.ssh_public_key == null ? local.t.ssh_keys : concat(local.t.ssh_keys, [for k in [each.value.ssh_public_key] : k if !contains(local.t.ssh_keys, k)])
       username = each.value.console_user
       password = each.value.console_user == null ? null : var.console[each.key]
     }

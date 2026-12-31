@@ -31,6 +31,11 @@ variables {
         image   = "nas-images:import/debian-13-20261217.qcow2", image_name = "debian-13"
         address = "10.43.1.12/24", mac = "02:00:00:00:00:02", running = false
       }
+      web3 = {
+        vm_id   = 4300103, vm_name = "web3.acme", node = "pve1", cores = 1, memory = 512, disk = 10
+        image   = "nas-images:import/debian-13-20261217.qcow2", image_name = "debian-13"
+        address = "10.43.1.13/24", mac = "02:00:00:00:00:03", ssh_public_key = "ssh-ed25519 AAAAOWN app"
+      }
     }
   }
 }
@@ -85,6 +90,14 @@ run "tenant" {
   assert {
     condition     = !proxmox_virtual_environment_vm.instance["web2"].started && !proxmox_virtual_environment_vm.instance["web2"].on_boot
     error_message = "one that is shut down is not started, by its node's boot neither"
+  }
+  assert {
+    condition     = proxmox_virtual_environment_vm.instance["web1"].initialization[0].user_account[0].keys == tolist(var.tenant.ssh_keys)
+    error_message = "the tenant's keys, and no other's"
+  }
+  assert {
+    condition     = proxmox_virtual_environment_vm.instance["web3"].initialization[0].user_account[0].keys == tolist(concat(var.tenant.ssh_keys, ["ssh-ed25519 AAAAOWN app"]))
+    error_message = "a key of its own comes after the tenant's"
   }
 }
 
