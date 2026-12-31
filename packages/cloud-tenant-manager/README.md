@@ -104,7 +104,7 @@ the site with that one. Before it ctm says so and opens nothing.
 
 It asks for a login, and an instance has no password unless it was made with one:
 
-    ctm instance create acme web1 ... --console-user rob --console-password-hash "$(openssl passwd -6)"
+    openssl passwd -6 | ctm instance create acme web1 ... --console-user rob --console-password-hash -
 
 `rob` takes the place of the image's own user (`debian`): the tenant's ssh keys go to `rob`. ssh takes no
 password, as without it. ctm sees the hash alone, sha512-crypt's (`$6$`), which Proxmox passes on

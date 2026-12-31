@@ -81,7 +81,7 @@ nothing_left() { ! pgrep -f 'sh/terminal.py|instance terminal'; }
   chmod 644 "$F"
   go instance create acme web1 "${sized[@]}" --json; [ "$status" -eq 0 ]
   [ "$(stat -c %a "$F")" = 644 ]
-  go instance create acme web2 "${sized[@]}" --console-user rob --console-password-hash "$HASH" --json
+  go instance create acme web2 "${sized[@]}" --console-user rob --console-password-hash - --json <<< "$HASH"
   [ "$status" -eq 0 ]
   [ "$(stat -c %a "$F")" = 600 ]
   [ "$(H="$HASH" yq '.instances.web2.console | .user + " " + (.password_hash == strenv(H) | tostring)' "$F")" = "rob true" ]
@@ -108,6 +108,14 @@ nothing_left() { ! pgrep -f 'sh/terminal.py|instance terminal'; }
   grep -rq 'CONSOLE_PASSWORD_HASH>' "$XDG_STATE_HOME" "$XDG_CACHE_HOME"
 }
 
+@test "console user: - reads the hash from stdin, so that no command line has it" {
+  tenant acme 1 '{}' "$FOUR"
+  go instance create acme web2 "${sized[@]}" --console-user rob --console-password-hash - <<< "$HASH"
+  [ "$status" -eq 0 ]; no_hash
+  [ "$(yq '.instances.web2.console.password_hash' "$F")" = "$HASH" ]
+  go instance create acme web3 "${sized[@]}" --console-user rob --console-password-hash - --json < /dev/null; refused 64 "console_password_hash required"
+}
+
 @test "console user: both or neither, no root, a sha512 hash alone; never quoted" {
   tenant acme 1 '{}' "$FOUR"
   cp "$F" "$T/was"
@@ -120,7 +128,8 @@ nothing_left() { ! pgrep -f 'sh/terminal.py|instance terminal'; }
     new --console-user "$bad" --console-password-hash "$HASH"; refused 64 "console_user invalid"
   done
   for bad in SECRETWORD '$6$SECRETWORD' '$y$j9T$SECRETWORD$abc' '$5$abc$SECRETWORD' "${HASH}x" "${HASH/\$6/\$1}"; do
-    new --console-user rob --console-password-hash "$bad"; refused 64 "console_password_hash invalid"
+    # by stdin: an anfs of before 0.53 logs what is an argument
+    new --console-user rob --console-password-hash - <<< "$bad"; refused 64 "console_password_hash invalid"
   done
   run ! grep -r SECRETWORD "$XDG_STATE_HOME"
   # the same in a file written by hand
@@ -149,8 +158,9 @@ nothing_left() { ! pgrep -f 'sh/terminal.py|instance terminal'; }
   local s
   for s in false true; do
     call ctm.instance.create "{$p,\"name\":\"web1\",\"console_password_hash\":\"$HASH\",\"streaming\":$s}"
-    no_hash; [[ "$output" == *"--console-password-hash=<sensitive>"* ]]
-    output="$(tail -n 1 <<< "$output")"; [ "$(fault)" = "name taken" ]
+    no_hash; [[ "$output" == *"--console-password-hash="[-\<]* ]]
+    # streaming, an anfs of before 0.53 says it in the line before the last
+    [[ "$output" =~ \"field\\?\":\ ?\\?\"name\\?\",\ ?\\?\"code\\?\":\ ?\\?\"taken ]]
   done
   run ! grep -r SECRETWORD "$XDG_STATE_HOME"
   call ctm.instance.list '{"tenant":"acme"}'

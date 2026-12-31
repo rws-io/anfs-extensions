@@ -159,11 +159,11 @@ def hidden(v, secret):
     return {k: hidden(x, secret) for k, x in v.items()} if isinstance(v, dict) else v
 
 
-def own(method, result):
-    """What the API says of itself, ctm's part alone."""
+def own(method, result, one=None):
+    """What the API says of itself, ctm's part alone; or that of one method."""
     if method == "anfs.version.show":
         return {k: v for k, v in result.items() if k != "tools"}
-    result["methods"] = [m for m in result["methods"] if taken(m["name"])]
+    result["methods"] = [m for m in result["methods"] if taken(m["name"]) and one in (None, m["name"])]
     for m in result["methods"]:
         if m["name"] == TERMINAL:
             # as it is here: these values and no others, and its first answer
@@ -173,6 +173,9 @@ def own(method, result):
             m["result"] = {"name": "result", "schema": {"type": "object", "properties": {"open": {"type": "boolean"}}}}
             continue
         m["params"] = [p for p in m.get("params", []) if m["name"] in ALLOWED and p["name"] not in KEPT.get(m["name"], ())]
+        for p in m["params"]:
+            if p["name"] == "console_password_hash":
+                p["x-anfs-sensitive"] = True
     result["x-anfs-tools"] = {k: v for k, v in result.get("x-anfs-tools", {}).items() if k == "ctm"}
     return result
 
@@ -337,13 +340,20 @@ class Caller:
             pass
 
     def run(self, at, method, params):
-        secret = params.get("console_password_hash")
+        secret, env = params.get("console_password_hash"), {}
+        if secret:
+            # not an argument: those are in the list of processes, and an older anfs logs them
+            params, env = {**params, "console_password_hash": "-"}, {"_CTM_CONSOLE_PASSWORD_HASH": secret}
+        # an older anfs's discover takes no params: its answer is cut to the one here
+        one = params.get("method") if method in ABOUT else None
+        if one:
+            params = {}
         grant, limit = ALLOWED.get(method, ("read", 60))
         asked = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}, allow_nan=False)
         # a session of its own: what stops the door does not stop an apply
         with subprocess.Popen([shutil.which("anfs") or "anfs", "rpc", "--grant", grant], stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, start_new_session=True, cwd="/",
-                              env={**os.environ, "ANFS_RPC_TIMEOUT": str(limit)}) as p:
+                              env={**os.environ, **env, "ANFS_RPC_TIMEOUT": str(limit)}) as p:
             p.stdin.write(asked.encode() + b"\n")
             p.stdin.close()
             answered = False
@@ -356,7 +366,7 @@ class Caller:
                 if "id" in said:
                     answered, said["id"] = True, at
                     if method in ABOUT and "result" in said:
-                        said["result"] = own(method, said["result"])
+                        said["result"] = own(method, said["result"], one)
                 else:
                     said["params"]["id"] = at
                 self.send(hidden(said, secret) if secret else said)

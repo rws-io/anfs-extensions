@@ -152,6 +152,9 @@ cli_cmd "instance show" "One instance: its status, address, node and size" \
   "${_tenant[@]}" --arg "name: The instance" "${_site[@]}" \
   --detail "name:Name status state site address image vmid#:VM node cores# memory disk console_user:Console_login" \
   --example "ctm instance show acme web1"
+# An anfs of before 0.53 has no --sensitive, and logs an option's value with its command: hence - below
+_secret=()
+[[ "$(declare -f cli_cmd)" != *--sensitive* ]] || _secret=(--sensitive console-password-hash)
 cli_cmd "instance create" "Write a new instance into the tenant's file
 
 Into <env>/<tenant>/<site>.yml, everything else in it as it was. What ctm validate refuses is
@@ -166,8 +169,8 @@ then holds the hash, and is yours alone to read (0600)." \
   --opt "--memory SIZE: 512M, 2G" \
   --opt "--disk SIZE: 10G" \
   --opt "--console-user USER: Who may log in at its console, with a password (not root)" \
-  --opt "--console-password-hash HASH: That password's sha512-crypt hash: openssl passwd -6" \
-  --sensitive console-password-hash \
+  --opt "--console-password-hash HASH: That password's sha512-crypt hash; - reads it from stdin: openssl passwd -6 | ctm ..." \
+  "${_secret[@]}" \
   --example "ctm instance new acme web1 --image debian-13 --cores 1 --memory 1G --disk 9G"
 cli_cmd "instance remove" "Take an instance out of the tenant's file
 
@@ -741,6 +744,13 @@ cmd_instance_create() {
       cores) [[ "$v" =~ ^[1-9][0-9]{0,4}$ ]] || cli_field_err cores invalid "$v is not a number of cores" ;;
     esac
   done
+  # -: from the door, or stdin. So it is in no log and no list of processes
+  if [[ "${CLI_OPT[console-password-hash]:-}" == - ]]; then
+    v="${_CTM_CONSOLE_PASSWORD_HASH:-}"
+    [[ -n "$v" ]] || IFS= read -r v || true
+    CLI_OPT[console-password-hash]="$v"
+  fi
+  unset _CTM_CONSOLE_PASSWORD_HASH
   # neither is ever quoted: the one may be written in the other's place, or the password itself
   for k in user password-hash; do
     [[ -z "${CLI_OPT[console-user]+set}${CLI_OPT[console-password-hash]+set}" || -n "${CLI_OPT[console-$k]:-}" ]] \
