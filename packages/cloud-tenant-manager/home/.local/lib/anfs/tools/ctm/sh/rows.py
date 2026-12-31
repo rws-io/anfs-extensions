@@ -4,6 +4,7 @@ line each, in the order they are made. Nothing for no change. Pure; the standard
   rows.py < plan.json        the rows
   rows.py lost < plan.json   the instances whose disk it would lose, or shrink, with nobody having
                              asked: <thing> TAB <why>, exit 1 when there is one
+  rows.py why < output       why a tofu that failed says it did, on one line; nothing when it does not
 """
 import json
 import re
@@ -98,7 +99,28 @@ def lost(plan):
                 yield f"instance {name}", f"its disk has {has}G and its file says {asked}G: a disk grows, and does not get smaller"
 
 
+def why(text):
+    """OpenTofu's errors: each what follows Error:, and its paragraphs but for where in the module it was."""
+    text, found = re.sub(r"\x1b\[[0-9;]*m", "", text), []
+    for block in re.split(r"^[│╷╵ ]*Error: ", text, flags=re.M)[1:]:
+        said = []
+        for line in block.splitlines():
+            line = line.strip("│╷╵ \t")
+            if re.match(r"(Warning: |== )", line):
+                break
+            if line and not re.match(r"(with (module\.|\w+\.)|on \S+ line \d+|\d+: )", line):
+                said.append(line)
+        one = " ".join(said)
+        if one and one not in found:
+            found.append(one)
+    said = "; ".join(found)
+    return said if len(said) <= 600 else said[:600] + "..."
+
+
 if __name__ == "__main__":
+    if sys.argv[1:] == ["why"]:
+        print(why(sys.stdin.read()))
+        sys.exit()
     if sys.argv[1:] == ["lost"]:
         found = list(lost(json.load(sys.stdin)))
         for row in found:

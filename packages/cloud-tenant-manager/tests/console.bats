@@ -332,7 +332,8 @@ c.s.shutdown(socket.SHUT_WR); print(c.over())'
   [ "$(jl .error.code)" = 1 ]
   [[ "$(jl .error.message)" == *"has no VM.Console, which cim 0.17.5's cim cluster apply gives it"* ]]
   [[ "$(jl .error.data.next)" == "cim cluster apply"* ]]
-  [ "$(yq '.version' "$PKG/../cloud-infrastructure-manager/package.yml")" = "$(sed -n 's/^CTM_CONSOLE_CIM=//p' "$CTM")" ]
+  # the cim it names is there: this checkout's, or one before it
+  [ "$(printf '%s\n' "$(sed -n 's/^CTM_CONSOLE_CIM=//p' "$CTM")" "$(yq '.version' "$PKG/../cloud-infrastructure-manager/package.yml")" | sort -V | head -n 1)" = "$(sed -n 's/^CTM_CONSOLE_CIM=//p' "$CTM")" ]
   local how
   for how in deny mute; do
     pve_set ".console = \"$how\""

@@ -371,6 +371,9 @@ own() {
   no_secret
   FAKE_TOFU_FAIL=apply run "$CTM" -d apply acme -y
   [ "$status" -eq 1 ]
+  # the provider's words are in the row and in the last line, and the token is not
+  [[ "$output" == *"failed"*"stopped part way: 500 for token <PROXMOX_VE_API_TOKEN>"*"; what it made is in ctm's state"* ]]
+  [[ "${lines[-1]}" == "ctm: lab/acme at lab stopped part way: 500 for token <PROXMOX_VE_API_TOKEN>"* ]]
   no_secret
   run "$CTM" list
   [[ "$output" == *failed* ]]

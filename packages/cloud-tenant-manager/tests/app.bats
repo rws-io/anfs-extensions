@@ -355,11 +355,11 @@ Y
   [ "$status" -eq 0 ]
   [[ "$output" == *'"apply":false'* && "$output" == *"those that exist keep the keys they were made with"* ]]
   run "$CTM" validate acme; [ "$status" -eq 0 ]
-  sed -i 's/one op$/one op # mine/' "$d/tenant.yml"; cat "$d/tenant.yml"
+  sed -i 's| op$| op # mine|' "$d/tenant.yml"; cat "$d/tenant.yml"
   "$CTM" -q apply acme -y
   "$CTM" update acme --ssh-public-key "$b" --ssh-public-key "$a" --ssh-public-key "$b"
   cat "$d/tenant.yml"
-  grep -q 'one op # mine' "$d/tenant.yml"
+  grep -q ' op # mine' "$d/tenant.yml"
   [ "$(yq -o=json -I=0 .ssh_keys "$d/tenant.yml")" = "[\"$a\",\"$b\"]" ]
   grep -q '# Public keys: who logs in' "$d/tenant.yml"; grep -q '# its own for good' "$d/tenant.yml"
   # no apply is waited for

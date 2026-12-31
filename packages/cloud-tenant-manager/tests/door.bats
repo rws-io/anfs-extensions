@@ -320,6 +320,17 @@ P
   done
 }
 
+@test "door: an apply that fails says why, in the provider's words, and no secret" {
+  tenant acme 1
+  export FAKE_TOFU_FAIL=apply FAKE_TOFU_QUOTE="- Reason: Parameter verification failed. (sshkeys: invalid format)"
+  door
+  call ctm.tenant.plan '{"tenant":"acme"}'
+  call ctm.tenant.apply "{\"tenant\":\"acme\",\"yes\":true,\"plan\":\"$(jl '.result[] | select(has("result")) | .result.plan')\"}"
+  [ "$(code)" = 1 ]
+  [[ "$(jl .error.message)" == *"stopped part way: "*"(sshkeys: invalid format)"* ]]
+  no_secret
+}
+
 @test "door: closed in the middle of an apply, the apply ends" {
   tenant acme 1
   export FAKE_TOFU_WAIT="$T/go"

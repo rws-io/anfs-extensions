@@ -76,14 +76,21 @@ ctm_tofu() {
     mise x "opentofu@$CTM_PIN_TOFU" -- tofu -chdir="$WD" "$@"
 }
 
+# Why the last tofu of this run failed, in the provider's words, into REPLY ("" when it did not say):
+# from the run's log, where the secrets are masked
+ctm_why() {
+  REPLY="$(awk '/^== tofu [a-z]+: / && !/: exit [0-9]+$/ { t = "" } { t = t $0 "\n" } END { printf "%s", t }' "${_ANFS_RUN_LOG:-/dev/null}" 2>/dev/null \
+    | python3 -IB "$ANFS_CTM_LIB_HOME/sh/rows.py" why)" || REPLY=""
+}
+
 # The plan made and read: ROWS, a line per change (<thing> TAB <change> TAB <detail>), CREATES,
 # the things it makes, and CHANGES, the hash of all it changes. Usage: ctm_plan [-destroy]
 ctm_plan() {
   local json
   ctm_tofu "tofu init" init -input=false -no-color -backend-config=backend.hcl \
-    || anfs_die "tofu init failed for $REF at $SITE"
+    || { ctm_why; anfs_die "tofu init failed for $REF at $SITE${REPLY:+: $REPLY}"; }
   ctm_tofu "tofu plan" plan -input=false -no-color -out=tfplan "$@" \
-    || { rm -f "$WD/tfplan"; anfs_die "tofu plan failed for $REF at $SITE"; }
+    || { rm -f "$WD/tfplan"; ctm_why; anfs_die "tofu plan failed for $REF at $SITE${REPLY:+: $REPLY}"; }
   json="$(TF_IN_AUTOMATION=1 mise x "opentofu@$CTM_PIN_TOFU" -- tofu -chdir="$WD" show -json tfplan 2>/dev/null)" \
     || anfs_die "the plan does not read (tofu show -json)"
   ctm_own "$json"

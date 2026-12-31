@@ -1340,7 +1340,7 @@ cmd_plan() {
 }
 
 cmd_apply() {
-  local d fp
+  local d fp why
   if anfs_dry_run; then cmd_plan "$1"; return; fi
   _plan_id_read
   ctm_outlive
@@ -1360,9 +1360,12 @@ cmd_apply() {
     if ! ctm_tofu "tofu apply" apply -input=false -no-color tfplan; then
       ctm_record failed "$fp"
       rm -f "$WD/tfplan"
-      anfs_change "$REF" run failed "stopped part way: what it made is in ctm's state"
+      ctm_why
+      why="$REPLY"
+      anfs_change "$REF" run failed "stopped part way${why:+: $why}; what it made is in ctm's state"
       anfs_changes_end "$REF at $SITE: failed" "ctm plan $REF" || true
-      return 1
+      # the last line is what a program is told
+      anfs_die "$REF at $SITE stopped part way: ${why:-OpenTofu did not say why (its log has all of it)}"
     fi
     ctm_rows done
   fi
@@ -1416,7 +1419,7 @@ _applied() {
 }
 
 cmd_destroy() {
-  local d answer="" thing ok detail made
+  local d answer="" thing ok detail made why
   _applied "$1"
   ctm_lock
   d="$(ctm_state_dir)"
@@ -1443,9 +1446,11 @@ cmd_destroy() {
     ctm_record failed -
     if ! ctm_tofu "tofu destroy" apply -input=false -no-color tfplan; then
       rm -f "$WD/tfplan"
-      anfs_change "$REF" remove failed "stopped part way: what is left is in ctm's state"
+      ctm_why
+      why="$REPLY"
+      anfs_change "$REF" remove failed "stopped part way${why:+: $why}; what is left is in ctm's state"
       anfs_changes_end "$REF at $SITE: failed" "ctm destroy $REF" || true
-      return 1
+      anfs_die "$REF at $SITE stopped part way: ${why:-OpenTofu did not say why (its log has all of it)}"
     fi
     ctm_rows done
   fi
