@@ -7,6 +7,8 @@
   gather_facts: false
   vars:
     pxe_disarm: false
+    # nobody is there: an install that has not ended in 30 minutes reboots
+    nb_reboot: 1800
     nb_pcm: "{{ anfs_pcm }}"
     nb_path: "{{ anfs_path }}"
     nb_cim: "{{ (nb_show.stdout | from_json).data }}/cim"
@@ -64,6 +66,7 @@
           vars:
             media_preseed_for: ["{{ pxe_node }}"]
             media_preseed_dir: "{{ nb_tmp.path }}"
+            media_preseed_reboot: "{{ nb_reboot }}"
 
         - name: Armed, for one install
           ansible.builtin.command:

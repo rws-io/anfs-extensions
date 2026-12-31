@@ -139,7 +139,8 @@ class Armed(object):
             "#!ipxe",
             "# %s, armed by cim (cim device prepare). Any failure leaves iPXE, and the firmware goes on" % host,
             "# to its next boot entry: the disk. The preseed is last: its fetch disarms the node.",
-            "kernel %s/debian/%s/linux priority=critical initrd=initrd.magic || exit 1" % (url, rel),
+            # panic: a kernel that stops reboots too (its preseed does it for an installer that hangs)
+            "kernel %s/debian/%s/linux priority=critical panic=60 initrd=initrd.magic || exit 1" % (url, rel),
             "initrd %s/debian/%s/initrd.gz || exit 1" % (url, rel),
             "initrd --name preseed.cfg %s/preseed/%s.cfg /preseed.cfg || exit 1" % (url, token),
             "boot || exit 1",

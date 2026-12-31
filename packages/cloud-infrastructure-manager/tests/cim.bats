@@ -6368,7 +6368,7 @@ YML
   [ "$status" -eq 0 ] || { echo "$output"; false; }
   grep -qx 'b0:41:6f:12:66:f1,set:cim-armed' "$DNSD/cim-pxe.hosts"
   grep -qx 'exec dnsmasq -- kill -HUP 1' "$FAKE/pcm-calls" && ! grep -q '^down' "$FAKE/pcm-calls"
-  grep -q '^kernel http://127.0.0.1:.*/linux priority=critical initrd=initrd.magic || exit 1$' "$boot"
+  grep -q '^kernel http://127.0.0.1:.*/linux priority=critical panic=60 initrd=initrd.magic || exit 1$' "$boot"
   cfg="$(ls "$DATA/config/cim/www/preseed"/*.cfg)"
   grep -qx 'd-i netcfg/choose_interface select b0:41:6f:12:66:f1' "$cfg" && grep -q 'NOPASSWD: ALL' "$cfg"
   [ -z "$(ls -d "${TMPDIR:-/tmp}"/cim-pxe-* 2>/dev/null)" ]
@@ -6450,6 +6450,32 @@ YML
   zeros "$r/dev/nvme0n1" 24 16 0
   zeros "$r/dev/nvme1n1p1" 0 1 1048576
   grep -qx 'lvm vgchange -an' "$r/calls" && grep -qx "debconf-set partman-auto/disk $r/dev/nvme0n1" "$r/calls"
+}
+
+@test "an install over PXE that hangs reboots after 30 minutes: a line of its preseed, which holds nothing of the installer's; Ventoy's has none" {
+  pcm_netboot_play
+  local cmd r="$BATS_TEST_TMPDIR/root" t0
+  run "${PLAY[@]}" </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  run "${ARM[@]}" </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [ "$(grep -c '^d-i ' "$DATA"/config/cim/www/preseed/*.cfg)" -gt 20 ]
+  grep -q '^d-i preseed/early_command string (sleep 1800; ' "$DATA"/config/cim/www/preseed/*.cfg
+  [ "$(yq .media_preseed_reboot "$CIM_LIB/ansible/roles/media/defaults/main.yml")" = 0 ]
+  # run, 2 seconds for 1800: it comes back at once although debconf's pipe (3) is open, then reboots
+  cmd="$(sed -n 's|^d-i preseed/early_command string ||p' "$DATA"/config/cim/www/preseed/*.cfg)"
+  mkdir -p "$r/bin"
+  printf '#!/bin/sh\necho "reboot $*" >> "%s/calls"\n' "$r" > "$r/bin/reboot"
+  printf '#!/bin/sh\n[ "$1" = 5 ] || exec %s "$@"\n' "$(command -v sleep)" > "$r/bin/sleep"
+  chmod +x "$r/bin"/*
+  cmd="$(sed "s#sleep 1800#sleep 2#; s#/dev/console#$r/console#; s#/proc/sysrq-trigger#$r/sysrq#" <<< "$cmd")"
+  [[ "$cmd" != *"/proc/"* ]]
+  t0=$SECONDS
+  PATH="$r/bin:$PATH" sh -c "$cmd" 3> >(cat; date +%s%N > "$r/closed")
+  for _ in $(seq 10); do [ ! -s "$r/closed" ] || break; sleep 0.1; done
+  [ -s "$r/closed" ] && [ ! -e "$r/calls" ] && (( SECONDS - t0 <= 1 ))
+  for _ in $(seq 50); do [ ! -s "$r/sysrq" ] || break; sleep 0.1; done
+  [ "$(cat "$r/calls")" = 'reboot -f' ] && [ "$(cat "$r/sysrq")" = b ]
 }
 
 @test "device prepare over PXE: armed once its name is typed; --reboot checked first; --disarm; refused with no service, or one not applied" {

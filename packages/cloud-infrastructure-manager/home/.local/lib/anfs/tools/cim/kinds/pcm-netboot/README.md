@@ -44,6 +44,13 @@ install, which a failed one would never report. The service runs on the backplan
 service is not running. A node armed and never booted is disarmed after 2 hours. An install that
 fails after the fetch is armed again with `cim device prepare`.
 
+**An install that hangs reboots.** Nobody is at the node, so its preseed reboots it when it has not
+ended after 30 minutes (`nb_reboot`, seconds), whatever it waits for; a kernel panic does after 60
+seconds. Armed again before that, it installs again when the firmware goes on to the network: its
+old boot entry leads nowhere once the disk is wiped. Which entry a firmware takes next is its own
+(another system on another disk may come first), so look at the boot order before you erase. A
+kernel that hangs without a panic is not covered.
+
 The preseed's own guards stay: the installer stops when the machine's MAC or disk is not the
 node's.
 

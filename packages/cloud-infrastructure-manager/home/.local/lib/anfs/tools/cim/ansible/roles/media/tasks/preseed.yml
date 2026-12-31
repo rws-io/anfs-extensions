@@ -2,6 +2,7 @@
 # delivered: Ventoy (image.yml) and PXE (kinds/pcm-netboot/arm.yml). Runs on the site's backplane.
 #   media_preseed_for   the nodes (each with a mac_address and an install_disk)
 #   media_preseed_dir   where <node>.cfg goes, a directory that exists
+#   media_preseed_reboot  seconds after which an install still there reboots; 0: never (defaults)
 - name: The site's keys, for the preseeds
   ansible.builtin.set_fact:
     media_keys: "{{ lookup('ansible.builtin.file', inventory_dir ~ '/../ssh/authorized_keys', errors='ignore') | default('', true) }}"
