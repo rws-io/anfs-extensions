@@ -200,6 +200,10 @@ run "pair" {
     condition     = strcontains(output.files.router1["/etc/nftables.conf"], "iifname \"leg1\" ip saddr != { 10.0.1.0/24, 10.0.9.0/24 } drop")
     error_message = "a guest has a source of its leg: its network's, or its routes'"
   }
+  assert {
+    condition     = strcontains(output.files.router2["/etc/nftables.conf"], "hook forward priority mangle; policy accept;\n    iifname \"leg1\" tcp flags & (syn | rst) == syn tcp option maxseg size > 1410 tcp option maxseg size set 1410\n    oifname \"leg1\" tcp flags & (syn | rst) == syn tcp option maxseg size > 1410 tcp option maxseg size set 1410\n  }\n")
+    error_message = "a leg's TCP connections have its mtu less 40 as their mss, both ways, and never a larger one than they had"
+  }
 }
 
 # A pair without legs: its files as cim 0.17.1 made them (another text is another VM)
@@ -244,6 +248,10 @@ run "pair_without_legs" {
   assert {
     condition     = strcontains(output.files.router1["/etc/nftables.conf"], "policy drop;\n    ct state invalid drop\n    ct state established,related accept\n    iif lo accept\n    meta l4proto icmp accept\n    meta l4proto ipv6-icmp accept\n    iifname \"lan\" tcp dport 22 accept\n    ip protocol 112 ip saddr { 172.31.1.42 } accept\n")
     error_message = "the input rules without legs are as they were"
+  }
+  assert {
+    condition     = !strcontains(output.files.router1["/etc/nftables.conf"], "maxseg")
+    error_message = "no leg, no mss to lower"
   }
 }
 
@@ -409,13 +417,39 @@ run "two_images" {
   expect_failures = [var.entry]
 }
 
-# A site with no public block (nearly every one of cim's until it declares one): its members' files are
-# byte for byte those of cim 0.17.5, the last without public addresses, so an upgrade makes no router
-# anew. A change of this hash rebuilds every site's routers: make it knowingly, and say so in the notes
+# Each leg its own: what the entry says, else the site's
+run "mss_of_each_leg" {
+  command = plan
+  variables {
+    entry = {
+      name    = "edge"
+      kind    = "router"
+      image   = { file_id = "local:import/r.qcow2" }
+      members = { router1 = { node = "node1" } }
+      legs = [
+        { name = "lgat", bridge = "lgat", cidr = "10.0.1.0/24", vip = 1, first = 2 },
+        { name = "acme", bridge = "acme", cidr = "10.0.2.0/24", vip = 1, first = 2, mtu = 1400 },
+      ]
+    }
+  }
+  assert {
+    condition     = [for m in regexall("([io]ifname \"leg[12]\") tcp flags [^\n]* size > ([0-9]+) tcp option maxseg size set ([0-9]+)\n", output.files.router1["/etc/nftables.conf"]) : join(" ", m)] == ["iifname \"leg1\" 1410 1410", "oifname \"leg1\" 1410 1410", "iifname \"leg2\" 1360 1360", "oifname \"leg2\" 1360 1360"]
+    error_message = "each leg's own mtu, less 40"
+  }
+  assert {
+    condition     = [for i in ["leg1", "leg2"] : yamldecode(output.network_config.router1).ethernets[i].mtu] == [1450, 1400]
+    error_message = "and the mtu is the interface's"
+  }
+}
+
+# A site with no public block (nearly every one of cim's until it declares one): its members' files, by
+# their hash, so nothing changes them unseen: another hash rebuilds every such site's routers. Make it
+# knowingly, say so in the notes, and have the plan say why. As cim 0.20.1 made them (rws-g6rj: the
+# mss of the legs); before that they were those of 0.17.5
 run "no_public_block_is_as_it_was" {
   command = plan
   assert {
-    condition     = sha256(output.user_data.router1) == "c5c8b3725a81ef1dabaf2270fcaab6a8804bc7f5d9b2f802edb4b533e717500a" && sha256(output.user_data.router2) == "57875292ad01d1c3213afc29411db0c77493b901bf8acd6ab5b34812a50690b4"
+    condition     = sha256(output.user_data.router1) == "0e923bb66f76779ac21731b7cc03fbe2762ebebe0fc695da020775deb68b0dff" && sha256(output.user_data.router2) == "31010cf4afd55e8d4be07981ddc2d829f56fc1b1f39fc2eb2b928a9d73b59cf0"
     error_message = "the user-data of a site without a public block changed: every router of such a site would be a new VM (now ${sha256(output.user_data.router1)} and ${sha256(output.user_data.router2)})"
   }
 }

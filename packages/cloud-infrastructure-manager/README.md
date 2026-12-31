@@ -62,13 +62,19 @@ ruleset and forwarding, the addresses answering, a pair's keepalived and one mas
 (EVPN later); legs are the entry's list (`cim network leg`, anfs-vkl9, later); WireGuard peers
 and keys are anfs-llj7.
 
+**Large packets** (0.20.1): a tenant's network carries less than 1500 (VXLAN), which a container on a VM does
+not know (Docker's bridge is 1500), and "fragmentation needed" does not get to every server: its large
+replies hung. The router lowers the mss of each TCP connection of a leg to the leg's mtu less 40, both ways
+(`nftables.conf`'s chain `mss`), and raises none. A router made before is made anew once by the upgrade, the
+backup first, and `cim network plan` says so; one without legs stays as it is.
+
 **Public addresses** (0.18.0): a site whose group_vars/all.yml declares `public_block:
 172.31.1.160/29` (a network the site is reached from; every address of it can be used) gives them to
 its tenants' VMs, each translated one to one, both ways, by the site's router, and closed until a port
 is opened. `public_host: node2` is a nested lab's host, which answers for them on its card and passes them in
 (roles/public_host, the hosts layer); without it the routers are on that network and the master answers,
-the block inside `ip_blocks.exposed`. A site that declares neither is untouched: its router's files are
-byte for byte the same (`kinds/router/tests`).
+the block inside `ip_blocks.exposed`. A site that declares neither has nothing of it in its router's files
+(`kinds/router/tests`).
 - The router's rules for them are fixed, and look in sets. Declaring the block makes its members anew,
   that once, the backup first (`cim network plan` says so); after that no address and no port does.
   Taking the block out again makes them anew once more, and leaves the host's table and units.

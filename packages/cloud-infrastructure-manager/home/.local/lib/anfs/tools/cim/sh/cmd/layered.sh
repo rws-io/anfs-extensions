@@ -175,7 +175,7 @@ cim_plan_entry() {
   local a=$PLAN_ADD c=$PLAN_CHANGE d=$PLAN_DESTROY
   cim_tofu_plan "$layer" "$name" || { cim_show_failure "$LAST_LOG"; anfs_die "the plan of $(cim_entry_label "$layer" "$name") failed"; }
   cim_tofu_plan_line "$layer" "$name"
-  if (( PLAN_ADD + PLAN_CHANGE + PLAN_DESTROY > 0 )); then cim_public_plan_note "$layer" "$name"
+  if (( PLAN_ADD + PLAN_CHANGE + PLAN_DESTROY > 0 )); then cim_public_plan_note "$layer" "$name"; cim_router_plan_note "$layer" "$name"
   else cim_plan_entry_unchanged "$layer" "$name"
   fi
   PLAN_ADD=$((PLAN_ADD + a)) PLAN_CHANGE=$((PLAN_CHANGE + c)) PLAN_DESTROY=$((PLAN_DESTROY + d))
@@ -371,6 +371,7 @@ cim_apply_entry() {
   if (( changes > 0 )); then
     PLAN_NOTES=()
     cim_public_plan_note "$layer" "$name"
+    cim_router_plan_note "$layer" "$name"
     for ip in "${PLAN_NOTES[@]}"; do anfs_warn "$ip"; done
   fi
   (( ${#PLAN_LINES[@]} > 0 )) || anfs_info "$label: no changes"

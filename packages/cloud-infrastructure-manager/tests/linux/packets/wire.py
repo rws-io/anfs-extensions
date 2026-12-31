@@ -6,6 +6,9 @@
   scan <address> <first> <last>  the TCP ports that answer at all, a refusal too
   flow talk|stream <address> <port> <seconds>     one connection: alive or dead at its end, its answers
                                  and its longest gap
+  pull|push <address> <port> <bytes>     so much from it, or to it: all, or stuck when nothing moves for 4 s
+  mss <address> <port> [<own>]   the size of a segment to it, and of one from it; <own>: the caller asks
+                                 for no larger ones
   watch <port> <seconds> <address>...    asks every address at once over UDP, every 10 ms, each time as
                                  a new caller: a line for each run of rounds with the same ones answering
   vrrp <address> <as> <id>       ten announcements of another master, forged
@@ -25,6 +28,17 @@ def one(c, a):
             while d.startswith(b"stream"):
                 c.sendall(b"tick\n")
                 time.sleep(0.2)
+            if d.startswith(b"pull"):
+                c.sendall(b"." * int(d.split()[1]))
+                return
+            if d.startswith(b"push"):
+                n = int(d.split()[1])
+                c.sendall(b"go\n")
+                while n > 0 and (d := c.recv(65536)):
+                    n -= len(d)
+            if d.startswith(b"mss"):
+                c.sendall(b"%d\n" % c.getsockopt(socket.IPPROTO_TCP, socket.TCP_MAXSEG))
+                continue
             c.sendall(b"ok\n")
     except OSError:
         pass
@@ -104,6 +118,37 @@ def flow(kind, addr, port, secs):
     return f"{'alive' if time.time() - last < 1.5 and time.time() >= end else 'dead'} answers={n} gap={gap:.1f}"
 
 
+def big(kind, addr, port, size):
+    s = socket.create_connection((addr, int(port)), 3)
+    s.settimeout(4)
+    s.recv(50)
+    n, size = 0, int(size)
+    try:
+        s.sendall(f"{kind} {size}\n".encode())
+        if kind == "pull":
+            while n < size and (d := s.recv(65536)):
+                n += len(d)
+        else:
+            s.recv(50)
+            while n < size:
+                n += s.send(b"." * min(65536, size - n))
+            n = size if s.recv(50) == b"ok\n" else 0
+    except TimeoutError:
+        return "stuck"
+    return "all" if n == size else f"ended at {n}"
+
+
+def mss(addr, port, own=None):
+    s = socket.socket()
+    s.settimeout(3)
+    if own:
+        s.setsockopt(socket.IPPROTO_TCP, socket.TCP_MAXSEG, int(own))
+    s.connect((addr, int(port)))
+    s.recv(50)
+    s.sendall(b"mss")
+    return f"{s.getsockopt(socket.IPPROTO_TCP, socket.TCP_MAXSEG)} {s.recv(50).decode().strip()}"
+
+
 def watch(port, secs, *addrs):
     rounds, end = [], time.time() + float(secs)
     while time.time() < end:
@@ -151,5 +196,7 @@ if __name__ == "__main__":
         for p in map(int, args):
             threading.Thread(target=tcp, args=(p,)).start()
             threading.Thread(target=udp, args=(p,)).start()
+    elif cmd in ("pull", "push"):
+        print(big(cmd, *args))
     else:
-        print({"ask": ask, "scan": scan, "flow": flow, "watch": watch, "vrrp": vrrp}[cmd](*args))
+        print({"mss": mss, "ask": ask, "scan": scan, "flow": flow, "watch": watch, "vrrp": vrrp}[cmd](*args))

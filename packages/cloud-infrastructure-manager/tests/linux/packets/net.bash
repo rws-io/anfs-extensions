@@ -1,7 +1,8 @@
 # The bench's machines, each a network namespace: c a machine on 172.31.3.0/24, u the gateway, n a
 # neighbour on the site's network, h the site's host, p a Proxmox node, s the NAS, r1 r2 the routers, a1
-# a2 (the tenant demo) and b1 (acme) VMs; sw holds the switches. The host's and the routers' files are what
-# cim makes: the role's, by Ansible, and the router kind's, by OpenTofu; cim itself fills the routers.
+# a2 (the tenant demo) and b1 (acme) VMs, k a container on a1 (container_up); sw holds the switches. The
+# host's and the routers' files are what cim makes: the role's, by Ansible, and the router kind's, by
+# OpenTofu; cim itself fills the routers.
 W=/bench
 LABBR=pmm-lab_mgmt   # the lab's bridge, named as pmm names it (a - to be escaped in its unit's name)
 WIRE="$BATS_TEST_DIRNAME/wire.py"
@@ -35,6 +36,8 @@ net_up() {
   port "$LABBR" h s eth0 10.40.101.20/24; N s ip route add default via 10.40.101.1
   for i in 1 2; do port "$LABBR" h "r$i" lan; port ta sw "r$i" leg1; port tb sw "r$i" leg2; done
   port ta sw a1 eth0 10.43.1.11/24; port ta sw a2 eth0 10.43.1.12/24; port tb sw b1 eth0 10.43.2.11/24
+  # demo's VMs know their network's mtu, as cloud-init tells them; b1 does not (the leg's is 1400)
+  for i in a1 a2; do N "$i" ip link set eth0 mtu 1450; done
   N a1 ip route add default via 10.43.1.1; N a2 ip route add default via 10.43.1.1; N b1 ip route add default via 10.43.2.1
   for x in u r1 r2; do N "$x" sysctl -qw net.ipv4.ip_forward=1; done
   # a neighbour that is after the lab: routes to it by way of the site's host
@@ -72,6 +75,8 @@ router_down() {
 
 router_addresses() {
   local n="router${1#r}" i a
+  while read -r i a; do N "$1" ip link set "$i" mtu "$a"; done \
+    < <(jq -r --arg n "$n" '.network[$n].ethernets | to_entries[] | "\(.key) \(.value.mtu)"' "$W/router.json")
   while read -r i a; do N "$1" ip addr replace "$a" dev "$i"; done \
     < <(jq -r --arg n "$n" '.network[$n].ethernets | to_entries[] | .key as $i | .value.addresses[] | "\($i) \(.)"' "$W/router.json")
   N "$1" ip route replace default via 10.40.101.1
@@ -80,6 +85,23 @@ router_addresses() {
 # Who holds the shared address: r1, r2, both ("r1 r2") or nobody
 holder() { local r o=""; for r in r1 r2; do ! N "$r" ip -4 -o addr show dev lan | grep -q ' 10\.40\.101\.40/' || o+="${o:+ }$r"; done; echo "$o"; }
 wait_holder() { local i; for i in {1..60}; do [[ "$(holder)" != "$1" ]] || return 0; sleep 0.25; done; echo "held by: $(holder), not $1"; return 1; }
+
+# A container on a1, as Docker makes one: its network's mtu 1500 whatever the VM's is, masqueraded by the
+# VM. And "fragmentation needed" lost on its way to the machine outside, as on the internet, and to it
+container_up() {
+  local x
+  ip netns add k; N k ip link set lo up
+  ip link add docker0 netns a1 type veth peer name eth0 netns k
+  N a1 ip addr add 172.17.0.1/16 dev docker0; N a1 ip link set docker0 up
+  N k ip addr add 172.17.0.2/16 dev eth0; N k ip link set eth0 up; N k ip route add default via 172.17.0.1
+  N a1 sysctl -qw net.ipv4.ip_forward=1
+  N a1 nft -f - <<< 'table ip docker { chain postrouting { type nat hook postrouting priority srcnat; ip saddr 172.17.0.0/16 oifname "eth0" masquerade; }; }'
+  for x in c k; do
+    N "$x" nft -f - <<< 'table ip lost { chain input { type filter hook input priority filter; icmp type destination-unreachable icmp code frag-needed counter drop; }; }'
+    N "$x" sysctl -qw net.ipv4.tcp_timestamps=0   # so a segment is the mss, not 12 less
+  done
+}
+lost() { N "$1" nft list chain ip lost input | sed -n 's/.*packets \([0-9]*\) .*/\1/p'; }
 
 ask() { N "$1" python3 "$WIRE" ask "${@:2}"; }
 # expect <what> <machine> <address> <port> [udp] [from A]
@@ -214,7 +236,7 @@ router:
   members: {router1: {node: p}, router2: {node: q}}
   legs:
     - {name: demo, bridge: t430011, cidr: 10.43.1.0/24, vip: 1, first: 2}
-    - {name: acme, bridge: t430012, cidr: 10.43.2.0/24, vip: 1, first: 2}
+    - {name: acme, bridge: t430012, cidr: 10.43.2.0/24, vip: 1, first: 2, mtu: 1400}
 YML
 }
 

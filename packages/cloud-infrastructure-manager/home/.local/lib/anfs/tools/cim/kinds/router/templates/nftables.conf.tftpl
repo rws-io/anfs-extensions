@@ -56,6 +56,20 @@ table inet filter {
   }
 
 %{ endif ~}
+%{ if length(mss) > 0 ~}
+  # A tenant's network carries less than the 1500 that a container on a VM, or a machine outside, takes
+  # for granted, and the router's "fragmentation needed" does not get to every sender. So every TCP
+  # connection of a leg is told the leg's own size as it is set up (its mtu less 40), in both directions;
+  # a smaller one stays. Before the filter: nothing is accepted here
+  chain mss {
+    type filter hook forward priority mangle; policy accept;
+%{ for m in mss ~}
+    iifname "${m.interface}" tcp flags & (syn | rst) == syn tcp option maxseg size > ${m.size} tcp option maxseg size set ${m.size}
+    oifname "${m.interface}" tcp flags & (syn | rst) == syn tcp option maxseg size > ${m.size} tcp option maxseg size set ${m.size}
+%{ endfor ~}
+  }
+
+%{ endif ~}
   chain input {
     type filter hook input priority filter; policy drop;
 %{ if public != "" ~}

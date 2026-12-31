@@ -8056,6 +8056,14 @@ T
   [[ "$status" -eq 0 && "$output" == *"the site's public block (172.31.9.160/29) is new to its rules, so its members are made anew, this once"* ]] || { echo "$output"; false; }
   STUB_PLAN="0 1 0" STUB_OUTPUT='{"files":{"vyos1":{"/etc/nftables.conf":"set public_open {}"}}}' run "$CIM" network plan router
   [[ "$status" -eq 0 && "$output" != *"is new to its rules"* ]]
+  # a router made before its rules had the mss of its legs (rws-g6rj): why, once; not of one without legs
+  local had='set public_open {} iifname \"leg1\"'
+  STUB_PLAN="2 0 2" STUB_OUTPUT='{"files":{"vyos1":{"/etc/nftables.conf":"'"$had"'"}}}' run "$CIM" network plan router
+  [[ "$status" -eq 0 && "$output" == *"kept to each tenant network's mtu"*"made anew, this once"* && "$output" != *"is new to its rules"* ]] || { echo "$output"; false; }
+  STUB_PLAN="2 0 2" STUB_OUTPUT='{"files":{"vyos1":{"/etc/nftables.conf":"'"$had"' maxseg"}}}' run "$CIM" network plan router
+  [[ "$status" -eq 0 && "$output" != *"tenant network's mtu"* ]]
+  STUB_PLAN="2 0 2" STUB_OUTPUT='{"files":{"vyos1":{"/etc/nftables.conf":"set public_open {}"}}}' run "$CIM" network plan router
+  [[ "$status" -eq 0 && "$output" != *"tenant network's mtu"* ]]
   # applied from another fingerprint (cim's kinds upgraded), nothing to change
   lib 'cim_site sg; cim_record_apply network router passed 0000000000000000'
   STUB_PLAN="0 0 0" run "$CIM" network plan router
