@@ -1,0 +1,11 @@
+# The bench of the public addresses' packets (packets.bats): cim's own (BASE), with what a router and a
+# nested lab's host run, and Ansible for the hosts layer's role. Its container is privileged: every
+# machine is a network namespace in it.
+ARG BASE=localhost/cim-tests:latest
+FROM ${BASE}
+USER root
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      ansible-core conntrack iputils-arping iputils-ping keepalived nftables openssh-client systemd \
+ && apt-get clean
+WORKDIR /src/rws/extensions

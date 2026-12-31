@@ -5,7 +5,8 @@
 #   main.tf                  the root module: the provider, the backend type, the kind's module
 #   site.auto.tfvars.json    the site's facts (cim_site_json); a network entry's with where
 #                            its VMs' agents send (telemetry: the receiver's address and
-#                            VictoriaLogs' port, as a Debian host's fingerprint has them); the
+#                            VictoriaLogs' port, as a Debian host's fingerprint has them), and
+#                            the site's public block when it declares one (public.sh); the
 #                            services, which hold the receiver, do not
 #   entry.auto.tfvars.json   the entry, with its name
 #   proxmox.auto.tfvars.json the cluster's API endpoint (site.yml's proxmox:)
@@ -134,7 +135,8 @@ cim_tofu_vars() {
       if [[ "$layer" == network ]]; then
         cim_site_json | TELEMETRY="$(cim_telemetry_json)" FAILOVER="$(cim_failover_nodes_json)" yq -p=json -o=json -I=2 \
           '{"site": (. + {"telemetry": (strenv(TELEMETRY) | from_json | with_entries(select(.key == "address" or .key == "vl_http_port"))
-            | select(.address != null and .address != "") // {}), "failover_nodes": (strenv(FAILOVER) | from_json)})}'
+            | select(.address != null and .address != "") // {}), "failover_nodes": (strenv(FAILOVER) | from_json)})}' \
+          | cim_public_site_vars
       else
         cim_site_json | yq -o=json -I=2 '{"site": .}'
       fi ;;

@@ -19,3 +19,16 @@ services:
       ANFS_TEST_LIB: /src/anfs/kernel/distro/lib/anfs
     working_dir: /src/rws/extensions
     command: ["packages/cloud-infrastructure-manager/tests/linux/run"]
+  # the public addresses with real packets: each machine a network namespace, so privileged. After
+  # cim's image is built: pcm run packets
+  packets:
+    image: localhost/cim-tests-packets:latest
+    build: {context: packets, dockerfile: Containerfile}
+    privileged: true
+    volumes:
+      - ../../../..:/src/rws/extensions:ro
+      - ${HOME}/.local/share/anfs/sources/anfs/kernel:/src/anfs/kernel:ro
+    environment:
+      ANFS_TEST_LIB: /src/anfs/kernel/distro/lib/anfs
+    working_dir: /src/rws/extensions
+    command: ["packages/cloud-infrastructure-manager/tests/linux/run", "packets"]

@@ -422,7 +422,8 @@ cli_cmd "host apply" "Converge hosts: site.yml for them, recorded host by host
 The hosts named, else every host, in one run of site.yml (it ends with their checks), each
 recorded from the PLAY RECAP: passed, ok; else failed, its log has why (cim host log <host>
 --failed). The hosts stand on nothing but the devices: no gate. On a terminal without -y, the
-plan first, and it asks." --host \
+plan first, and it asks. The site's public_host also gets the rules and routes that pass its
+public_block in to the lab, closed first." --host \
   --opt "-y --yes: Do not ask" --arg "[host...]: Enrolled hosts (default: every host)" "${_site[@]}" \
   --example "cim host apply node2" \
   --example "cim host apply -y  # every host"
@@ -528,7 +529,8 @@ cli_cmd "network apply" "Make entries so, behind the gate
 Each entry named, else every one, only while the cluster is ok by its record (else 75). Its
 fresh plan, else a new one, shown, and asked about unless -y; with no terminal, a plan with a
 - line is refused (64) without -y. An entry of several members is applied one member at a time,
-the backups first. Where cluster.yml declares replication, it ends by making its VMs' replication
+the backups first. A site's public_block, once declared, makes a router's members anew that once
+(the plan says so); its addresses and ports never do (cim network address). Where cluster.yml declares replication, it ends by making its VMs' replication
 and HA, which a VM made anew has lost, and checks them." --host \
   --opt "-y --yes: Do not ask" --arg "[entry...]: Entries of network.yml (default: every one)" "${_site[@]}" \
   --example "cim network apply router" \
@@ -546,6 +548,49 @@ Its VMs and their disks, its settings in the cluster. You confirm by typing the 
 -y or not. Its entry stays in network.yml: apply makes it again." --host \
   --arg "entry: An entry of network.yml" "${_site[@]}" \
   --example "cim network destroy router"
+
+cli_group "network address" "The site's public addresses: whose, for which VM, what is open" --default list
+cli_cmd "network address list" "The public block's addresses, and what each is for
+
+For a site that declares public_block. STATUS free, held (its owner's, for no VM: closed), attached
+(translated to the VM at TO, both ways) or closed (its VM's address is in no leg of its owner's, or
+the block has changed). OPEN, what is let in: <protocol>/<port><-<networks>. As cim keeps them:
+sync gives them to the routers. Writes nothing." --alias ls \
+  --table "ENTRY:address STATUS:status OWNER:owner NAME:name TO:to OPEN:open[]" "${_site[@]}" \
+  --example "cim network address list --status=attached" \
+  --example "cim network address list --json"
+cli_cmd "network address allocate" "An address for an owner, by a name of theirs
+
+The owner is a leg of the router's entry (a tenant). One never given out, else the one given back
+longest ago; or the one --address names, when it is free. It goes to no VM and is closed until
+set says otherwise. Asked again, the same address. Refused (65): no such leg, none free." \
+  --opt "--address ADDRESS: This one, when it is free" "${_site[@]}" \
+  --arg "owner: A leg of the router's entry: the tenant" --arg "name: The owner's name for it" \
+  --example "cim network address allocate demo web" \
+  --example "cim network address allocate demo web --address 172.31.1.161"
+cli_cmd "network address release" "An address given back: closed, then nobody's
+
+Closed on every router first. When one does not take it, the address stays its owner's, for no VM
+(cim network address sync, then again). It is the last to be given out again." --host "${_site[@]}" \
+  --arg "owner: A leg of the router's entry: the tenant" --arg "name: The owner's name for it" \
+  --example "cim network address release demo web"
+cli_cmd "network address set" "All of an owner's: each address's VM, and what is open on it
+
+Read from standard input, as JSON, and whole: an address of the owner's not named goes to no VM.
+Then given to every router over ssh, all of it or nothing: no new router, no restart, and the open
+connections of what was closed or moved end. to is a VM's private address in the owner's leg, one
+address a VM. open is closed when left out, ping too; a rule has protocol (tcp, udp, icmp), port (443
+or \"8000-8100\") and from, networks, which has to be said. Refused (65) before anything is kept or
+sent. When a router does not take it, 1, and what it lets in may be the old: cim network address sync." --host "${_site[@]}" \
+  --arg "owner: A leg of the router's entry: the tenant" \
+  --example "echo '{\"addresses\": {\"web\": {\"to\": \"10.43.1.11\", \"open\": [{\"protocol\": \"tcp\", \"port\": 443, \"from\": [\"0.0.0.0/0\"]}]}}}' | cim network address set demo" \
+  --example "echo '{\"addresses\": {}}' | cim network address set demo  # all closed, still demo's"
+cli_cmd "network address sync" "The public addresses to every router, as cim keeps them
+
+For a router that did not take the last change, or that restarted: it leaves the traffic to the
+other until it has them. A router made anew has them from its apply. Changes nothing where they are as
+kept." --host "${_site[@]}" \
+  --example "cim network address sync"
 
 cli_group service "The services: services.yml's entries, standing on the network
 

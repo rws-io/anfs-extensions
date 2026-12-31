@@ -466,6 +466,7 @@ kvm_stubs() {
   for c in "site create" "site list" "site show" "site use" "site key" "site agent" "device adopt" "host list" "host show" "host log" \
       "host ssh" "host update" "host plan" "host apply" "host test" "cluster show" "cluster plan" "cluster apply" \
       "cluster test" "network list" "network show" "network plan" "network apply" "network test" "network destroy" \
+      "network address list" "network address allocate" "network address release" "network address set" "network address sync" \
       "service list" "service show" "service plan" "service apply" "service test" "service destroy" plan apply test status; do
     run "$CIM" help $c
     [[ "$output" == *"Examples:"* ]] || bad+="$c: no example"$'\n'
@@ -485,7 +486,7 @@ kvm_stubs() {
   local -A tables=()
   while IFS=$'\t' read -r -d '' name decl; do tables[$name]="$decl"; done < <("$CIM" __tables)
   # the lists, and the commands whose output is one table
-  for c in "site list" "device list" "host list" "network list" "service list" "media list" "config list" kinds setup; do
+  for c in "site list" "device list" "host list" "network list" "network address list" "service list" "media list" "config list" kinds setup; do
     [[ -n "${tables[$c]:-}" ]] || bad+="$c declares no --table"$'\n'
   done
   # every command named list is one
@@ -5233,7 +5234,7 @@ YML
 @test "nfs mounts: a play of their own after the agents, checked by verify; rpcbind masked before nfs-common" {
   local s="$CIM_LIB/ansible/playbooks/site.yml" v="$CIM_LIB/ansible/playbooks/host-verify.yml" r="$CIM_LIB/ansible/roles/nfs_mounts"
   [ "$(yq '.[] | select(.name == "NFS mounts") | [.hosts, .become, .roles[0], .tags[0]] | join(" ")' "$s")" = "debian:proxmox true nfs_mounts nfs_mounts" ]
-  [ "$(yq '[.[].name] | join(",")' "$s" | grep -o 'Telemetry agents,NFS mounts,The checks')" = "Telemetry agents,NFS mounts,The checks" ]
+  [ "$(yq '[.[].name] | join(",")' "$s" | grep -o 'Telemetry agents,NFS mounts,The public block, on the host that passes it in,The checks')" = "Telemetry agents,NFS mounts,The public block, on the host that passes it in,The checks" ]
   [ "$(yq '.[] | select(.name | test("NFS mounts")) | .tasks[0]["ansible.builtin.include_role"] | [.name, .tasks_from] | join(" ")' "$v")" = "nfs_mounts verify" ]
   yq '[.[0].block[].name] | join(",")' "$r/tasks/main.yml" | grep -q 'rpcbind masked (NFSv4 alone),.*,The NFS client (nfs-common)'
   [ "$(yq '.nfs_mounts_masked | join(" ")' "$r/defaults/main.yml")" = "rpcbind.service rpcbind.socket" ]
@@ -7843,5 +7844,220 @@ for spec, c in ((S, ['iso']), ({'d': {'url': 'https://x.test/d.qcow2'}}, ['impor
 
 @test "apply and destroy are the host's (real infrastructure): every one declared --host (anfs-dvzsb)" {
   run bash -c '"$1" __hosts | tr "\\0" "\\n" | cut -f1 | sort | tr "\\n" ,' _ "$CIM"
-  [ "$output" = "apply,cluster apply,host apply,media apply,network apply,network destroy,service apply,service destroy," ] || { echo "$output"; false; }
+  [ "$output" = "apply,cluster apply,host apply,media apply,network address release,network address set,network address sync,network apply,network destroy,service apply,service destroy," ] || { echo "$output"; false; }
+}
+
+# --- The public addresses (cim network address, rws-xno2; with real packets: linux/packets) -----------
+
+# A router site with a public block outside its LAN, passed in by node2 (os debian), and two tenants
+public_site() {
+  router_site
+  yq -i '.public_block = "172.31.9.160/29" | .public_host = "node2"' "$SITES/sg/inventory/group_vars/all.yml"
+  yq -i '.router.members = {"vyos1": {"node": "node2"}, "vyos2": {"node": "node3"}} |
+    .router.legs = [{"name": "demo", "bridge": "t1", "cidr": "10.0.1.0/24", "vip": 1, "first": 2}, {"name": "acme", "bridge": "t2", "cidr": "10.0.2.0/24", "vip": 1, "first": 2}]' "$SITES/sg/network.yml"
+}
+
+# Its routers as an apply left them, and ssh a stand-in for a member: logs who was asked, keeps the
+# table it was given (table-<address>), and says written. STUB_MEMBER_RC: <address>=<exit>
+public_members() {
+  lib 'cim_site sg; STATE_WD="$SITE_STATE/tofu/network/router"; mkdir -p "$STATE_WD"
+    cim_lan_hosts_record "{\"lan_hosts\":{\"vyos1\":{\"address\":\"172.31.1.41\",\"mac\":\"02:AA:BB:CC:DD:01\"},\"vyos2\":{\"address\":\"172.31.1.42\",\"mac\":\"02:AA:BB:CC:DD:02\"}}}"'
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  public_ssh
+}
+public_ssh() {
+  cat > "$STUBS/ssh" <<'SH'
+#!/usr/bin/env bash
+for a in "$@"; do [[ "$a" != ansible@* ]] || ip="${a#*@}"; done
+[[ "${*: -1}" == "sudo -n bash -c "* ]] || exit 0
+n=1; while [[ -e "$HOME/table-$ip.$n" ]]; do n=$((n + 1)); done
+cat > "$HOME/table-$ip.$n"
+echo "ssh $ip" >> "$STUB_LOG"
+for x in ${STUB_MEMBER_RC:-}; do [[ "$x" != "$ip="* ]] || { echo "why not"; exit "${x#*=}"; }; done
+echo written
+SH
+  chmod +x "$STUBS/ssh"
+}
+
+@test "public_block: a site without one is as it was: its router's site facts, no row, no commands" {
+  router_site
+  render network router
+  ! grep -q public "$(STATE_SG)/tofu/network/router/site.auto.tfvars.json"
+  run "$CIM" site validate sg
+  [[ "$output" != *public_block* ]]
+  run "$CIM" network address list
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"sg has no public addresses: it declares no public_block"* ]]
+}
+
+@test "public_block and public_host: the router's site facts have them; what is wrong with them is a finding, and stops the router's plan" {
+  local all want edit
+  public_site; all="$SITES/sg/inventory/group_vars/all.yml"
+  render network router
+  [ "$(yq -p=json -o=json -I=0 .site.public "$(STATE_SG)/tofu/network/router/site.auto.tfvars.json")" = '{"cidr":"172.31.9.160/29","host":"node2"}' ]
+  run "$CIM" site validate sg
+  [[ "$output" == *$'sg\tpublic_block\tok\t172.31.9.160/29'* ]] || { echo "$output"; false; }
+  cp "$all" "$HOME/all.yml"
+  while IFS='|' read -r edit want; do
+    cp "$HOME/all.yml" "$all"; yq -i "$edit" "$all"
+    run "$CIM" site validate sg
+    [[ "$status" -eq 1 && "$output" == *"$want"* ]] || { echo "$edit: $output"; false; }
+  done <<'T'
+.public_block = "172.31.9.161/29"|172.31.9.161/29 is not a network's first address: 172.31.9.160/29
+.public_block = "eight"|"eight" is not an IPv4 network
+.public_block = "172.31.8.0/23"|more than 256 addresses
+.public_block = "172.31.1.160/29"|is on the lab's own LAN
+.public_block = "10.0.3.0/29"|is in tenant_supernet
+.public_block = "172.31.2.0/29"|is in storage_cidr
+.public_host = "nobody"|nobody is not in hosts.yml
+.public_host = "nas1"|nas1 is os truenas
+.public_host = "" , .public_block = "172.31.1.160/29"|not all of it in ip_blocks' exposed
+del(.public_block)|public_host without public_block
+T
+  cp "$HOME/all.yml" "$all"; yq -i '.public_host = "nobody"' "$all"
+  ANFS_CIM_PROXMOX_API_TOKEN='cim@pve!t=x' run "$CIM" network plan router
+  [[ "$status" -ne 0 && "$output" == *"nobody is not in hosts.yml"* ]]
+}
+
+@test "network address allocate: an address for an owner's name, the same when asked again; none of another's; the freed last" {
+  public_site
+  run "$CIM" network address allocate demo web
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [[ "$output" == *$'172.31.9.160'*allocated* ]]
+  run "$CIM" network address allocate demo web
+  [[ "$status" -eq 0 && "$output" == *172.31.9.160*unchanged* ]]
+  run "$CIM" network address allocate acme web --address 172.31.9.160
+  [[ "$status" -eq 65 && "$output" == *"172.31.9.160 is another's"* && "$output" != *demo* ]]
+  run "$CIM" network address allocate acme web --address 172.31.9.168
+  [[ "$status" -eq 65 && "$output" == *"not in the site's public block"* ]]
+  run "$CIM" network address allocate nobody web
+  [[ "$status" -eq 65 && "$output" == *"nobody has no leg"* ]]
+  run "$CIM" network address allocate demo 'web; reboot'
+  [ "$status" -eq 65 ]
+  # given back (it goes to no VM, so no router is asked), it is the last to be given out
+  run "$CIM" network address release demo web
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  local i
+  for i in 1 2 3 4 5 6 7; do "$CIM" network address allocate acme "a$i" >/dev/null; done
+  run "$CIM" network address list --owner=acme
+  [[ "$(wc -l <<< "$output")" -ge 7 && "$output" != *172.31.9.160* ]] || { echo "$output"; false; }
+  run "$CIM" network address allocate demo again
+  [[ "$output" == *172.31.9.160* ]]
+  run "$CIM" network address allocate demo more
+  [[ "$status" -eq 65 && "$output" == *"all 8 of 172.31.9.160/29 are given out"* ]]
+}
+
+@test "network address set: refused before anything is kept or sent; 75 before the router is made; then the whole table to each member" {
+  local want json state
+  public_site; state="$(STATE_SG)/public.json"
+  "$CIM" network address allocate demo web; "$CIM" network address allocate acme api
+  run "$CIM" network address set demo <<< '{"addresses": {}}'
+  [[ "$status" -eq 75 && "$output" == *"cim network apply router"* ]] || { echo "$output"; false; }
+  public_members
+  cp "$state" "$HOME/before"; : > "$STUB_LOG"
+  while IFS='|' read -r json want; do
+    run "$CIM" network address set demo <<< "$json"
+    [[ "$status" -eq 65 && "$output" == *"$want"* ]] || { echo "$json: $status $output"; false; }
+  done <<'T'
+not json|is not JSON
+{"web": {}}|all the owner has, as one JSON object
+{"addresses": {"api": {"to": "10.0.1.11"}}}|demo has no public address api
+{"addresses": {"web": {"to": "10.0.2.11"}}}|not a VM's address in demo's network
+{"addresses": {"web": {"to": "10.0.1.1"}}}|the routers' own
+{"addresses": {"web": {"to": "10.0.1.2"}}}|the routers' own
+{"addresses": {"web": {"to": "10.0.1.255"}}}|not a VM's address
+{"addresses": {"web": {"to": "vm.example.com"}}}|not an IPv4 address
+{"addresses": {"web": {"to": "10.0.1.11", "open": [{"protocol": "tcp", "port": 22}]}}}|from says who may
+{"addresses": {"web": {"to": "10.0.1.11", "open": [{"protocol": "tcp", "port": 22, "from": []}]}}}|from says who may
+{"addresses": {"web": {"to": "10.0.1.11", "open": [{"protocol": "tcp", "port": 22, "from": ["example.com"]}]}}}|not an IPv4 network
+{"addresses": {"web": {"to": "10.0.1.11", "open": [{"protocol": "tcp", "port": 22, "from": ["10.9.9.9/8"]}]}}}|not a network's first address
+{"addresses": {"web": {"to": "10.0.1.11", "open": [{"protocol": "tcp", "port": "22 }; flush ruleset", "from": ["0.0.0.0/0"]}]}}}|is not a port
+{"addresses": {"web": {"to": "10.0.1.11", "open": [{"protocol": "tcp", "port": 0, "from": ["0.0.0.0/0"]}]}}}|is not a port
+{"addresses": {"web": {"to": "10.0.1.11", "open": [{"protocol": "tcp", "port": "90-80", "from": ["0.0.0.0/0"]}]}}}|is not a port
+{"addresses": {"web": {"to": "10.0.1.11", "open": [{"protocol": "tcp", "from": ["0.0.0.0/0"]}]}}}|is not a port
+{"addresses": {"web": {"to": "10.0.1.11", "open": [{"protocol": "icmp", "port": 1, "from": ["0.0.0.0/0"]}]}}}|has no port
+{"addresses": {"web": {"to": "10.0.1.11", "open": [{"protocol": "gre", "from": ["0.0.0.0/0"]}]}}}|is not tcp, udp or icmp
+T
+  cmp "$state" "$HOME/before"
+  ! grep -q ^ssh "$STUB_LOG"
+  run "$CIM" network address set acme <<< '{"addresses": {"api": {"to": "10.0.2.11", "open": [{"protocol": "tcp", "port": 443, "from": ["0.0.0.0/0"]}]}}}'
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  run "$CIM" network address set demo <<< '{"addresses": {"web": {"to": "10.0.1.11", "open": [{"protocol": "tcp", "port": 22, "from": ["203.0.113.0/24"]}, {"protocol": "icmp", "from": ["0.0.0.0/0"]}]}}}'
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [[ "$output" == *vyos1*written*vyos2*written* ]]
+  cmp "$HOME/table-172.31.1.41.2" "$HOME/table-172.31.1.42.2"
+  grep -q '10.0.1.11 . tcp . 22 . 203.0.113.0/24' "$HOME/table-172.31.1.41.2"
+  grep -q '10.0.2.11 . tcp . 443 . 0.0.0.0/0' "$HOME/table-172.31.1.41.2"
+  [ "$(tail -n1 "$HOME/table-172.31.1.41.2")" = "# cim: the end" ]
+  run "$CIM" network address list
+  [[ "$output" == *$'172.31.9.160\tattached\tdemo\tweb\t10.0.1.11\ttcp/22<-203.0.113.0/24 icmp<-0.0.0.0/0'* ]] || { echo "$output"; false; }
+}
+
+@test "a member that does not take the public addresses: the other has them, 1, sync named; an address is nobody's only when both are closed" {
+  public_site; public_members
+  "$CIM" network address allocate demo web
+  STUB_MEMBER_RC="172.31.1.41=255" run "$CIM" network address set demo <<< '{"addresses": {"web": {"to": "10.0.1.11"}}}'
+  [ "$status" -eq 1 ]
+  [[ "$output" == *vyos1*failed*"does not answer on ssh"*vyos2*written* && "$output" == *"cim network address sync"* ]] || { echo "$output"; false; }
+  STUB_MEMBER_RC="172.31.1.42=3" run "$CIM" network address release demo web
+  [[ "$status" -eq 1 && "$output" == *"no sets for public addresses yet (cim network apply router)"* ]] || { echo "$output"; false; }
+  run "$CIM" network address list --owner=demo
+  [[ "$output" == *$'172.31.9.160\theld\tdemo\tweb'* ]]
+  run "$CIM" network address release demo web
+  [ "$status" -eq 0 ]
+  run "$CIM" network address list --status=free
+  [[ "$output" == *172.31.9.160* ]]
+}
+
+@test "the public addresses' table: overlapping rules made disjoint; a VM behind a source; a VM whose leg is gone is closed" {
+  public_site; public_members
+  "$CIM" network address allocate demo web; "$CIM" network address allocate acme api
+  "$CIM" network address set acme <<< '{"addresses": {"api": {"to": "10.0.2.11"}}}'
+  "$CIM" network address set demo <<< '{"addresses": {"web": {"to": "10.0.1.11", "open": [
+    {"protocol": "tcp", "port": "8000-8100", "from": ["198.51.100.0/24"]}, {"protocol": "tcp", "port": 8080, "from": ["198.51.100.7/32", "0.0.0.0/0"]},
+    {"protocol": "tcp", "port": 22, "from": ["172.31.9.161/32", "172.31.1.40/32"]}]}}}'
+  local t="$HOME/table-172.31.1.41.2"
+  grep -q ' 10.0.1.11 . tcp . 8000-8079 . 198.51.100.0/24' "$t"
+  grep -q ' 10.0.1.11 . tcp . 8080 . 0.0.0.0/0' "$t"
+  grep -q ' 10.0.1.11 . tcp . 8081-8100 . 198.51.100.0/24' "$t"
+  [ "$(grep -c '. 8080 .' "$t")" -eq 1 ]
+  # acme's VM behind its public address, and behind the shared one every VM without one: all of acme's
+  # network, and demo's but its web
+  grep -q ' 10.0.1.11 . tcp . 22 . 10.0.2.0/24' "$t"
+  grep -q ' 10.0.1.11 . tcp . 22 . 10.0.1.128/25' "$t"
+  ! grep -q '. 22 . 10.0.1.11/32' "$t"
+  # acme leaves the entry: its address is still its own, and goes nowhere
+  yq -i 'del(.router.legs[1])' "$SITES/sg/network.yml"
+  run "$CIM" network address list --owner=acme
+  [[ "$output" == *$'\tclosed\tacme'* ]] || { echo "$output"; false; }
+  "$CIM" network address sync
+  ! grep -q '10.0.2.11' "$HOME/table-172.31.1.41.3"
+}
+
+@test "a router made anew has the public addresses before the next one is touched; one that does not take them stops there" {
+  public_site; public_ssh
+  ok_record cluster cluster
+  export ANFS_CIM_PROXMOX_API_TOKEN='cim@pve!t=x' STUB_OUTPUT='{"members":{"vyos1":{"address":"127.0.0.1","vm_id":1041},"vyos2":{"address":"127.0.0.2","vm_id":1042}},"lan_hosts":{"vyos1":{"address":"172.31.1.41","mac":"02:AA:BB:CC:DD:01"},"vyos2":{"address":"172.31.1.42","mac":"02:AA:BB:CC:DD:02"}}}'
+  STUB_MEMBER_RC="127.0.0.2=1" run "$CIM" network apply router -y
+  [[ "$status" -eq 1 && "$output" == *"vyos2 (127.0.0.2) did not take the site's public addresses: why not; the members after it are untouched"* ]] || { echo "$output"; false; }
+  ! grep -qF 'member["vyos1"]' "$STUB_LOG"
+  : > "$STUB_LOG"; : > "$(STATE_SG)/tofu/network/router/applied"
+  run "$CIM" network apply router -y
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  run grep -E '^(ssh|apply|plan.*target)' "$STUB_LOG"
+  [[ "${lines[*]}" == *'vyos2"] apply -input=false tfplan.step ssh 127.0.0.2 plan'*'vyos1"] apply -input=false tfplan.step ssh 127.0.0.1 '* ]] || { echo "${lines[*]}"; false; }
+}
+
+@test "the router's plan says why its members are made anew when the public block is new, and not again; an upgrade that changes nothing is said too" {
+  public_site
+  ok_record cluster cluster; ok_record network router
+  export ANFS_CIM_PROXMOX_API_TOKEN='cim@pve!t=x'
+  STUB_PLAN="2 0 2" STUB_OUTPUT='{"files":{"vyos1":{"/etc/nftables.conf":"table inet filter {}"}}}' run "$CIM" network plan router
+  [[ "$status" -eq 0 && "$output" == *"the site's public block (172.31.9.160/29) is new to its rules, so its members are made anew, this once"* ]] || { echo "$output"; false; }
+  STUB_PLAN="0 1 0" STUB_OUTPUT='{"files":{"vyos1":{"/etc/nftables.conf":"set public_open {}"}}}' run "$CIM" network plan router
+  [[ "$status" -eq 0 && "$output" != *"is new to its rules"* ]]
+  # applied from another fingerprint (cim's kinds upgraded), nothing to change
+  lib 'cim_site sg; cim_record_apply network router passed 0000000000000000'
+  STUB_PLAN="0 0 0" run "$CIM" network plan router
+  [[ "$status" -eq 0 && "$output" == *"its plan found nothing to change"*"cim network apply router records it, changing nothing"* ]] || { echo "$output"; false; }
 }

@@ -1,0 +1,18 @@
+# public_host: a nested lab's host passes the site's public block in to the routers (rws-xno2). The
+# site's facts say it, in inventory/group_vars/all.yml:
+#   public_block: 172.31.1.160/29   the addresses, on the network the host's own card is on
+#   public_host: node2              this host answers for them there and routes them to the routers'
+#                                   shared address. None: the router answers itself (on metal)
+# A host that is not public_host is not touched, nor is any host of a site without the block.
+#
+# The lab's network is libvirt's, kind open in pmm (libvirt's nat and route refuse what comes in, and
+# no rule of ours undoes that). With open, libvirt adds no rules at all: the table here is all there is
+# between the LAN and the lab, and the lab's way out. It goes by the names of the two interfaces, so it
+# loads before either is there: at boot before the network. It works beside nat's rules too, so apply it
+# first, then change the network's kind.
+#   tasks/main.yml     makes it so (a check run says what would change)
+#   tasks/verify.yml   fails on what is not
+public_host_table_file: /etc/cim/public.nft
+public_host_table_unit: /etc/systemd/system/cim-public.service
+public_host_path_unit: /etc/systemd/system/cim-public-path.service
+public_host_sysctl_file: /etc/sysctl.d/92-cim-public.conf

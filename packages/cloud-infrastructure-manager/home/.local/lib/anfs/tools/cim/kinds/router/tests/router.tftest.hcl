@@ -408,3 +408,14 @@ run "two_images" {
   }
   expect_failures = [var.entry]
 }
+
+# A site with no public block (nearly every one of cim's until it declares one): its members' files are
+# byte for byte those of cim 0.17.5, the last without public addresses, so an upgrade makes no router
+# anew. A change of this hash rebuilds every site's routers: make it knowingly, and say so in the notes
+run "no_public_block_is_as_it_was" {
+  command = plan
+  assert {
+    condition     = sha256(output.user_data.router1) == "c5c8b3725a81ef1dabaf2270fcaab6a8804bc7f5d9b2f802edb4b533e717500a" && sha256(output.user_data.router2) == "57875292ad01d1c3213afc29411db0c77493b901bf8acd6ab5b34812a50690b4"
+    error_message = "the user-data of a site without a public block changed: every router of such a site would be a new VM (now ${sha256(output.user_data.router1)} and ${sha256(output.user_data.router2)})"
+  }
+}

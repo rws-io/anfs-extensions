@@ -180,6 +180,11 @@ $([[ -n "$_S_STORAGE" ]] && printf 'storage_cidr: %s         # no gateway, no DH
 tenant_supernet: 10.$S_INDEX.0.0/16
 tenant_mtu: 1450                    # VXLAN overhead on a 1500 underlay
 
+# The tenants' public addresses: a block of the network this site is reached from, its router's to
+# translate (cim network address). public_host: a nested lab's host, which passes them in; on metal none
+# public_block: 172.31.1.160/29
+# public_host: node2
+
 # Where cim's VMs (a router's members) put their disks: a ZFS storage, which replication and HA
 # need. Unset: local-zfs (a Proxmox node installed on ZFS)
 # guest_datastore: local-zfs

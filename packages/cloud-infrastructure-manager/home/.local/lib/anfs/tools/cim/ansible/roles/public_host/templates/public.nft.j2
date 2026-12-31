@@ -1,0 +1,20 @@
+# Made by cim (the public_host role): what passes between {{ public_host_card }}, this host's network, and
+# {{ public_host_bridge }}, the lab's. Loaded at boot before the network is up; it names no other interface.
+table ip cim_public
+delete table ip cim_public
+table ip cim_public {
+	comment "cim {{ public_host_mark }}"
+	chain forward {
+		type filter hook forward priority filter; policy accept;
+		iifname "{{ public_host_bridge }}" oifname "{{ public_host_bridge }}" accept
+		oifname "{{ public_host_bridge }}" ct state established,related accept
+		iifname "{{ public_host_card }}" oifname "{{ public_host_bridge }}" ip daddr {{ public_block }} accept
+		oifname "{{ public_host_bridge }}" counter drop
+		iifname "{{ public_host_bridge }}" ip saddr { {{ lan_cidr }}, {{ public_block }} } accept
+		iifname "{{ public_host_bridge }}" counter drop
+	}
+	chain postrouting {
+		type nat hook postrouting priority srcnat; policy accept;
+		oifname != "{{ public_host_bridge }}" ip saddr {{ lan_cidr }} masquerade
+	}
+}

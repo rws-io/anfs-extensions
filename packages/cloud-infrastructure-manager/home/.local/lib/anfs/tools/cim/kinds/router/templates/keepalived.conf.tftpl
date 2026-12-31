@@ -9,8 +9,24 @@
 global_defs {
   router_id ${member}
   enable_script_security
+%{ if marked ~}
+  script_user root
+%{ endif ~}
 }
 
+%{ if marked ~}
+# Whether cim has given this member today's public addresses since it started (/run is empty then).
+# Without them it leaves the shared address to a peer that has them; with neither, the first has it
+vrrp_script public_table {
+  script "/usr/bin/test -e /run/cim/public"
+  interval 1
+  fall 1
+  rise 1
+  init_fail
+  weight -150
+}
+
+%{ endif ~}
 vrrp_instance LAN {
   state BACKUP
   interface lan
@@ -26,19 +42,29 @@ vrrp_instance LAN {
     ${a} dev lan
 %{ endfor ~}
   }
-%{ if length(legs) > 0 ~}
+%{ if length(legs) + length(held) > 0 ~}
   # Held as the others are, and left out of the announcement: it is the same whatever the legs, so
   # members that differ by a leg (they are rebuilt one at a time) count the same addresses in it
   virtual_ipaddress_excluded {
+%{ for a in held ~}
+    ${a} dev lan
+%{ endfor ~}
 %{ for l in legs ~}
     ${l.address} dev ${l.interface}
 %{ endfor ~}
   }
+%{ endif ~}
+%{ if length(legs) > 0 ~}
   # A leg whose link is down hands over to the peer
   track_interface {
 %{ for l in legs ~}
     ${l.interface}
 %{ endfor ~}
+  }
+%{ endif ~}
+%{ if marked ~}
+  track_script {
+    public_table
   }
 %{ endif ~}
 }

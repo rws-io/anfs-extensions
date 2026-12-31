@@ -1,0 +1,52 @@
+# What is there, read-only: the two interfaces, what is loaded, routed, answered for, forwarded and
+# enabled. Leaves public_host_live: [what is not so]
+- name: The interfaces, the routes, the table, the units
+  ansible.builtin.command: "{{ item }}"
+  loop:
+    - ip -j -4 addr show
+    - ip -j -4 route show default
+    - nft list table ip cim_public
+    - ip -4 route show {{ public_block }}
+    - ip -4 neigh show proxy
+    - sysctl -n net.ipv4.ip_forward
+    - systemctl is-enabled {{ public_host_table_unit | basename }} {{ public_host_path_unit | basename }}
+  register: public_host_found
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: The card and the bridge
+  ansible.builtin.set_fact:
+    public_host_card: "{{ public_host_ifs.card }}"
+    public_host_bridge: "{{ public_host_ifs.bridge }}"
+    public_host_shared: "{{ lan_cidr | public_host_vip(ip_blocks.routing) }}"
+    # what the table is made of: in its comment, so that the one loaded says whether it is this one
+    public_host_mark: "{{ ((lookup('ansible.builtin.file', role_path ~ '/templates/public.nft.j2') ~ public_host_ifs.card ~ ' ' ~ public_host_ifs.bridge ~ ' ' ~ lan_cidr ~ ' ' ~ (storage_cidr | default('', true)) ~ ' ' ~ public_block) | hash('sha256'))[:16] }}"
+  vars:
+    public_host_ifs: "{{ public_host_found.results[0].stdout | public_host_paths(public_host_found.results[1].stdout, lan_cidr) }}"
+
+- name: The lab's network is here, and is not the host's own
+  ansible.builtin.assert:
+    that:
+      - public_host_card | length > 0
+      - public_host_bridge | length > 0
+      - public_host_card != public_host_bridge
+    fail_msg: >-
+      {{ inventory_hostname }} is the site's public_host, and {{
+      'has no default route' if not public_host_card
+      else ('has no address in ' ~ lan_cidr ~ ': make the lab''s network first (pmm)') if not public_host_bridge
+      else ('is on ' ~ lan_cidr ~ ' by its own card (' ~ public_host_card ~ '): this site is not nested, so it has no public_host') }}
+    quiet: true
+
+- name: Against what it should be
+  ansible.builtin.set_fact:
+    public_host_live: >-
+      {{ ([] if ('"cim ' ~ public_host_mark ~ '"') in public_host_found.results[2].stdout else ['the table cim_public is not loaded, or is another'])
+         + ([] if public_host_found.results[3].stdout is search('via ' ~ (public_host_shared | regex_escape) ~ ' dev ' ~ (public_host_bridge | regex_escape) ~ '( |$)')
+            else [public_block ~ ' is not routed to ' ~ public_host_shared])
+         + ([] if public_block | public_host_addresses | difference(public_host_answers) | length == 0
+            else ['not answered for on ' ~ public_host_card ~ ': ' ~ (public_block | public_host_addresses | difference(public_host_answers) | join(', '))])
+         + ([] if public_host_found.results[5].stdout | trim == '1' else ['net.ipv4.ip_forward is off'])
+         + ([] if public_host_found.results[6].stdout_lines | default([]) == ['enabled', 'enabled'] else ['its units are not both enabled']) }}
+  vars:
+    public_host_answers: "{{ public_host_found.results[4].stdout_lines | select('search', ' dev ' ~ (public_host_card | regex_escape) ~ ' ') | map('split') | map('first') | list }}"

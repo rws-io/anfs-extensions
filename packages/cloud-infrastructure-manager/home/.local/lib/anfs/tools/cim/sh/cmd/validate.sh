@@ -10,6 +10,8 @@
 #   <site>           site.yml     it reads as a YAML map
 #   <site>           inventory    hosts.yml and group_vars/all.yml read; all.yml there once an
 #                                 entry is declared (every entry's site facts come from it)
+#   <site>           public_block cim_public_problem: the block and the host that passes it in (only
+#                                 where group_vars/all.yml declares one)
 #   <site>           cluster.yml  cim_cluster_problem: it reads, its name, links, replication, ha
 #   <site>           network.yml  it reads as a map of <name>: {kind: ...} (services.yml the same)
 #   <site> <entry>   entry        cim_entry_problem: its name, a map, a kind cim makes
@@ -67,6 +69,13 @@ cim_validate_site_dir() {
     anfs_finding "$SITE_NAME" inventory fail "no group_vars/all.yml, and the entries' site facts come from it (lan_cidr, lan_gateway, ...)" file="$all"
   else
     anfs_finding "$SITE_NAME" inventory ok "it reads" file="$SITE_INV"
+  fi
+  # the public block, when it declares one
+  if [[ -f "$all" ]] && cim_public_declared; then
+    cim_public_problem
+    if [[ -n "$REPLY" ]]; then anfs_finding "$SITE_NAME" public_block fail "$REPLY" file="$all" field=public_block
+    else anfs_finding "$SITE_NAME" public_block ok "$(cim_public_block)" file="$all" field=public_block
+    fi
   fi
   # the cluster
   if [[ ! -f "$SITE_CLUSTER" ]]; then

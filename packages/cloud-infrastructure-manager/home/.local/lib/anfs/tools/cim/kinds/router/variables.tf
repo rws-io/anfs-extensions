@@ -31,6 +31,13 @@ variable "site" {
       address      = optional(string, "")
       vl_http_port = optional(number, 9428)
     }), {})
+    # The site's public addresses (all.yml's public_block), and the host that passes them in to a
+    # nested lab (public_host; "": the router is on the LAN). Not given: none, and nothing of them
+    # in the members' files
+    public = optional(object({
+      cidr = string
+      host = optional(string, "")
+    }))
   })
 }
 

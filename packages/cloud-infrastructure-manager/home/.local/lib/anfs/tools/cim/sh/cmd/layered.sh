@@ -175,7 +175,18 @@ cim_plan_entry() {
   local a=$PLAN_ADD c=$PLAN_CHANGE d=$PLAN_DESTROY
   cim_tofu_plan "$layer" "$name" || { cim_show_failure "$LAST_LOG"; anfs_die "the plan of $(cim_entry_label "$layer" "$name") failed"; }
   cim_tofu_plan_line "$layer" "$name"
+  if (( PLAN_ADD + PLAN_CHANGE + PLAN_DESTROY > 0 )); then cim_public_plan_note "$layer" "$name"
+  else cim_plan_entry_unchanged "$layer" "$name"
+  fi
   PLAN_ADD=$((PLAN_ADD + a)) PLAN_CHANGE=$((PLAN_CHANGE + c)) PLAN_DESTROY=$((PLAN_DESTROY + d))
+}
+
+# As a host's (cim_plan_hosts_unchanged): nothing to change, and recorded as made from something else
+# (cim's kinds upgraded): its apply records it, and until then the layer above is blocked
+cim_plan_entry_unchanged() {
+  cim_record_stage "$1" "$2" "$FP"
+  [[ "$STATUS" == changed ]] || return 0
+  PLAN_NOTES+=("$(cim_entry_label "$1" "$2"): its plan found nothing to change, but its last apply was made from another fingerprint: $(cim_layer_cmd "$1" apply "$2") records it, changing nothing")
 }
 
 # Plan <layer>'s <names> (none: nothing), into PLAN_LINES; a layer above one that is not ok is
@@ -316,6 +327,10 @@ cim_apply_members() {
       cim_apply_stop "$layer" "$name" "$m ($ip) does not answer on ssh after its rebuild; the members after it are untouched (its console: VM $(M="$m" yq -p=json -oy -r '.members[strenv(M)].vm_id' <<< "$out") in the Proxmox UI)"
     fi
     anfs_item "$m" applied "${ip:+at $ip}"
+    # its sets are empty until it has the public addresses, and it leaves the traffic to its peer
+    if [[ -n "$ip" ]] && cim_public_serves "$layer" "$name" && ! cim_public_member_made "$m" "$ip"; then
+      cim_apply_stop "$layer" "$name" "$m ($ip) did not take the site's public addresses: $REPLY; the members after it are untouched"
+    fi
   done
   rm -f "$WD/tfplan.step"
 }
@@ -330,7 +345,7 @@ cim_apply_stop() {
 # Apply a network or service entry: its fresh plan, else a new one, confirmed, then applied as
 # saved; an entry of several members one member at a time (cim_apply_members)
 cim_apply_entry() {
-  local layer="$1" name="$2" fresh=false rc=0 label
+  local layer="$1" name="$2" fresh=false rc=0 label ip changes
   local -a members=()
   label="$(cim_entry_label "$layer" "$name")"
   cim_entry_problem "$layer" "$name"
@@ -351,7 +366,13 @@ cim_apply_entry() {
     cim_tofu_plan "$layer" "$name" || { cim_record_apply "$layer" "$name" failed; cim_show_failure "$LAST_LOG"; anfs_die "the plan of $label failed"; }
   fi
   cim_tofu_plan_line "$layer" "$name"
+  changes=${#PLAN_LINES[@]}
   cim_plan_print
+  if (( changes > 0 )); then
+    PLAN_NOTES=()
+    cim_public_plan_note "$layer" "$name"
+    for ip in "${PLAN_NOTES[@]}"; do anfs_warn "$ip"; done
+  fi
   (( ${#PLAN_LINES[@]} > 0 )) || anfs_info "$label: no changes"
   cim_plan_confirm "$label" "$fresh"
   mapfile -t members < <(cim_entry_get "$layer" "$name" '.members // {} | keys | sort | reverse | .[]')
@@ -364,6 +385,13 @@ cim_apply_entry() {
   if (( rc != 0 )); then
     cim_record_apply "$layer" "$name" failed
     anfs_fail "$rc" "the apply of $label failed: $(anfs_display "$LAST_LOG")"
+  fi
+  # a router alone, made anew: the public addresses are its to have too
+  if (( ${#members[@]} == 1 && changes > 0 )) && cim_public_serves "$layer" "$name"; then
+    ip="$(M="${members[0]}" yq -p=json -oy -r '.members[strenv(M)].address // ""' <<< "$(cim_tofu_outputs)" 2>/dev/null || true)"
+    cim_tofu_wait_ssh "$ip" || cim_apply_stop "$layer" "$name" "${members[0]} ($ip) does not answer on ssh after its rebuild"
+    cim_public_member_made "${members[0]}" "$ip" \
+      || cim_apply_stop "$layer" "$name" "${members[0]} ($ip) did not take the site's public addresses: $REPLY"
   fi
   cim_record_apply "$layer" "$name" passed "$FP"
   local agents_was

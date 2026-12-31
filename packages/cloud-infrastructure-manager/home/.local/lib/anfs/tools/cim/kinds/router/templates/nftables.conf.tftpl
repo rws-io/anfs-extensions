@@ -23,8 +23,38 @@ table inet filter {
   }
 
 %{ endif ~}
+%{ if public != "" ~}
+  # The public addresses, and what is open on them: each VM's private address, the protocol, the port,
+  # who from. Empty is closed; cim fills them (cim network address), and nothing else changes here
+  set public {
+    type ipv4_addr
+    flags interval
+    elements = { ${public} }
+  }
+
+  set public_open {
+    type ipv4_addr . inet_proto . inet_service . ipv4_addr
+    flags interval
+  }
+
+  set public_ping {
+    type ipv4_addr . ipv4_addr
+    flags interval
+  }
+
+  chain public_in {
+    meta l4proto { tcp, udp } ip daddr . meta l4proto . th dport . ip saddr @public_open accept
+    icmp type echo-request ip daddr . ip saddr @public_ping accept
+    counter drop
+  }
+
+%{ endif ~}
   chain input {
     type filter hook input priority filter; policy drop;
+%{ if public != "" ~}
+    # a public address is a VM's or nobody's, never the router's own (its ssh)
+    ip daddr @public drop
+%{ endif ~}
 %{ if length(peers) > 0 && (length(legs) > 0 || wg_port != null) ~}
     # VRRP is the uplink's: before the established flows, which a guest's forgery would pass for
     iifname != "lan" ip protocol 112 drop
@@ -60,6 +90,9 @@ table inet filter {
     iifname "${g.interface}" ip saddr != { ${join(", ", g.sources)} } drop
 %{ endfor ~}
     ct state established,related accept
+%{ if public != "" ~}
+    ct original ip daddr @public goto public_in
+%{ endif ~}
     ct status dnat accept
 %{ if length(guests) > 0 ~}
 %{ for r in reach ~}
@@ -84,20 +117,54 @@ table inet filter {
 }
 
 table ip nat {
+%{ if public != "" ~}
+  set public {
+    type ipv4_addr
+    flags interval
+    elements = { ${public} }
+  }
+
+  map public_in {
+    type ipv4_addr : ipv4_addr
+  }
+
+  map public_out {
+    type ipv4_addr : ipv4_addr
+  }
+
+%{ endif ~}
   chain prerouting {
     type nat hook prerouting priority dstnat; policy accept;
 %{ for d in dnat ~}
     iifname "lan" ip daddr ${d.address}%{ if d.port != null } ${d.protocol} dport ${d.port}%{ else }%{ if d.to_port != null } meta l4proto ${d.protocol}%{ endif }%{ endif } dnat to ${d.to}%{ if d.to_port != null }:${d.to_port}%{ endif }
 %{ endfor ~}
+%{ if public != "" ~}
+    dnat to ip daddr map @public_in
+%{ endif ~}
   }
 
   chain postrouting {
     type nat hook postrouting priority srcnat; policy accept;
+%{ if public != "" ~}
+    oifname "lan" snat to ip saddr map @public_out
+%{ endif ~}
 %{ if length(snat) > 0 ~}
     oifname "lan" ip saddr { ${join(", ", snat)} } snat to ${vip}
 %{ endif ~}
+%{ if public != "" ~}
+    # a VM asking for a public address of this site: the answer has to come back by here
+    ct original ip daddr @public snat to ip saddr map @public_out
+%{ if length(snat) > 0 ~}
+    ct original ip daddr @public ip saddr { ${join(", ", snat)} } snat to ${vip}
+%{ endif ~}
+%{ endif ~}
   }
 }
+%{ if public != "" ~}
+
+# What cim filled the sets with, kept on this disk: so a restart, or nftables loaded again, has it
+include "/etc/cim/public*.nft"
+%{ endif ~}
 %{ for r in extra ~}
 ${r}
 %{ endfor ~}

@@ -122,6 +122,7 @@ cim_entry_problem() {
   if [[ -z "$kind" ]]; then REPLY="${file##*/}: $name names no kind (cim kinds)"
   elif [[ ! "$kind" =~ ^[a-z][a-z0-9-]*$ || "$kind" == modules || -z "$(cim_kind_engine "$kind")" ]]; then
     REPLY="${file##*/}: $name's kind $kind is not one cim makes (cim kinds)"
+  elif [[ "$layer" == network && "$kind" == router ]]; then cim_public_problem
   fi
 }
 

@@ -62,6 +62,30 @@ ruleset and forwarding, the addresses answering, a pair's keepalived and one mas
 (EVPN later); legs are the entry's list (`cim network leg`, anfs-vkl9, later); WireGuard peers
 and keys are anfs-llj7.
 
+**Public addresses** (0.18.0): a site whose group_vars/all.yml declares `public_block:
+172.31.1.160/29` (a network the site is reached from; every address of it can be used) gives them to
+its tenants' VMs, each translated one to one, both ways, by the site's router, and closed until a port
+is opened. `public_host: node2` is a nested lab's host, which answers for them on its card and passes them in
+(roles/public_host, the hosts layer); without it the routers are on that network and the master answers,
+the block inside `ip_blocks.exposed`. A site that declares neither is untouched: its router's files are
+byte for byte the same (`kinds/router/tests`).
+- The router's rules for them are fixed, and look in sets. Declaring the block makes its members anew,
+  that once, the backup first (`cim network plan` says so); after that no address and no port does.
+  Taking the block out again makes them anew once more, and leaves the host's table and units.
+- `cim network address allocate <owner> <name>` (the owner a leg of the router's entry), then `set
+  <owner>`, all the owner has as JSON on stdin: each address's VM, and what is open on it to whom. `list`,
+  `release`, `sync`. cim keeps it in the site's state (`public.json`) and gives the whole of it to each member
+  over ssh (`sh/public-member.sh`): all of it or nothing, the connections of what was closed ended.
+- A member that restarted has what its disk had, and leaves the shared address to its peer until cim has
+  given it today's table (`cim network address sync`). With both restarted the first serves from its disk.
+- The host's table is all there is between the LAN and the lab, so its network is pmm's kind `open`
+  (libvirt adds no rules of its own): what comes in by the card is refused but for the block on its way to
+  the routers, and the lab goes out as the host. It is loaded before the network, at boot too, and works
+  beside libvirt's `nat`, so an existing lab goes: declare `public_block` and `public_host`; `cim host apply
+  <host>`; the network's kind to `open`, `pmm network install <network> -n`, then `-y` (its machines stop
+  and start); `cim host test <host>`; `cim network apply <router>`. The other way round the lab is
+  open to the LAN, and has no way out, until the host's apply.
+
 **The site's telemetry** is one entry of services.yml, the receiver every layer sends to
 (`sh/telemetry.sh`; every play gets it as `cim_telemetry`, `-e @<state>/telemetry.json`):
 `pcm-telemetry`, pcm's telemetry on the site host, which cim brings up (`kinds/pcm-telemetry/README.md`),
@@ -158,6 +182,7 @@ else the only site in `ANFS_CIM_SITES_DIR`. Every list and `cim status` name it 
 | `cim cluster show\|plan\|apply\|test` | the cluster |
 | `cim cluster offer` | what the site gives a tenant operator (ctm), as JSON, each item with its `ok` |
 | `cim network list\|show\|plan\|apply\|test\|destroy [ENTRY…]` | network.yml's entries |
+| `cim network address list\|allocate\|release\|set\|sync` | the site's public addresses: whose, for which VM, what is open |
 | `cim service list\|show\|plan\|apply\|test\|destroy [ENTRY…]` | services.yml's entries |
 | `cim media list\|add\|rm\|apply\|test\|attach\|detach` | the boot media |
 | `cim kinds`, `cim setup` | the kinds network and service entries can be; this machine's toolchain |
@@ -431,6 +456,10 @@ pcm run cim -- packages/cloud-infrastructure-manager/tests/linux/run bats -f 'si
 pcm run cim -- packages/cloud-infrastructure-manager/tests/linux/run validate   # anfs tool validate
 pcm rm cim-tests/cim                          # its containers; the image stays
 ```
+
+The public addresses are tested with real packets (`tests/linux/packets/`): a nested lab in network
+namespaces, its host's files made by the role, its routers' by the kind and filled by cim, in a privileged
+container of its own image (cim's, with nftables, keepalived and Ansible): `pcm run packets`, about three minutes.
 
 `podman compose run --rm cim` runs the same. On Linux without a container: `bats
 packages/cloud-infrastructure-manager/tests </dev/null`, and in a kind `tofu init -backend=false

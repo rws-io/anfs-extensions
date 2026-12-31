@@ -1,0 +1,9 @@
+# Read-only: the host passes the public block in, and nothing else of the lab
+- name: What is there
+  ansible.builtin.include_tasks: look.yml
+
+- name: It is so
+  ansible.builtin.assert:
+    that: public_host_live | length == 0
+    fail_msg: "{{ inventory_hostname }}: {{ public_host_live | join('; ') }} (cim host apply {{ inventory_hostname }})"
+    success_msg: "{{ inventory_hostname }}: passes {{ public_block }} in from {{ public_host_card }} to {{ public_host_shared }}, and nothing else of {{ lan_cidr }}"

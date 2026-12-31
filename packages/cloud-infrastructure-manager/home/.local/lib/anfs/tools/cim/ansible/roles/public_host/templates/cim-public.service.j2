@@ -1,0 +1,16 @@
+# cim (the public_host role): the lab's table, before the network is up
+[Unit]
+Description=cim: what passes between this host's network and the lab's
+DefaultDependencies=no
+After=local-fs.target
+Wants=network-pre.target
+Before=network-pre.target shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f {{ public_host_table_file }}
+
+[Install]
+WantedBy=sysinit.target

@@ -13,6 +13,13 @@
 # network-config's hash and the image are in it), so a new VM: cim rebuilds the members one at a
 # time, the pair keeping .40 up meanwhile. Nothing is edited in place.
 #
+# But for the public addresses (the site's public_block; rws-xno2): the rules for them are fixed and
+# look in sets that start empty (public_in, public_out, public_open, public_ping), so nothing is let in.
+# cim fills the sets on both members over ssh (cim network address, sh/public.sh): no address and no
+# port is a new VM. What it filled is on the member's disk too (/etc/cim/public.nft), which
+# nftables.conf reads. A member that restarted does not take the shared address from its peer until cim
+# has given it today's table: /run/cim/public says so, which a restart empties.
+#
 # Left for later, with their seams: FRR is off (the legs' routes are static, in the
 # network-config; EVPN's BGP peer turns it on), the legs are the entry's list (`cim network leg`,
 # anfs-vkl9, adds to it), WireGuard's keys and peers (anfs-llj7).
@@ -50,6 +57,14 @@ locals {
   leg_addr = { for n in local.names : n => [for l in local.s.legs : cidrhost(l.cidr, l.first + local.index[n] - 1)] }
   leg_ifs  = [for j, l in local.s.legs : "leg${j + 1}"]
 
+  # The site's public block (var.site.public), null when it declares none: every rule and file below
+  # is then as it was. A router on a nested lab does not hold the addresses: the site's host answers for
+  # them and routes them here. On metal it does, when they are the LAN's; a block routed to the shared
+  # address from outside needs no one to answer.
+  public      = try(var.site.public.cidr, "") == "" ? null : var.site.public.cidr
+  public_held = local.public == null ? [] : [for i in range(pow(2, 32 - tonumber(split("/", local.public)[1]))) :
+  cidrhost(local.public, i) if var.site.public.host == "" && cidrcontains(local.lan.cidr, cidrhost(local.public, i))]
+
   exposed   = distinct([for d in local.s.nat.destination : d.address])
   snat      = local.s.nat.source != null ? local.s.nat.source : compact([var.site.tenant_supernet])
   datastore = coalesce(local.s.datastore, var.site.datastore, "local-zfs")
@@ -75,7 +90,7 @@ locals {
             mtu        = local.lan.mtu
             # a router alone holds the shared and exposed addresses itself; a pair's are VRRP's
             addresses = concat(["${local.addr[n]}/${local.bits}"],
-            local.pair ? [] : [for a in concat([local.vip], local.exposed) : "${a}/${local.bits}"])
+            local.pair ? [] : [for a in concat([local.vip], local.exposed, local.public_held) : "${a}/${local.bits}"])
             routes      = [{ to = "default", via = local.lan.gateway }]
             nameservers = { addresses = local.lan.dns, search = compact([var.site.domain]) }
           },
@@ -100,6 +115,7 @@ locals {
     member    = n
     snat      = local.snat
     vip       = local.vip
+    public    = local.public == null ? "" : local.public
     dnat      = local.s.nat.destination
     peers     = local.pair ? [local.addr[local.peer[n][0]]] : []
     telemetry = local.telemetry
@@ -125,6 +141,8 @@ locals {
     # one instance, on the uplink: a guest must not be able to speak VRRP to the pair. Without legs
     # the file is as it was with an instance per leg (its text is the user-data, so the VM)
     addresses = [for a in concat([local.vip], local.exposed) : "${a}/${local.bits}"]
+    held      = [for a in local.public_held : "${a}/${local.bits}"]
+    marked    = local.public != null
     legs      = [for j, l in local.s.legs : { interface = local.leg_ifs[j], address = "${cidrhost(l.cidr, l.vip)}/${local.leg_bits[j]}" }]
   }) if local.pair }
 
@@ -258,6 +276,26 @@ resource "terraform_data" "guards" {
         tonumber(split(".", a)[3])
       ) && cidrhost(local.lan.cidr, tonumber(split(".", a)[3])) == a])
       error_message = "nat.destination: an address outside the LAN's exposed block."
+    }
+    precondition {
+      condition = local.public == null ? true : (
+        cidrhost(local.public, 0) == split("/", local.public)[0] && tonumber(split("/", local.public)[1]) >= 24)
+      error_message = "public_block: a network of 256 addresses at most, by its first, e.g. 172.31.1.160/29."
+    }
+    precondition {
+      condition = local.public == null ? true : (
+        var.site.public.host != "" || !cidrcontains(local.lan.cidr, cidrhost(local.public, 0)) ? true : alltrue([for a in local.public_held :
+          contains(range(var.site.ip_blocks["exposed"][0], var.site.ip_blocks["exposed"][1] + 1), tonumber(split(".", a)[3]))
+      ]))
+      error_message = "public_block: inside the LAN, and not all of it in the exposed block."
+    }
+    precondition {
+      condition     = local.public == null ? true : var.site.public.host == "" || !cidrcontains(local.lan.cidr, cidrhost(local.public, 0))
+      error_message = "public_block: on the lab's own LAN, and public_host passes it in from outside it."
+    }
+    precondition {
+      condition     = local.public == null ? true : alltrue([for a in local.exposed : !cidrcontains(local.public, a)])
+      error_message = "nat.destination: an address of the public block, whose addresses cim network address gives out."
     }
     precondition {
       condition     = length(local.keys) > 0

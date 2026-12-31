@@ -4,7 +4,7 @@
 # right. The address plays are enroll's too: here they follow a change of target_ip.
 #
 # Plays so far: the declaration check, the backplane, address (PiKVMs, the TrueNAS), the Debian
-# hosts' resolvers, their telemetry agents, their NFS mounts, the checks.
+# hosts' resolvers, their telemetry agents, their NFS mounts, the public block, the checks.
 # To come, in this order: kvm, nas, baseline, proxmox (Debian -> Proxmox), cluster, storage, api
 # (backplane/docs/cim-hosts.md §4).
 
@@ -106,6 +106,20 @@
   tags: [nfs_mounts]
   roles:
     - nfs_mounts
+
+# The site's public block (public_block, group_vars/all.yml), on the one host that passes it in to a
+# nested lab's routers (public_host): the lab's table, the addresses answered for, the route to the
+# routers. Nothing on any other host, nor on a site that declares none.
+- name: The public block, on the host that passes it in
+  hosts: debian
+  become: true
+  gather_facts: false
+  tags: [public]
+  tasks:
+    - name: The lab's table, then the way in
+      ansible.builtin.include_role:
+        name: public_host
+      when: public_block | default('', true) != '' and public_host | default('', true) == inventory_hostname
 
 # The hosts' checks: what makes a host online (cim host verify runs them alone)
 - name: The checks

@@ -4,6 +4,8 @@
 #   run bats     the bats suite alone (more arguments go to bats: -f 'site show')
 #   run tofu     each kind's tofu test, on a copy (tofu writes .terraform beside the module;
 #                the sources are mounted read-only)
+#   run packets  the public addresses with real packets (packets/): root, in the privileged container of
+#                packets/Containerfile (compose.yml's packets)
 #   run validate anfs tool validate on cim, with core's anfs from the mounted core
 set -uo pipefail
 pkg=/src/rws/extensions/packages/cloud-infrastructure-manager
@@ -49,7 +51,8 @@ case "$what" in
   all) run_bats "$@"; run_tofu ;;
   bats) run_bats "$@" ;;
   tofu) run_tofu ;;
+  packets) bats "$@" "$pkg/tests/linux/packets" </dev/null || rc=1 ;;
   validate) run_validate "$@" ;;
-  *) echo "run: all, bats, tofu or validate" >&2; exit 64 ;;
+  *) echo "run: all, bats, tofu, packets or validate" >&2; exit 64 ;;
 esac
 exit "$rc"

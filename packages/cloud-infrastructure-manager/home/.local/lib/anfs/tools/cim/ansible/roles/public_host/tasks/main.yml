@@ -1,0 +1,38 @@
+# The order holds the lab closed: the table first, then forwarding, then the way in
+- name: What is there
+  ansible.builtin.include_tasks: look.yml
+
+- name: The table's directory
+  ansible.builtin.file:
+    path: "{{ public_host_table_file | dirname }}"
+    state: directory
+    mode: "0755"
+
+- name: The table, forwarding, the units
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    mode: "0644"
+  loop:
+    - {src: public.nft.j2, dest: "{{ public_host_table_file }}"}
+    - {src: cim-public.service.j2, dest: "{{ public_host_table_unit }}"}
+    - {src: cim-public-path.service.j2, dest: "{{ public_host_path_unit }}"}
+    - {src: sysctl.conf.j2, dest: "{{ public_host_sysctl_file }}"}
+  loop_control: {label: "{{ item.dest }}"}
+  register: public_host_files
+
+- name: What is not so now, in a check run
+  ansible.builtin.debug:
+    msg: "{{ public_host_live | join('; ') }}"
+  changed_when: true
+  when: ansible_check_mode and public_host_live | length > 0
+
+- name: Loaded, and at boot
+  ansible.builtin.command: "{{ item }}"
+  loop:
+    - systemctl daemon-reload
+    - systemctl enable {{ public_host_table_unit | basename }} {{ public_host_path_unit | basename }}
+    - systemctl restart {{ public_host_table_unit | basename }}
+    - sysctl -p {{ public_host_sysctl_file }}
+    - systemctl restart {{ public_host_path_unit | basename }}
+  when: public_host_files is changed or public_host_live | length > 0
