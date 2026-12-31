@@ -10,10 +10,10 @@ WorkingDirectory={{ public_sync_dir }}
 RuntimeDirectory={{ public_sync_unit }}
 RuntimeDirectoryMode=0700
 Environment=HOME={{ public_sync_home }}
-Environment=PATH={{ public_sync_home }}/.local/bin:{{ public_sync_home }}/.local/share/mise/shims:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+Environment=PATH={{ public_sync_path }}
 Environment=_CIM_RUNTIME_DIR=/run/{{ public_sync_unit }}
 # -q: only what failed is in the journal
-ExecStart={{ public_sync_home }}/.local/bin/cim network address sync -q
+ExecStart=/usr/bin/env cim network address sync -q
 # 75: no router is made yet
 SuccessExitStatus=75
 TimeoutStartSec=120

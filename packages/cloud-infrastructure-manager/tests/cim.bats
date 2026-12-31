@@ -8139,7 +8139,10 @@ T
 
 @test "public_sync's timer runs what cim has: network address sync, as the account, 75 no failure" {
   local r="$CIM_LIB/ansible/roles/public_sync"
-  grep -q '^ExecStart=.*/cim network address sync -q$' "$r/templates/service.j2"
+  grep -q '^ExecStart=/usr/bin/env cim network address sync -q$' "$r/templates/service.j2"
+  # cim is in anfs's package root there, not in ~/.local/bin (seen on node2: the timer never found it)
+  grep -q '^Environment=PATH={{ public_sync_path }}$' "$r/templates/service.j2"
+  yq '.public_sync_path' "$r/defaults/main.yml" | grep -qF "public_sync_root ~ '/.local/bin', public_sync_home ~ '/.local/bin'"
   grep -q '^SuccessExitStatus=75$' "$r/templates/service.j2"
   grep -q '^OnUnitInactiveSec=60$' "$r/templates/timer.j2"
   [ "$(yq '.[] | select(.name | test("to the routers every minute")) | [.hosts, .become] | join(" ")' "$CIM_LIB/ansible/playbooks/site.yml")" = "backplane true" ]

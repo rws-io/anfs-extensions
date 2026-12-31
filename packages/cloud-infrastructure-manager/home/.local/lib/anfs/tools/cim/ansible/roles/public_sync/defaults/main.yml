@@ -16,5 +16,11 @@ public_sync_site: "{{ inventory_dir | dirname | basename }}"
 public_sync_dir: "{{ inventory_dir | dirname }}"
 public_sync_user: "{{ lookup('ansible.builtin.pipe', 'id -un') }}"
 public_sync_home: "{{ lookup('ansible.builtin.env', 'HOME') }}"
+# a unit reads no rc file: where the account's anfs commands are, as roles/anfs_commands has it (the package
+# root's first, then ~/.local/bin), and Homebrew's, for anfs's library and yq
+public_sync_root: "{{ lookup('ansible.builtin.env', 'ANFS_PACKAGE_ROOT') | default(public_sync_home ~ '/.local/share/anfs/extensions', true) }}"
+public_sync_path: >-
+  {{ [public_sync_root ~ '/.local/bin', public_sync_home ~ '/.local/bin', public_sync_home ~ '/.local/share/mise/shims',
+      '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin', '/home/linuxbrew/.linuxbrew/bin'] | join(':') }}
 public_sync_unit: "cim-public-sync-{{ public_sync_site }}"
 public_sync_units: /etc/systemd/system
