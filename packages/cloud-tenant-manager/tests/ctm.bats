@@ -453,3 +453,11 @@ own() {
     sed -n '/legs = optional/,/})), \[\])/p' "$kind" | grep -qE "^ +$k +="
   done
 }
+
+@test "show: a tenant that was applied with no instance shows none" {
+  tenant acme 1 '{}'
+  "$CTM" -q apply acme -y
+  run "$CTM" show acme --json
+  [ "$status" -eq 0 ]
+  [ "$(yq -p=json -oy '.instances // [] | length' <<< "$output")" = 0 ] || { echo "$output"; false; }
+}

@@ -211,7 +211,8 @@ class H(BaseHTTPRequestHandler):
                 raise No(500, f"pool '{q['poolid']}' does not exist")
             return [{"poolid": q["poolid"], "comment": s["pools"][q["poolid"]], "members": [
                 {"id": f"qemu/{i}", "type": "qemu", "vmid": int(i), "node": v["node"], "name": v["config"].get("name"),
-                 "status": v["status"], "maxcpu": int(v["config"].get("cores", 1)),
+                 # what its node last told the cluster, which can be seconds old
+                 "status": v.get("said", v["status"]), "maxcpu": int(v["config"].get("cores", 1)),
                  "maxmem": int(v["config"].get("memory", 512)) << 20, "maxdisk": v["disk"] << 30}
                 for i, v in s["vms"].items() if v.get("pool") == q["poolid"]]}]
         if m("POST", "/pools/?"):

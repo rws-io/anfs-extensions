@@ -79,6 +79,21 @@ def pool(api, name):
     return [m for m in got[0].get("members") or [] if m.get("type") in ("qemu", "lxc")]
 
 
+def status(api, v, silent=None):
+    """How a guest of the pool's is, asked of its node: the pool has what the node last told the cluster,
+    seconds old. The pool's word, when the node is not there to ask. silent: the nodes that gave no answer,
+    not asked again."""
+    said, node = v.get("status"), v.get("node")
+    if said not in ("running", "stopped") or silent is not None and node in silent:
+        return said
+    try:
+        return (api.get(f"/nodes/{node}/{v['type']}/{v['vmid']}/status/current") or {}).get("status") or said
+    except No as e:
+        if silent is not None and not 0 < e.code < 590:
+            silent.add(node)
+        return said
+
+
 def taken(api, r):
     m, create = r["model"], set(r["create"])
     if "pool" in create and pool(api, m["pool"]) is not None:
@@ -156,9 +171,9 @@ def network(api, m):
 
 def instance(api, m, i, v):
     wrong = []
-    want = "running" if i["running"] else "stopped"
-    if v.get("status") != want:
-        wrong.append(f"{v.get('status')}, not {want}")
+    want, is_ = "running" if i["running"] else "stopped", status(api, v)
+    if is_ != want:
+        wrong.append(f"{is_}, not {want}")
     c = api.get(f"/nodes/{v['node']}/qemu/{v['vmid']}/config") or {}
     for what, has, want in (("cores", str(c.get("cores")), str(i["cores"])),
                             ("memory", options(f"current={c.get('memory')}").get("current"), str(i["memory"])),
@@ -197,8 +212,9 @@ def left(api, r):
 
 
 def live(api, r):
+    silent = set()
     for v in pool(api, r["model"]["pool"]) or []:
-        yield v["vmid"], True, f"{v.get('status')} {v.get('node')}"
+        yield v["vmid"], True, f"{status(api, v, silent)} {v.get('node')}"
 
 
 def until(api, at, status, wait):
@@ -231,7 +247,7 @@ def power(api, r):
     if v is None:
         yield vmid, False, f"pending VM {vmid} is not in {r['model']['pool']}"
         return
-    did, node, at, is_ = "same", v["node"], f"/nodes/{v['node']}/qemu/{vmid}", v.get("status")
+    did, node, at, is_ = "same", v["node"], f"/nodes/{v['node']}/qemu/{vmid}", status(api, v)
     want = "stopped" if how in ("down", "force") else "running"
     if is_ not in ("running", "stopped"):
         yield vmid, False, f"refused its status is {is_}: does {node} answer?"

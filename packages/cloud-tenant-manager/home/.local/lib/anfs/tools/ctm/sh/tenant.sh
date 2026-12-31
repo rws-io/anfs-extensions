@@ -214,7 +214,7 @@ ctm_made() {
     # by its number, <site><tenant, 3 digits><nn> (model.py); then as the model has it
     if [[ -s "$d/numbers.json" ]]; then
       N="$(cat "$d/numbers.json")" yq -p=json -oy -r '(.cidr | split(".")) as $c | .number as $t | (strenv(N) | from_json) | to_entries | .[]
-        | [.key, $c[1], $t, .value] | @tsv' <<< "$MODEL" | awk -F'\t' '{ printf "%s\t%d%03d%02d\t10.%d.%d.%d\n", $1, $2, $3, $4, $2, $3, 10 + $4 }'
+        | [.key, $c[1], $t, .value] | @tsv' <<< "$MODEL" | awk -F'\t' 'NF { printf "%s\t%d%03d%02d\t10.%d.%d.%d\n", $1, $2, $3, $4, $2, $3, 10 + $4 }'
     fi
     ctm_m '.instances | to_entries | .[] | .key + "\t" + (.value.vm_id | tostring) + "\t" + (.value.address | sub("/.*", ""))')
 }

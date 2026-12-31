@@ -241,3 +241,21 @@ Y
   kill "$PVE_PID"; wait "$PVE_PID" 2>/dev/null || true
   listed web1 "unknown removed"
 }
+
+@test "power: how a guest is is asked of its node: the pool's word is seconds old" {
+  tenant acme 1
+  "$CTM" -q apply acme -y
+  # as Proxmox is just after a down: the pool still says running
+  "$CTM" -q instance down acme web1
+  pve_set ".vms[\"$VM\"].said = \"running\""
+  listed web1 "stopped stopped"
+  go test acme; [ "$status" -eq 0 ]
+  go instance up acme web1 --json
+  [ "$status" -eq 0 ]; [ "$(res .acted)" = true ]; [ "$(guest .status)" = running ]
+  # and just after an up
+  pve_set ".vms[\"$VM\"].said = \"stopped\""
+  listed web1 "running running"
+  go test acme; [ "$status" -eq 0 ]
+  go instance down acme web1 --json
+  [ "$status" -eq 0 ]; [ "$(guest .status)" = stopped ]
+}
