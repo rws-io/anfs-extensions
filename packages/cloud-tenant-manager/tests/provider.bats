@@ -211,19 +211,19 @@ did() { pve ".vms[\"430010$1\"] | .status + \" \" + ((.did // []) | join(\" \"))
   [[ "$output" == *"no change"* ]]
   cmp "$FAKE_PVE_STATE" "$T/was"
   "$CTM" -q update acme --cores 8
-  "$CTM" -q instance create acme app1 --image debian-13 --cores 1 --memory 256M --disk 5G --tenant-keys --ssh-public-key "ssh-ed25519 AAAAOWN app"
+  "$CTM" -q instance create acme app1 --image debian-13 --cores 1 --memory 256M --disk 5G --tenant-keys --ssh-public-key "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIG93bm93bm93bm93bm93bm93bm93bm93bm93bm93bm93 app"
   run "$CTM" apply acme -y
   echo "$output"
   [ "$status" -eq 0 ]
   [[ "$output" == *"instance app1"*create* && "$output" != *"instance web"* && "$output" != *"instance db1"* ]]
-  [ "$(pve '.vms["4300104"].config.sshkeys')" = "$(pve '.vms["4300101"].config.sshkeys')%0Assh-ed25519%20AAAAOWN%20app" ]
+  [ "$(pve '.vms["4300104"].config.sshkeys')" = "$(pve '.vms["4300101"].config.sshkeys')%0Assh-ed25519%20AAAAC3NzaC1lZDI1NTE5AAAAIG93bm93bm93bm93bm93bm93bm93bm93bm93bm93bm93%20app" ]
   run "$CTM" plan acme; [[ "$output" == *"no change"* ]]
   [ "$(did 1); $(did 2); $(did 3)" = "running ; stopped ; running " ]
   # its own alone
   "$CTM" -q update acme --instances 5
-  "$CTM" -q instance create acme app2 --image debian-13 --cores 1 --memory 256M --disk 5G --ssh-public-key "ssh-ed25519 AAAAOWN app"
+  "$CTM" -q instance create acme app2 --image debian-13 --cores 1 --memory 256M --disk 5G --ssh-public-key "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIG93bm93bm93bm93bm93bm93bm93bm93bm93bm93bm93 app"
   "$CTM" -q apply acme -y
-  [ "$(pve '.vms["4300105"].config.sshkeys')" = "ssh-ed25519%20AAAAOWN%20app" ]
+  [ "$(pve '.vms["4300105"].config.sshkeys')" = "ssh-ed25519%20AAAAC3NzaC1lZDI1NTE5AAAAIG93bm93bm93bm93bm93bm93bm93bm93bm93bm93bm93%20app" ]
   # by hand, later: nothing is done to it
   yq -i 'del(.instances.app1.ssh_public_key)' "$ANFS_CTM_TENANTS_DIR/lab/acme/lab.yml"
   run "$CTM" plan acme

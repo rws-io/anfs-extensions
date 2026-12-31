@@ -150,8 +150,8 @@ code() { yq -p=json -oy '.error.code' <<< "${lines[${1:-0}]}"; }
   [ "$(fault)" = "ssh_public_key invalid" ]
   [[ "$output" != *"$SECRET"* ]]
   [ ! -s "$T/asked" ]
-  call ctm.tenant.create '{"tenant":"lab/acme","site":"lab","ssh_public_key":"ssh-ed25519 AAAATEXT app"}'
-  [ "$(yq '.ssh_keys[0]' "$ANFS_CTM_TENANTS_DIR/lab/acme/tenant.yml")" = "ssh-ed25519 AAAATEXT app" ]
+  call ctm.tenant.create '{"tenant":"lab/acme","site":"lab","ssh_public_key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHRleHR0ZXh0dGV4dHRleHR0ZXh0dGV4dHRleHR0ZXh0 app"}'
+  [ "$(yq '.ssh_keys[0]' "$ANFS_CTM_TENANTS_DIR/lab/acme/tenant.yml")" = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHRleHR0ZXh0dGV4dHRleHR0ZXh0dGV4dHRleHR0ZXh0 app" ]
   call rpc.discover
   [ "$(jl '.result.methods[] | select(.name == "ctm.tenant.create") | .params | map(.name) | (contains(["ssh_public_key"]) | tostring) + " " + (any_c(. == "ssh_key") | tostring)')" = "true false" ]
 }
@@ -202,13 +202,13 @@ code() { yq -p=json -oy '.error.code' <<< "${lines[${1:-0}]}"; }
 
 @test "door: a tenant's quota and keys, their values typed" {
   tenant acme 1
-  local F="$ANFS_CTM_TENANTS_DIR/lab/acme/tenant.yml" k="ssh-ed25519 AAAATWO app"
+  local F="$ANFS_CTM_TENANTS_DIR/lab/acme/tenant.yml" k="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFRXT1RXT1RXT1RXT1RXT1RXT1RXT1RXT1RXT1RXT1RX app"
   door
   call ctm.tenant.update "{\"tenant\":\"acme\",\"ssh_public_key\":[\"$k\",\"-----BEGIN OPENSSH PRIVATE KEY----- $SECRET\"]}"
   [ "$(fault)" = "ssh_public_key invalid" ]
   [[ "$output" != *"$SECRET"* ]]
   [ ! -s "$T/asked" ]
-  call ctm.tenant.update "{\"tenant\":\"acme\",\"cores\":4,\"memory\":\"2G\",\"ssh_public_key\":[\"$k\",\"ssh-ed25519 AAAAONE op\"]}"
+  call ctm.tenant.update "{\"tenant\":\"acme\",\"cores\":4,\"memory\":\"2G\",\"ssh_public_key\":[\"$k\",\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE9ORU9ORU9ORU9ORU9ORU9ORU9ORU9ORU9ORU9ORU9O op\"]}"
   [ "$(jl '.result[] | select(has("result")) | .result | (.cores | tostring) + " " + .memory + " " + (.ssh_keys | tostring) + " " + (.apply | tostring)')" = "4 2G 2 false" ]
   [ "$(yq -o=json -I=0 '[.quota.cores, .ssh_keys[0]]' "$F")" = "[4,\"$k\"]" ]
   call ctm.tenant.update '{"tenant":"acme","site":"lab","memory":"256M"}'

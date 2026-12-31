@@ -660,6 +660,12 @@ _quota_read() {
 
 _KEY='^(ssh-(ed25519|rsa)|ecdsa-sha2-[^ ]+|sk-[^ ]+) [A-Za-z0-9+/=]+( [^"\[:cntrl:]]*)?$'
 
+# What is wrong with a public key that is given, into REPLY ("": nothing). Usage: _key_problem <text>
+_key_problem() {
+  REPLY="is not a public key (the .pub file's one line)"
+  [[ ! "$1" =~ $_KEY ]] || REPLY="$(python3 -IB "$ANFS_CTM_LIB_HOME/sh/model.py" key <<< "$1")"
+}
+
 cmd_create() {
   local name dir site="${CLI_OPT[site]:-}" n number=0 f key="${CLI_OPT[ssh-public-key]:-}" keyfile="${CLI_OPT[ssh-key]:-}" of=ssh-public-key
   [[ "$1" =~ ^([a-z][a-z0-9-]*)/([a-z]([a-z0-9-]{0,18}[a-z0-9])?)$ ]] \
@@ -675,8 +681,8 @@ cmd_create() {
   fi
   if [[ -n "$key" ]]; then
     # never quoted: it may be the private one
-    [[ "$key" =~ $_KEY ]] \
-      || cli_field_err --exit 1 "$of" invalid "$(if [[ -n "$keyfile" ]]; then anfs_display "$keyfile"; else echo "the text of --$of"; fi) is not a public key (the .pub file's one line)"
+    _key_problem "$key"
+    [[ -z "$REPLY" ]] || cli_field_err --exit 1 "$of" invalid "$(if [[ -n "$keyfile" ]]; then anfs_display "$keyfile"; else echo "the text of --$of"; fi) $REPLY"
   fi
   # two at once would be given one number
   ctm_lock_dir "$ANFS_CTM_STATE_HOME/create" "a new tenant" 100
@@ -738,7 +744,8 @@ cmd_update() {
     mapfile -t keys <<< "${CLI_OPT[ssh-public-key]}"
     for v in "${keys[@]}"; do
       # never quoted: it may be the private one
-      [[ "$v" =~ $_KEY ]] || cli_field_err --exit 1 ssh-public-key invalid "the text of a --ssh-public-key is not a public key (the .pub file's one line)"
+      _key_problem "$v"
+      [[ -z "$REPLY" ]] || cli_field_err --exit 1 ssh-public-key invalid "the text of a --ssh-public-key $REPLY"
     done
   fi
   if ${CLI_OPT[no-keys]:-false}; then
@@ -915,9 +922,11 @@ cmd_instance_create() {
     CLI_OPT[console-password-hash]="$v"
   fi
   unset _CTM_CONSOLE_PASSWORD_HASH
-  # never quoted: it may be the private one
-  [[ -z "${CLI_OPT[ssh-public-key]+set}" || "${CLI_OPT[ssh-public-key]}" =~ $_KEY ]] \
-    || cli_field_err ssh_public_key invalid "the text of --ssh-public-key is not a public key (the .pub file's one line)"
+  if [[ -n "${CLI_OPT[ssh-public-key]+set}" ]]; then
+    # never quoted: it may be the private one
+    _key_problem "${CLI_OPT[ssh-public-key]}"
+    [[ -z "$REPLY" ]] || cli_field_err ssh_public_key invalid "the text of --ssh-public-key $REPLY"
+  fi
   if [[ -z "${CLI_OPT[ssh-public-key]:-}${CLI_OPT[console-user]+set}${CLI_OPT[console-password-hash]+set}" ]] && ! ${CLI_OPT[tenant-keys]:-false}; then
     cli_field_err ssh_public_key required "say who logs in to it: --ssh-public-key, --tenant-keys or --console-user"
   fi

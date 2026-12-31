@@ -10,7 +10,7 @@ teardown() { ctm_teardown; }
 # --- the files, the quota ---
 
 @test "create: two files with the next number, the quota and the key; ctm then plans it" {
-  echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEXAMPLE op" > "$T/id.pub"
+  echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGV4YW1wbGVleGFtcGxlZXhhbXBsZWV4YW1wbGVleGFt op" > "$T/id.pub"
   run "$CTM" create lab/acme --site lab --ssh-key "$T/id.pub" --memory 2G
   [ "$status" -eq 0 ]
   [ "$(yq -r '.number' "$ANFS_CTM_TENANTS_DIR/lab/acme/tenant.yml")" = 1 ]

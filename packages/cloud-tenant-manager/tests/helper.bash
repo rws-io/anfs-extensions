@@ -77,7 +77,7 @@ name: $1
 number: $2
 sites: [lab]
 quota: ${4:-{instances: 2, cores: 2, memory: 1G, disk: 20G\}}
-ssh_keys: ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEXAMPLE op"]
+ssh_keys: ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGV4YW1wbGVleGFtcGxlZXhhbXBsZWV4YW1wbGVleGFt op"]
 Y
   printf 'instances: %s\n' "${3:-{web1: {image: debian-13, cores: 1, memory: 512M, disk: 10G\}\}}" > "$d/lab.yml"
 }

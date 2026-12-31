@@ -12,7 +12,7 @@ teardown() {
 
 FOUR='{instances: 4, cores: 4, memory: 4G, disk: 40G}'
 sized=(--image debian-13 --cores 1 --memory 512M --disk 10G --tenant-keys)
-KEY='ssh-ed25519 AAAAOWN app@web: 1, #2'
+KEY='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIG93bm93bm93bm93bm93bm93bm93bm93bm93bm93bm93 app@web: 1, #2'
 # how a private one begins; there is none here
 PEM='-----BEGIN OPENSSH PRIVATE KEY-----'
 go() { run --separate-stderr "$CTM" "$@"; echo "$*: $status: $output$stderr"; }
@@ -213,7 +213,18 @@ Y
     refused 64 "ssh_public_key invalid"
     [[ "$output$stderr" != *PRIVATE* && "$output$stderr" != *SECRETLINE* && "$output$stderr" != *AAAA* ]]
   done
+  # one with a part missing, or of another kind than it says: Proxmox takes none of them, half way
+  for bad in "${KEY:0:40} app" "${KEY:0:80}AAAA app" "ssh-ed25519 AAAA app" "ssh-rsa ${KEY:12}"; do
+    go instance create acme web1 "${sized[@]}" --ssh-public-key="$bad" --json
+    refused 64 "ssh_public_key invalid"
+    [[ "$stderr" == *"not a whole public key"* && "$stderr" != *AAAA* ]]
+    go update acme --ssh-public-key="$bad" --json; refused 1 "ssh-public-key invalid"
+    go create lab/beta --site lab --ssh-public-key="$bad" --json; refused 1 "ssh-public-key invalid"
+  done
   cmp "$F" "$T/was"
+  # one written before is no fault of its file's
+  printf 'instances:\n  web1: {image: debian-13, cores: 1, memory: 512M, disk: 10G, ssh_public_key: ssh-ed25519 AAAA app}\n' > "$F"
+  go validate acme; [ "$status" -eq 0 ]
   for bad in '"'"$PEM"' SECRETLINE"' '[ssh-ed25519 AAAA x]' '"ssh-ed25519 AAAA x\nSECRETLINE"' 5; do
     printf 'instances:\n  web1: {image: debian-13, cores: 1, memory: 512M, disk: 10G, ssh_public_key: %s}\n' "$bad" > "$F"
     go validate acme; [ "$status" -eq 1 ]

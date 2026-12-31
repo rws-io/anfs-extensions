@@ -3,6 +3,7 @@ JSON out; it reads no file, no network and no secret. The standard library only.
 
   model.py check < request.json    the files and the quota alone: no site asked
   model.py update < request.json   check them as they would be with a quota or keys changed
+  model.py key < text              whether a public key that is given is whole: what is wrong, or nothing
   model.py build < request.json    check, then the site's offer, then the model the plan is made from
 
 The request (sh/tenant.sh): {ref, site, tenant: <tenant.yml>, sites: {<site>: <site>.yml},
@@ -23,6 +24,7 @@ THE NUMBERS, the same scheme at every site, so that nothing of two sites ever co
   address   10.<site>.<tenant>.<10 + instance>                10.43.1.11
 .1 is the router's shared address, .2 and .3 its members' own; up to .9 is kept for it.
 """
+import base64
 import hashlib
 import ipaddress
 import json
@@ -42,6 +44,26 @@ KEY = re.compile(r"^(ssh-(ed25519|rsa)|ecdsa-sha2-\S+|sk-\S+) [A-Za-z0-9+/=]+( [
 MIN_MEMORY, MIN_DISK = 256, 3  # MiB; GiB (Debian 13's cloud image is 3: a disk does not shrink)
 FIRST_HOST = 10
 UNITS = {"memory": ({"M": 1, "G": 1024}, "512M or 2G"), "disk": ({"G": 1, "T": 1024}, "10G")}
+
+
+def key_problem(text):
+    """What is wrong with a public key on its one line. Its base64 is fields, each its length and then its
+    bytes: the type first, and nothing cut off. Proxmox refuses one with a part missing only when the VM
+    is half made. For a key being given: one that is in a file already is held to its line alone."""
+    if not KEY.fullmatch(text):
+        return "is not a public key (the .pub file's one line)"
+    kind, body, fields = text.split(" ")[0], text.split(" ")[1], []
+    try:
+        rest = base64.b64decode(body, validate=True)
+    except ValueError:
+        rest = b"?"
+    while len(rest) >= 4 and int.from_bytes(rest[:4], "big") <= len(rest) - 4:
+        n = 4 + int.from_bytes(rest[:4], "big")
+        fields.append(rest[4:n])
+        rest = rest[n:]
+    if rest or len(fields) < 2 or fields[0] != kind.encode() or kind == "ssh-ed25519" and len(fields[1]) != 32:
+        return "is not a whole public key: part of it is missing or changed (the .pub file's one line, as it is)"
+    return ""
 
 
 def whole(v):
@@ -396,4 +418,7 @@ def main(what, r):
 
 
 if __name__ == "__main__":
+    if sys.argv[1] == "key":
+        print(key_problem(sys.stdin.read().removesuffix("\n")))
+        sys.exit()
     print(json.dumps(main(sys.argv[1], json.load(sys.stdin))))

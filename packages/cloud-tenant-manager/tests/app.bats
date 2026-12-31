@@ -47,7 +47,7 @@ Y
   run "$CTM" validate acme
   [ "$status" -eq 0 ]
   # the file ctm create writes
-  echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEXAMPLE op" > "$T/id.pub"
+  echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGV4YW1wbGVleGFtcGxlZXhhbXBsZWV4YW1wbGVleGFt op" > "$T/id.pub"
   "$CTM" create lab/beta --site lab --ssh-key "$T/id.pub"
   new beta a "${sized[@]}"
   [ "$status" -eq 0 ]
@@ -158,7 +158,7 @@ Y
 }
 
 @test "create: the key as text or as a file; what is not a public key is refused, never quoted" {
-  local pub="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEXAMPLE op@home"
+  local pub="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGV4YW1wbGVleGFtcGxlZXhhbXBsZWV4YW1wbGVleGFt op@home"
   "$CTM" create lab/acme --site lab --ssh-public-key "$pub"
   [ "$(yq '.ssh_keys[0]' "$ANFS_CTM_TENANTS_DIR/lab/acme/tenant.yml")" = "$pub" ]
   local bad
@@ -306,7 +306,7 @@ Y
 # --- a tenant's quota and keys ---
 
 @test "update: the quota, for every site or one; the rest of the files as it was" {
-  local d="$ANFS_CTM_TENANTS_DIR/lab/acme" k="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEXAMPLE op"
+  local d="$ANFS_CTM_TENANTS_DIR/lab/acme" k="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGV4YW1wbGVleGFtcGxlZXhhbXBsZWV4YW1wbGVleGFt op"
   "$CTM" create lab/acme --site lab --ssh-public-key "$k"
   "$CTM" instance create acme web1 "${sized[@]}"
   "$CTM" -q apply acme -y
@@ -347,7 +347,7 @@ Y
 }
 
 @test "update: the keys are all of them; what is not a public one is refused, never quoted" {
-  local d="$ANFS_CTM_TENANTS_DIR/lab/acme" a="ssh-ed25519 AAAAone op" b="ssh-ed25519 AAAAtwo app@x" c="ssh-rsa AAAAthree"
+  local d="$ANFS_CTM_TENANTS_DIR/lab/acme" a="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIG9uZW9uZW9uZW9uZW9uZW9uZW9uZW9uZW9uZW9uZW9u op" b="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHR3b3R3b3R3b3R3b3R3b3R3b3R3b3R3b3R3b3R3b3R3 app@x" c="ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAXRocmVldGhyZWV0aHJlZXRocmVldGhyZWV0aHJlZXRocmVldGhyZWV0aHJlZXRocmVldGhyZWV0aHJlZXRocmVldGhyZWV0aHJlZXRocmVldGhyZWV0aHJlZXRocmVldGhyZWV0aHJlZXRocmVldGhyZWV0aHJlZXRocmVldGhyZWV0aHJlZXRocmVldGhyZWV0aHJlZXRocmVldGhyZWV0aHJlZXRocmVldGhyZWV0aHJlZXRocmVldGhyZWV0aHJlZXRocmVldGhyZWV0aHJlZXRocmVldGhyZWV0aHJlZXRocmVldGhyZWV0aHJlZXRocmVldGhyZWV0aHJlZXh4"
   "$CTM" create lab/acme --site lab
   # a tenant without is fine, and so is its first
   run "$CTM" validate acme; [ "$status" -eq 0 ]
