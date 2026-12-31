@@ -83,8 +83,8 @@ byte for byte the same (`kinds/router/tests`).
 - One `set` that takes a VM's address away and gives it another is one change of a router's rules: the
   VM never has both, nor neither, and the connections through the old one end with it.
 - The host's table is all there is between the LAN and the lab, so its network is pmm's kind `open`
-  (libvirt adds no rules of its own): what comes in by the card is refused but for the block on its way to
-  the routers, and the lab goes out as the host. It is loaded before the network, at boot too, and works
+  (libvirt adds no rules of its own): what comes in by the card is refused, for the host's own address in the lab too (OpenBao, DNS),
+  but for the block on its way to the routers, and the lab goes out as the host. It is loaded before the network, at boot too, and works
   beside libvirt's `nat`, so an existing lab goes: declare `public_block` and `public_host`; `cim host apply
   <host>`; the network's kind to `open`, `pmm network install <network> -n`, then `-y` (its machines stop
   and start); `cim host test <host>`; `cim network apply <router>`. The other way round the lab is

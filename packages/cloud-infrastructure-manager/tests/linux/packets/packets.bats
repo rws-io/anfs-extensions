@@ -145,6 +145,13 @@ ACME='{"addresses": {"api": {"to": "10.43.2.11", "open": [
       p="${a#*:}"; expect nothing "$x" "${a%:*}" "$p"
     done
   done
+  # the site's host on its address in the lab: OpenBao, its ssh and DNS (rws-2ods)
+  for x in n c; do for p in 22 53 8200; do expect nothing "$x" 10.40.101.1 "$p"; done; expect nothing "$x" 10.40.101.1 53 udp; done
+  # without the rule they answer: what this is about
+  N h nft insert rule ip cim_public input iifname card accept
+  expect 172.31.1.50 n 10.40.101.1 8200
+  N h nft delete rule ip cim_public input handle "$(N h nft -a list chain ip cim_public input | sed -n 's/.*iifname "card" accept # handle //p')"
+  expect nothing n 10.40.101.1 8200
   # the site's host as before, on its own address; the lab's machines reach it, and each other
   expect 172.31.3.9 c 172.31.1.102 22
   expect 10.40.101.11 p 10.40.101.1 8200

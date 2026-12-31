@@ -4,6 +4,12 @@ table ip cim_public
 delete table ip cim_public
 table ip cim_public {
 	comment "cim {{ public_host_mark }}"
+	# This host's own address in the lab (OpenBao, DNS, telemetry listen there) is the lab's to reach, not
+	# the network's outside, whatever route a machine there has
+	chain input {
+		type filter hook input priority filter; policy accept;
+		iifname "{{ public_host_card }}" ip daddr { {{ lan_cidr }}{{ (', ' ~ storage_cidr) if storage_cidr | default('', true) else '' }} } counter drop
+	}
 	chain forward {
 		type filter hook forward priority filter; policy accept;
 		iifname "{{ public_host_bridge }}" oifname "{{ public_host_bridge }}" accept
