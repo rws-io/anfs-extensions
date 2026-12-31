@@ -10,7 +10,7 @@
 #
 # cut takes the next minor after the last release; a fix is cut with --version X.Y.Z. freeze commits version: here, not
 # pushed: push this source after it.
-version: 0.2.0
+version: 0.3.0
 parts:
   - name: provider
     repo: rws-io/terraform-provider-rws
