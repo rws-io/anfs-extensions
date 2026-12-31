@@ -56,6 +56,7 @@ cmd_network_address_release() {
   # closed on every member first: only then is it anybody's
   if [[ "$to" != - ]]; then
     cim_address_routers
+    cim_public_lock
     cim_address_py detach "$1" "$2"
     cim_address_write "$a goes to no VM any more, and stays $1's until they have"
   fi
@@ -68,13 +69,15 @@ cmd_network_address_set() {
   cim_site_lock
   [[ ! -t 0 ]] || cli_usage_err 'what the owner has is read from standard input, as JSON (cim help network address set)'
   cim_address_routers
+  cim_public_lock
   cim_address_py set "$1"
   cim_address_write "what $1 has is kept"
 }
 
 cmd_network_address_sync() {
+  # not the site's lock: it changes nothing cim keeps, and a router can lose its table while an apply of
+  # another entry runs. What it writes is in turn with the other writers (cim_public_lock)
   cim_address_ready
-  cim_site_lock
   cim_address_routers
   cim_address_write "the table is kept"
 }

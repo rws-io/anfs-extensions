@@ -10,6 +10,7 @@
     - ip -4 neigh show proxy
     - sysctl -n net.ipv4.ip_forward
     - systemctl is-enabled {{ public_host_table_unit | basename }} {{ public_host_path_unit | basename }}
+    - systemctl is-active {{ public_host_path_unit | basename }}
   register: public_host_found
   changed_when: false
   failed_when: false
@@ -47,6 +48,7 @@
          + ([] if public_block | public_host_addresses | difference(public_host_answers) | length == 0
             else ['not answered for on ' ~ public_host_card ~ ': ' ~ (public_block | public_host_addresses | difference(public_host_answers) | join(', '))])
          + ([] if public_host_found.results[5].stdout | trim == '1' else ['net.ipv4.ip_forward is off'])
-         + ([] if public_host_found.results[6].stdout_lines | default([]) == ['enabled', 'enabled'] else ['its units are not both enabled']) }}
+         + ([] if public_host_found.results[6].stdout_lines | default([]) == ['enabled', 'enabled'] else ['its units are not both enabled'])
+         + ([] if public_host_found.results[7].stdout | trim == 'active' else [public_host_path_unit | basename ~ ' does not run: nothing puts the way in back when the card has been down']) }}
   vars:
     public_host_answers: "{{ public_host_found.results[4].stdout_lines | select('search', ' dev ' ~ (public_host_card | regex_escape) ~ ' ') | map('split') | map('first') | list }}"

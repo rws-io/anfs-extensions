@@ -1,0 +1,20 @@
+# public_sync: the machine cim runs on (the backplane) gives the site's routers their public addresses
+# every minute (rws-xno2), whatever happened to them: a router that restarted has what its disk had, and
+# leaves the traffic to its peer until it has today's. A systemd timer runs `cim network address sync`
+# as the account cim runs as. Its own ssh-agent, in a runtime directory of its own, lives as long as the
+# run: it never holds up, nor ends, an agent of the person's.
+#
+# It reads the site's key from cim's key file: a key that only the person's password manager has
+# (ANFS_CIM_SSH_PRIVATE_KEY) is not there for a timer, and the run fails (77), which the check says.
+# A site that declares no public_block has no timer, and one left from before is taken away.
+#   tasks/main.yml     makes it so
+#   tasks/verify.yml   fails on what is not
+#
+# The backplane's plays run on this machine (ansible_connection: local), so cim's account, home and
+# the site's directory are the ones of this run
+public_sync_site: "{{ inventory_dir | dirname | basename }}"
+public_sync_dir: "{{ inventory_dir | dirname }}"
+public_sync_user: "{{ lookup('ansible.builtin.pipe', 'id -un') }}"
+public_sync_home: "{{ lookup('ansible.builtin.env', 'HOME') }}"
+public_sync_unit: "cim-public-sync-{{ public_sync_site }}"
+public_sync_units: /etc/systemd/system

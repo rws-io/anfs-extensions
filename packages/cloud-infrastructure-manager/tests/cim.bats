@@ -5234,7 +5234,7 @@ YML
 @test "nfs mounts: a play of their own after the agents, checked by verify; rpcbind masked before nfs-common" {
   local s="$CIM_LIB/ansible/playbooks/site.yml" v="$CIM_LIB/ansible/playbooks/host-verify.yml" r="$CIM_LIB/ansible/roles/nfs_mounts"
   [ "$(yq '.[] | select(.name == "NFS mounts") | [.hosts, .become, .roles[0], .tags[0]] | join(" ")' "$s")" = "debian:proxmox true nfs_mounts nfs_mounts" ]
-  [ "$(yq '[.[].name] | join(",")' "$s" | grep -o 'Telemetry agents,NFS mounts,The public block, on the host that passes it in,The checks')" = "Telemetry agents,NFS mounts,The public block, on the host that passes it in,The checks" ]
+  [ "$(yq '[.[].name] | join(",")' "$s" | grep -o 'Telemetry agents,NFS mounts,The public block, on the host that passes it in,The public addresses, to the routers every minute,The checks')" = "Telemetry agents,NFS mounts,The public block, on the host that passes it in,The public addresses, to the routers every minute,The checks" ]
   [ "$(yq '.[] | select(.name | test("NFS mounts")) | .tasks[0]["ansible.builtin.include_role"] | [.name, .tasks_from] | join(" ")' "$v")" = "nfs_mounts verify" ]
   yq '[.[0].block[].name] | join(",")' "$r/tasks/main.yml" | grep -q 'rpcbind masked (NFSv4 alone),.*,The NFS client (nfs-common)'
   [ "$(yq '.nfs_mounts_masked | join(" ")' "$r/defaults/main.yml")" = "rpcbind.service rpcbind.socket" ]
@@ -8045,7 +8045,7 @@ T
   run "$CIM" network apply router -y
   [ "$status" -eq 0 ] || { echo "$output"; false; }
   run grep -E '^(ssh|apply|plan.*target)' "$STUB_LOG"
-  [[ "${lines[*]}" == *'vyos2"] apply -input=false tfplan.step ssh 127.0.0.2 plan'*'vyos1"] apply -input=false tfplan.step ssh 127.0.0.1 '* ]] || { echo "${lines[*]}"; false; }
+  [[ "${lines[*]}" == *'vyos2"] apply -input=false tfplan.step ssh 127.0.0.2 ssh 127.0.0.2 plan'*'vyos1"] apply -input=false tfplan.step ssh 127.0.0.1 ssh 127.0.0.1 '* ]] || { echo "${lines[*]}"; false; }
 }
 
 @test "the router's plan says why its members are made anew when the public block is new, and not again; an upgrade that changes nothing is said too" {
@@ -8097,4 +8097,50 @@ del(.public_pools.static)|both of them
 .public_pools.static = "upper"|is not an IPv4 network
 del(.public_block)|public_host or public_pools without public_block
 T
+}
+
+@test "network address sync: a run that holds the site does not stop it, another writer makes it wait; the others are the site's one run" {
+  public_site; public_members
+  "$CIM" network address allocate demo web
+  mkdir -p "$(STATE_SG)/run.lock"; echo $$ > "$(STATE_SG)/run.lock/pid"
+  run "$CIM" network address set demo <<< '{"addresses": {}}'
+  [[ "$status" -eq 75 && "$output" == *"another cim run is changing sg"* ]] || { echo "$output"; false; }
+  run "$CIM" network address sync
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  (flock 9; exec sleep 60) 9> "$(STATE_SG)/public.lock" 3>&- &
+  local holder=$!
+  sleep 0.5
+  _CIM_PUBLIC_LOCK_WAIT=1 run "$CIM" network address sync
+  [[ "$status" -eq 75 && "$output" == *"giving the routers their public addresses still"* ]] || { echo "$output"; false; }
+  rm -r "$(STATE_SG)/run.lock"; cp "$(STATE_SG)/public.json" "$HOME/before"
+  _CIM_PUBLIC_LOCK_WAIT=1 run "$CIM" network address set demo <<< '{"addresses": {"web": {"to": "10.0.1.11"}}}'
+  [ "$status" -eq 75 ]
+  cmp "$(STATE_SG)/public.json" "$HOME/before"   # its 75 changed nothing
+  kill "$holder"; wait "$holder" 2>/dev/null || true
+  # its agent, which outlives it, does not keep the turn
+  run "$CIM" network address sync
+  [ "$status" -eq 0 ]
+  # -q, the timer's: nothing when all went well, the reason when not
+  run "$CIM" network address sync -q
+  [[ "$status" -eq 0 && -z "$output" ]] || { echo "$output"; false; }
+  STUB_MEMBER_RC="172.31.1.42=255" run "$CIM" network address sync -q
+  [[ "$status" -eq 1 && "$output" == *"does not answer on ssh"* && "$output" != *vyos1* ]] || { echo "$output"; false; }
+}
+
+@test "network test: the router that serves the public block is checked for its public path too; another site's router is not" {
+  public_site; public_members; ok_record cluster cluster
+  STUB_MEMBER_RC="172.31.1.41=3" run "$CIM" network test router
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"vyos1: its rules have no sets for public addresses"* && "$output" == *"vyos2: not given its public addresses since it started"* ]] || { echo "$output"; false; }
+  yq -i 'del(.public_block) | del(.public_host)' "$SITES/sg/inventory/group_vars/all.yml"
+  run "$CIM" network test router
+  [[ "$output" != *"public addresses"* ]] || { echo "$output"; false; }
+}
+
+@test "public_sync's timer runs what cim has: network address sync, as the account, 75 no failure" {
+  local r="$CIM_LIB/ansible/roles/public_sync"
+  grep -q '^ExecStart=.*/cim network address sync -q$' "$r/templates/service.j2"
+  grep -q '^SuccessExitStatus=75$' "$r/templates/service.j2"
+  grep -q '^OnUnitInactiveSec=60$' "$r/templates/timer.j2"
+  [ "$(yq '.[] | select(.name | test("to the routers every minute")) | [.hosts, .become] | join(" ")' "$CIM_LIB/ansible/playbooks/site.yml")" = "backplane true" ]
 }

@@ -4,7 +4,7 @@
 # right. The address plays are enroll's too: here they follow a change of target_ip.
 #
 # Plays so far: the declaration check, the backplane, address (PiKVMs, the TrueNAS), the Debian
-# hosts' resolvers, their telemetry agents, their NFS mounts, the public block, the checks.
+# hosts' resolvers, their telemetry agents, their NFS mounts, the public block, its timer, the checks.
 # To come, in this order: kvm, nas, baseline, proxmox (Debian -> Proxmox), cluster, storage, api
 # (backplane/docs/cim-hosts.md §4).
 
@@ -120,6 +120,18 @@
       ansible.builtin.include_role:
         name: public_host
       when: public_block | default('', true) != '' and public_host | default('', true) == inventory_hostname
+
+# On the machine cim runs on: the site's public addresses given to its routers every minute, so one that
+# restarted has today's. No public_block: no timer
+- name: The public addresses, to the routers every minute
+  hosts: backplane
+  become: true
+  gather_facts: false
+  tags: [public]
+  tasks:
+    - name: The timer
+      ansible.builtin.include_role:
+        name: public_sync
 
 # The hosts' checks: what makes a host online (cim host verify runs them alone)
 - name: The checks

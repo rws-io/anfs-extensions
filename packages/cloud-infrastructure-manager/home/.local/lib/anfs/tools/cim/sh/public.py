@@ -16,6 +16,11 @@ is open on it; and the table the site's router looks in, made from that. The sta
                               "from": [<network>...]}]}}}. An address of the owner's not named goes to
                               nobody; one that is not the owner's yet is refused (allocate it first)
   table                       the router's table, as nft reads it
+  compare < TEXT              what nft lists of a member's sets, against the table in $TABLE: 65 and what
+                              differs, a line a set
+  probes                      what to ask from outside: <address> silent, of one that is for no VM;
+                              <address> <VM> <port>, of one with a TCP port open to everybody
+  vip, block                  the routers' shared address; the block's addresses, a line each
 
 A refusal is 65 and a line on stderr. The state is changed whole (a new file in the old one's
 place) or not at all. Nothing a tenant wrote is ever a rule, or a word nft would look up: each
@@ -341,6 +346,46 @@ def table(req, state):
     return "\n".join(out + ["# cim: the end"])
 
 
+def elements(text):
+    """{set's name: its elements} of what `nft list` prints, or of the table's own add lines: an
+    address alone is written with or without its /32."""
+    out = {}
+    for name, body in re.findall(r"(?:map|set|nat|filter) (public_(?:in|out|pair|open|ping)) \{(.*?)\}(?=\s*(?:\}|\n|$))", text, re.S):
+        listed = re.search(r"elements = \{(.*)", body + "}", re.S)
+        if "elements" in body or "type " not in body:
+            body = listed[1] if listed else body
+            out.setdefault(name, set()).update(
+                " ".join(e.split()).replace("/32", "") for e in body.replace("}", "").split(",") if e.strip())
+        else:
+            out.setdefault(name, set())
+    return out
+
+
+def compare(want, has):
+    want, has, said = elements(want), elements(has), []
+    for name in ("public_in", "public_out", "public_pair", "public_open", "public_ping"):
+        w, h = want.get(name, set()), has.get(name)
+        if h is None:
+            said.append(f"{name} is not there")
+        elif w != h:
+            said.append(f"{name}: " + ", ".join([f"{e} is missing" for e in sorted(w - h)] + [f"{e} is not cim's" for e in sorted(h - w)]))
+    if said:
+        raise No("\n".join(said))
+
+
+def probes(req, state):
+    going = live(req, state)
+    for a in (str(a) for a in ipaddress.IPv4Network(req["block"])):
+        if a not in going:
+            yield f"{a} silent"
+            break
+    for a, e in going.items():
+        for r in e["open"]:
+            if r["protocol"] == "tcp" and "0.0.0.0/0" in r["from"]:
+                yield f"{a} {e['to']} {str(r['port']).split('-')[0]}"
+                return
+
+
 def rows(req, state):
     going = live(req, state)
     block = [str(a) for a in ipaddress.IPv4Network(req["block"])]
@@ -391,6 +436,16 @@ def main(argv):
         put(req, state, args[0], want)
         table(req, state)  # what cannot be made is refused before it is kept
         save(state)
+    elif cmd == "compare":
+        compare(os.environ["TABLE"], sys.stdin.read())
+    elif cmd == "probes":
+        for line in probes(req, state):
+            print(line)
+    elif cmd == "vip":
+        print(req["vip"])
+    elif cmd == "block":
+        for a in ipaddress.IPv4Network(req["block"]):
+            print(a)
     elif cmd == "table":
         print(table(req, state))
     else:

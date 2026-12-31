@@ -1,0 +1,11 @@
+# cim (the public_sync role): a minute after the last run ended, and soon after a start
+[Unit]
+Description=cim: {{ public_sync_site }}'s public addresses to its routers, every minute
+
+[Timer]
+OnBootSec=30
+OnUnitInactiveSec=60
+AccuracySec=5
+
+[Install]
+WantedBy=timers.target

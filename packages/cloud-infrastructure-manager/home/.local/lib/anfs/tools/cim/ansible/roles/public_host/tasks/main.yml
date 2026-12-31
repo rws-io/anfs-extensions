@@ -2,18 +2,20 @@
 - name: What is there
   ansible.builtin.include_tasks: look.yml
 
-- name: The table's directory
+- name: The table's directory, the script's
   ansible.builtin.file:
-    path: "{{ public_host_table_file | dirname }}"
+    path: "{{ item | dirname }}"
     state: directory
     mode: "0755"
+  loop: ["{{ public_host_table_file }}", "{{ public_host_path_script }}"]
 
 - name: The table, forwarding, the units
   ansible.builtin.template:
     src: "{{ item.src }}"
     dest: "{{ item.dest }}"
-    mode: "0644"
+    mode: "{{ item.mode | default('0644') }}"
   loop:
+    - {src: public-path.sh.j2, dest: "{{ public_host_path_script }}", mode: "0755"}
     - {src: public.nft.j2, dest: "{{ public_host_table_file }}"}
     - {src: cim-public.service.j2, dest: "{{ public_host_table_unit }}"}
     - {src: cim-public-path.service.j2, dest: "{{ public_host_path_unit }}"}
