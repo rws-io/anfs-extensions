@@ -259,10 +259,15 @@ import subprocess; print(subprocess.run([os.environ["HOME"] + "/.local/bin/ctm",
 ts[0].s.shutdown(socket.SHUT_WR); print(ts[0].over()); time.sleep(3)
 n = T(); print(n.first["result"])
 n = T.__new__(T); n.s = socket.socket(socket.AF_UNIX); n.s.connect(sys.argv[1]); n.f = n.s.makefile("rb")
-# they wait for each other
-for i in range(10, 16): n.line({"jsonrpc": "2.0", "id": i, "method": "ctm.tenant.plan", "params": {"tenant": "acme"}})
+# a call that goes on: it waits for an apply, which waits for go
+f, go = os.environ["ANFS_CTM_TENANTS_DIR"] + "/lab/acme/lab.yml", os.environ["HOME"] + "/go"
+s = open(f).read().replace("cores: 1", "cores: 2"); open(f, "w").write(s)
+a = subprocess.Popen([os.environ["HOME"] + "/.local/bin/ctm", "-q", "apply", "acme", "-y"], stdout=subprocess.DEVNULL, env={**os.environ, "FAKE_TOFU_WAIT": go})
+while not os.path.exists(go + ".on"): time.sleep(0.1)
+n.line({"jsonrpc": "2.0", "id": 10, "method": "ctm.tenant.plan", "params": {"tenant": "acme"}})
 n.line({"jsonrpc": "2.0", "id": 2, "method": "ctm.instance.terminal", "params": {"tenant": "acme", "name": "web1"}})
-print(next(d for d in map(json.loads, n.f) if d["id"] == 2)["error"]["code"])'
+print(next(d for d in map(json.loads, n.f) if d["id"] == 2)["error"]["code"])
+open(go, "w").close(); a.wait()'
   [ "$output" = "-32003"$'\n'"lab/acme"$'\n'0$'\n'"its caller closed it"$'\n'"{'open': True}"$'\n'-32600 ]
   until_ok nothing_left
 }
