@@ -5436,7 +5436,8 @@ nfs_mounts_play() {
 #!/usr/bin/env bash
 echo "\$*" >> "$T/systemctl-calls"
 case "\$1" in
-  is-enabled) shift; for u in "\$@"; do if grep -qx "\$u" "$T/masked" 2>/dev/null; then echo masked; else echo enabled; fi; done ;;
+  is-enabled) shift; for u in "\$@"; do if [ "\$u" = nfs-server.service ]; then if [ -f "$T/serves" ]; then echo enabled; else echo not-found; fi
+    elif grep -qx "\$u" "$T/masked" 2>/dev/null; then echo masked; else echo enabled; fi; done ;;
   mask) shift; for u in "\$@"; do [ "\$u" = --now ] || echo "\$u" >> "$T/masked"; done ;;
 esac
 SH
@@ -5509,6 +5510,28 @@ SH
   [ "$status" -ne 0 ]
   flat
   [[ "$FLAT" == *"$mp is not nfs4 10.41.0.20:/mnt/tank/snapshots (not mounted); $mp: the account cannot write there; rpcbind.service, rpcbind.socket are enabled, masked, not masked; port 111 is listened on: tcp LISTEN 0 4096 0.0.0.0:111 0.0.0.0:*"* ]]
+}
+
+@test "nfs mounts' role: a host that serves NFS itself keeps rpcbind, and verify says when it is masked" {
+  nfs_mounts_play
+  touch "$T/installed" "$T/serves"
+  printf 'tcp LISTEN 0 4096 0.0.0.0:111 0.0.0.0:*\n' > "$T/listen-111"
+  run "${PLAY[@]}" -e tf=main --check </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  flat
+  [[ "$FLAT" != *"-> masked"* ]]
+  run "${PLAY[@]}" -e tf=main </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [ ! -e "$T/masked" ] && [ -s "$T/mount-calls" ]
+  run "${PLAY[@]}" -e tf=verify </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  flat
+  [[ "$FLAT" == *"mounted (nfs4) and writable; rpcbind kept (the host serves NFS itself)"* ]] || { echo "$FLAT"; false; }
+  printf 'rpcbind.service\n' > "$T/masked"
+  run "${PLAY[@]}" -e tf=verify </dev/null
+  [ "$status" -ne 0 ]
+  flat
+  [[ "$FLAT" == *"the host serves NFS itself and rpcbind is masked"* ]] || { echo "$FLAT"; false; }
 }
 
 @test "nfs mounts' role: a share of a NAS not applied yet is passed over and said, by apply and verify; the host's others are not" {

@@ -2,12 +2,16 @@
 # (services.yml's truenas entries) or a server:/export. NFSv4 alone: rpcbind masked before
 # nfs-common comes (it pulls rpcbind in, which would listen on 0.0.0.0:111), each mount an fstab
 # line (_netdev, nofail, x-systemd.automount: a NAS that is down never holds up a boot), mounted
-# now, and written to by the account cim reaches the host as. tasks/verify.yml checks them.
+# now, and written to by the account cim reaches the host as. A host that serves NFS itself keeps
+# rpcbind (tasks/serves.yml). tasks/verify.yml checks them.
 - name: The NFS mounts
   when: nfs_mounts | default({}, true) | length > 0
   block:
     - name: Resolve them
       ansible.builtin.include_tasks: resolve.yml
+
+    - name: Is it an NFS server itself
+      ansible.builtin.include_tasks: serves.yml
 
     - name: rpcbind's units
       ansible.builtin.command:
@@ -22,6 +26,7 @@
       ansible.builtin.command:
         argv: "{{ ['systemctl', 'mask', '--now'] + nfs_mounts_masked }}"
       when:
+        - not nfs_mounts_serves
         - nfs_mounts_rpcbind_state != ['masked'] * (nfs_mounts_masked | length)
         - not ansible_check_mode
 
@@ -30,6 +35,7 @@
         msg: "{{ inventory_hostname }}: {{ nfs_mounts_masked | join(', ') }}: {{ nfs_mounts_rpcbind_state | join(', ') }} -> masked"
       changed_when: true
       when:
+        - not nfs_mounts_serves
         - nfs_mounts_rpcbind_state != ['masked'] * (nfs_mounts_masked | length)
         - ansible_check_mode
 

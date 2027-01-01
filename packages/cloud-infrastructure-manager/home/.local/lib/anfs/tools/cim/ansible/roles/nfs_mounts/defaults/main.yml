@@ -10,6 +10,7 @@ cim_nfs_shares: {}
 nfs_mounts_fstype: nfs4
 nfs_mounts_opts: _netdev,nofail,x-systemd.automount
 nfs_mounts_fstab: /etc/fstab
-# NFSv4 needs no portmapper: rpcbind (which nfs-common pulls in, listening on 0.0.0.0:111) masked
+# NFSv4 needs no portmapper: rpcbind (which nfs-common pulls in, listening on 0.0.0.0:111) masked,
+# but on a host that serves NFS itself: its server needs it to start
 nfs_mounts_masked: [rpcbind.service, rpcbind.socket]
 nfs_mounts_packages: [nfs-common]

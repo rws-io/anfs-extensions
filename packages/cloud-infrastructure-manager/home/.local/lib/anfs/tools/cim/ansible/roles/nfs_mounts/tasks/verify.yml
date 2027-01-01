@@ -1,10 +1,14 @@
 # nfs_mounts' checks, read-only: each mount the share, the host's account writing there, rpcbind
-# masked and nothing listening on port 111 (NFSv4 alone)
+# masked and nothing listening on port 111 (NFSv4 alone); on a host that serves NFS itself, rpcbind
+# not masked instead (tasks/serves.yml)
 - name: The NFS mounts
   when: nfs_mounts | default({}, true) | length > 0
   block:
     - name: Resolve them
       ansible.builtin.include_tasks: resolve.yml
+
+    - name: Is it an NFS server itself
+      ansible.builtin.include_tasks: serves.yml
 
     - name: Nothing found wrong yet
       ansible.builtin.set_fact:
@@ -31,21 +35,24 @@
       failed_when: false
       check_mode: false
 
-    - name: Each share mounted and writable; rpcbind masked, nothing on port 111
+    - name: Each share mounted and writable; rpcbind masked, nothing on port 111 (a server of NFS keeps it)
       ansible.builtin.assert:
         that:
           - nfs_mounts_v_bad | length == 0
-          - nfs_mounts_rpcbind.stdout_lines | default([]) == ['masked'] * (nfs_mounts_masked | length)
-          - nfs_mounts_111.rc == 0 and nfs_mounts_111.stdout | trim | length == 0
+          - nfs_mounts_v_rpcbind | length == 0
         fail_msg: >-
-          {{ inventory_hostname }}: {{ (nfs_mounts_v_bad
-          + ([] if nfs_mounts_rpcbind.stdout_lines | default([]) == ['masked'] * (nfs_mounts_masked | length)
-              else [nfs_mounts_masked | join(', ') ~ ' are ' ~ (nfs_mounts_rpcbind.stdout_lines | default(['?']) | join(', ')) ~ ', not masked'])
-          + ([] if nfs_mounts_111.rc == 0 and nfs_mounts_111.stdout | trim | length == 0
-              else ['port 111 is listened on: ' ~ ((nfs_mounts_111.stdout_lines | default([]) | map('regex_replace', '\s+', ' ') | join('; ')) or nfs_mounts_111.stderr | default('ss failed'))]))
-          | join('; ') }} (cim host apply {{ inventory_hostname }})
+          {{ inventory_hostname }}: {{ (nfs_mounts_v_bad + nfs_mounts_v_rpcbind) | join('; ') }} (cim host apply {{ inventory_hostname }})
         success_msg: >-
           {{ inventory_hostname }}: {{ (nfs_mounts_list | map(attribute='path') | join(', ') ~ ' mounted (nfs4) and writable') if nfs_mounts_list else 'no mount to check yet' }};
-          rpcbind masked, nothing on port 111
+          {{ 'rpcbind kept (the host serves NFS itself)' if nfs_mounts_serves else 'rpcbind masked, nothing on port 111' }}
   vars:
     nfs_mounts_v_bad: "{{ nfs_mounts_v_problems | default([]) }}"
+    nfs_mounts_v_states: "{{ nfs_mounts_rpcbind.stdout_lines | default([]) }}"
+    nfs_mounts_v_rpcbind: >-
+      {{ (['the host serves NFS itself and rpcbind is masked: its NFS server does not start again (systemctl unmask '
+           ~ nfs_mounts_masked | join(' ') ~ ')'] if 'masked' in nfs_mounts_v_states else [])
+         if nfs_mounts_serves else
+         (([] if nfs_mounts_v_states == ['masked'] * (nfs_mounts_masked | length)
+             else [nfs_mounts_masked | join(', ') ~ ' are ' ~ (nfs_mounts_v_states | join(', ')) ~ ', not masked'])
+          + ([] if nfs_mounts_111.rc == 0 and nfs_mounts_111.stdout | trim | length == 0
+             else ['port 111 is listened on: ' ~ ((nfs_mounts_111.stdout_lines | default([]) | map('regex_replace', '\s+', ' ') | join('; ')) or nfs_mounts_111.stderr | default('ss failed'))])) }}

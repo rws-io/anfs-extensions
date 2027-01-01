@@ -160,7 +160,8 @@ truenas entry (`nfs_mounts: {/mnt/nas/snapshots: nas/snapshots}`; or `<server>:/
 resolves the share (`sh/mounts.sh`: the entry's `storage_address`, `/mnt/<pool>/<share>`; every
 play gets them as `cim_nfs_shares`, `-e @<state>/nfs-shares.json`, and a host's fingerprint has
 its own). The hosts layer (roles/nfs_mounts) masks `rpcbind.service` and `rpcbind.socket` first
-(NFSv4 needs no portmapper; nfs-common pulls rpcbind in, which listens on 0.0.0.0:111), installs
+(NFSv4 needs no portmapper; nfs-common pulls rpcbind in, which listens on 0.0.0.0:111; a host whose
+own `nfs-server.service` is enabled keeps it: that server does not start without it), installs
 nfs-common, writes an fstab line each (`nfs4`, `_netdev,nofail,x-systemd.automount`), mounts it
 and writes a file there as the host's account. `cim host test`: each mounted (nfs4, its
 source) and writable, rpcbind masked, nothing listening on 111. The share is the services layer's
