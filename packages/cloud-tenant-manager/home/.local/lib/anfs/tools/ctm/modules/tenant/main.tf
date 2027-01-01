@@ -150,8 +150,9 @@ resource "proxmox_virtual_environment_vm" "instance" {
     replace_triggered_by = [terraform_data.image[each.key]]
     # Where it runs is HA's to say after a failover; which file its image was, its past. Its keys were
     # put in at its first boot: others on the drive would cut its power, and take none out inside. The
-    # upgrade was its first boot's too: one made before it was off is left as it is
-    ignore_changes = [node_name, disk[0].import_from, initialization[0].user_account[0].keys, initialization[0].upgrade]
+    # upgrade was its first boot's too: one made before it was off is left as it is. So are its resolvers:
+    # a site that gives others would have the power of every instance cut, for a file that is its owner's by now
+    ignore_changes = [node_name, disk[0].import_from, initialization[0].user_account[0].keys, initialization[0].upgrade, initialization[0].dns]
   }
 
   depends_on = [proxmox_sdn_applier.this]

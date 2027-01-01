@@ -114,6 +114,38 @@ run "tenant" {
   }
 }
 
+# The same tenant at a site that gives other resolvers by now: one instance that was there, one that is new
+run "resolvers_changed" {
+  command = apply
+  variables {
+    tenant = {
+      ref      = "lab/acme", tenant = "acme", site = "lab", pool = "ctm/acme", zone = "tenants", vnet = "t430011", vni = 430011
+      cidr     = "10.43.1.0/24", gateway = "10.43.1.1", dns = ["10.43.1.1"], cpu = "x86-64-v2-AES", datastore = "local-zfs"
+      ssh_keys = ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEXAMPLE op"]
+      instances = {
+        web1 = {
+          vm_id   = 4300101, vm_name = "web1.acme", node = "pve2", cores = 1, memory = 512, disk = 10
+          image   = "nas-images:import/debian-13-20261217.qcow2", image_name = "debian-13"
+          address = "10.43.1.11/24", mac = "02:00:00:00:00:01"
+        }
+        web5 = {
+          vm_id   = 4300105, vm_name = "web5.acme", node = "pve1", cores = 1, memory = 512, disk = 10
+          image   = "nas-images:import/debian-13-20261217.qcow2", image_name = "debian-13"
+          address = "10.43.1.15/24", mac = "02:00:00:00:00:05"
+        }
+      }
+    }
+  }
+  assert {
+    condition     = proxmox_virtual_environment_vm.instance["web1"].initialization[0].dns[0].servers == tolist(["1.1.1.1"])
+    error_message = "other resolvers are not put on an instance there is: it would be power cycled"
+  }
+  assert {
+    condition     = proxmox_virtual_environment_vm.instance["web5"].initialization[0].dns[0].servers == tolist(["10.43.1.1"])
+    error_message = "a new one has them"
+  }
+}
+
 run "vnet_too_long" {
   command = plan
   variables {
