@@ -92,6 +92,14 @@ variable "entry" {
       })), [])
     }), {})
 
+    # The way in to the tenants' storage (the truenas kind's buckets): one address of the site's public
+    # block, https alone, sent on to the NAS. It is the site's, so cim network address gives it to nobody
+    storage = optional(object({
+      address = string                 # of public_block (its static pool)
+      to      = string                 # the NAS's address on the LAN
+      port    = optional(number, 8443) # the buckets' port there; never its admin API's or its page's
+    }))
+
     # The guests' side: one leg per network behind the router (a VXLAN vnet, a bridge), leg1
     # onward. Today written here; `cim network leg` (anfs-vkl9) will add to this same list.
     legs = optional(list(object({

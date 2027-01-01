@@ -8625,6 +8625,30 @@ T
   [[ "$status" -eq 65 && "$output" == *"all 8 of 172.31.9.160/29 are given out"* ]]
 }
 
+@test "the router's storage: an address of the static pool, the site's own: given to nobody, listed, refused when it is another's" {
+  public_site; local net="$SITES/sg/network.yml"
+  yq -i '.public_pools = {"dynamic": "172.31.9.160/30", "static": "172.31.9.164/30"}' "$SITES/sg/inventory/group_vars/all.yml"
+  yq -i '.router.storage = {"address": "172.31.9.164", "to": "10.0.1.20"}' "$net"
+  run "$CIM" site validate sg
+  [[ "$output" == *$'sg\tpublic_block\tok\t172.31.9.160/29'* ]] || { echo "$output"; false; }
+  run "$CIM" network address allocate demo web
+  [[ "$status" -eq 0 && "$output" == *172.31.9.165*allocated* ]] || { echo "$output"; false; }
+  run "$CIM" network address allocate demo more --address 172.31.9.164
+  [ "$status" -eq 65 ]
+  run "$CIM" network address list
+  [[ "$output" == *$'172.31.9.164\tsite\tstatic'* && "$(grep -c free <<< "$output")" -eq 6 ]] || { echo "$output"; false; }
+  local edit want
+  while IFS='|' read -r edit want; do
+    yq -i ".router.storage.address = \"$edit\"" "$net"
+    run "$CIM" site validate sg
+    [[ "$status" -eq 1 && "$output" == *"$want"* ]] || { echo "$edit: $output"; false; }
+  done <<'T'
+172.31.9.160|is not in the static pool (172.31.9.164/30)
+172.31.9.165|172.31.9.165 is demo's web
+here|is not an IPv4 address
+T
+}
+
 @test "network address set: refused before anything is kept or sent; 75 before the router is made; then the whole table to each member" {
   local want json state
   public_site; state="$(STATE_SG)/public.json"

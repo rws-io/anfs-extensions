@@ -553,7 +553,7 @@ Its VMs and their disks, its settings in the cluster. You confirm by typing the 
 cli_group "network address" "The site's public addresses: whose, for which VM, what is open" --default list
 cli_cmd "network address list" "The public block's addresses, and what each is for
 
-For a site that declares public_block. STATUS free, held (its owner's, for no VM: closed), attached
+For a site that declares public_block. STATUS free, site (the tenants' storage: the router's storage:), held (its owner's, for no VM: closed), attached
 (translated to the VM at TO, both ways) or closed (its VM's address is in no leg of its owner's, or
 the block has changed). KIND, dynamic or static, where the site splits its block. OPEN, what is let in: <protocol>/<port><-<networks>. As cim keeps them:
 sync gives them to the routers. Writes nothing." --alias ls \

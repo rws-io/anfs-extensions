@@ -15,7 +15,7 @@ setup_file() {
   # who listens: the VMs, the site's host (ssh, OpenBao, DNS), a node (Proxmox), the NAS, the client
   local x
   for x in a1 a2 b1; do N "$x" python3 "$WIRE" serve 22 443 7000 8050 8080 8100 9000 3>&- & done
-  N h python3 "$WIRE" serve 22 53 8200 3>&- & N p python3 "$WIRE" serve 22 8006 3>&- & N s python3 "$WIRE" serve 443 2049 3>&- &
+  N h python3 "$WIRE" serve 22 53 8200 3>&- & N p python3 "$WIRE" serve 22 8006 3>&- & N s python3 "$WIRE" serve 443 2049 8443 8444 3>&- &
   N c python3 "$WIRE" serve 7000 3>&- &
   router_render
 }
@@ -280,6 +280,23 @@ ACME='{"addresses": {"api": {"to": "10.43.2.11", "open": [
   N a1 nft delete table ip docker
 }
 
+@test "the tenants' storage: https from outside, from the site and from each tenant, asked by the routers; no other port of its address, nothing else of the NAS" {
+  local who x
+  for who in c n h a1 b1; do expect 10.40.101.40 "$who" 172.31.1.167 443; done
+  for who in c n a1 b1; do
+    for x in 22 2049 8443 8444; do expect nothing "$who" 172.31.1.167 "$x"; done
+    for x in 443 2049 8443 8444; do expect nothing "$who" 10.40.101.20 "$x"; done
+    ! pings "$who" 172.31.1.167
+  done
+  # a VM with a public address of its own is not seen by it there
+  expect 10.40.101.40 a1 172.31.1.167 443
+  # nobody's to have
+  run cim network address allocate demo mine --address 172.31.1.167
+  [[ "$status" -ne 0 && "$output" == *"not in the site's"* ]] || { echo "$output"; false; }
+  run cim network address list
+  [[ "$output" == *$'172.31.1.167\tsite\tstatic'* ]] || { echo "$output"; false; }
+}
+
 @test "a VM that forges the other router's announcements moves nothing" {
   N a1 python3 "$WIRE" vrrp 10.43.1.2 10.40.101.42 40
   [ "$(holder)" = r1 ]
@@ -384,6 +401,7 @@ ACME='{"addresses": {"api": {"to": "10.43.2.11", "open": [
   sleep 2
   router_down r1
   wait_holder r2
+  expect 10.40.101.40 c 172.31.1.167 443   # the storage too
   sleep 13
   [[ "$(cat "$W/f1")" == alive* ]] || { cat "$W/f1"; false; }
   # while it is away a port is closed: the one that is there has it, and the command says who has not

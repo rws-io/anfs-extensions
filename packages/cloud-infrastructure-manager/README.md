@@ -93,6 +93,11 @@ the block inside `ip_blocks.exposed`. A site that declares neither has nothing o
   (`cim-public-path.service` watches the interfaces). With both restarted the first serves from its disk.
 - `public_pools: {dynamic: 172.31.1.160/30, static: 172.31.1.164/30}` splits the block in two, all of it:
   `allocate` gives a static one, `--pool dynamic` the other. The routers know nothing of it.
+- **The tenants' storage** (the truenas kind's `buckets:`) has one address of the block, of its static pool:
+  `storage: {address: 172.31.1.167, to: 10.40.0.20}` in the router's entry. The routers send its port 443 to the
+  NAS's 8443, from outside and from every tenant, and nothing else of it is answered: not the NAS's page, not the
+  admin API. The NAS sees the routers' shared address as the caller. cim gives that address to nobody, and `list` has it
+  as `site`. Like a leg it is in the members' files, so each is made anew for it, the backup first.
 - One `set` that takes a VM's address away and gives it another is one change of a router's rules: the
   VM never has both, nor neither, and the connections through the old one end with it.
 - The host's table is all there is between the LAN and the lab, so its network is pmm's kind `open`

@@ -101,3 +101,35 @@ run "public_block_with_an_exposed_address" {
   }
   expect_failures = [terraform_data.guards]
 }
+
+# The tenants' storage: one port of one address, asked of the NAS by the shared address
+run "storage" {
+  command = plan
+  variables {
+    site  = merge(run.base.site, { public = { cidr = "172.31.9.160/29", host = "node3" } })
+    entry = merge(run.base.entry, { storage = { address = "172.31.9.164", to = cidrhost(run.base.site.lan.cidr, 20) } })
+  }
+  assert {
+    condition = alltrue([for w in ["ip daddr 172.31.9.164 tcp dport 443 dnat to ${cidrhost(run.base.site.lan.cidr, 20)}:8443", "ct original ip daddr 172.31.9.164 snat to ",
+    "ct status dnat ct original ip daddr 172.31.9.164 ct original protocol tcp ct original proto-dst 443 accept"] : strcontains(output.files.router1["/etc/nftables.conf"], w)])
+    error_message = "https alone, to the one port, by the shared address"
+  }
+}
+
+run "storage_outside_the_block" {
+  command = plan
+  variables {
+    site  = merge(run.base.site, { public = { cidr = "172.31.9.160/29", host = "node3" } })
+    entry = merge(run.base.entry, { storage = { address = "172.31.9.170", to = cidrhost(run.base.site.lan.cidr, 20) } })
+  }
+  expect_failures = [terraform_data.guards]
+}
+
+run "storage_without_a_block" {
+  command = plan
+  variables {
+    site  = run.base.site
+    entry = merge(run.base.entry, { storage = { address = "172.31.9.164", to = cidrhost(run.base.site.lan.cidr, 20) } })
+  }
+  expect_failures = [terraform_data.guards]
+}

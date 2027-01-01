@@ -87,11 +87,12 @@ def check_pools(req, block):
 
 
 def derive(req):
-    """The routers' shared address, and each leg's network and the addresses in it that are the
+    """The site's own address (its storage's), the routers' shared address, and each leg's network and the addresses in it that are the
     routers' own, as the router kind makes them (kinds/router/main.tf)."""
     lan, routing = ipaddress.IPv4Network(req["lan"], strict=False), req.get("routing")
     req["vip"] = str(lan.network_address + routing[0]) if routing else ""
     entry, req["legs"] = req.get("entry") or {}, {}
+    req["storage_at"] = (entry.get("storage") or {}).get("address", "")
     members = [int(m[1]) for m in (re.search(r"([0-9]+)$", n) for n in entry.get("members") or {}) if m]
     for g in entry.get("legs") or []:
         first = ipaddress.IPv4Network(g["cidr"], strict=False).network_address
@@ -126,6 +127,14 @@ def check(req):
                      + (f" (.{first} to .{last})" if req["exposed"] else ", which the site has not"))
     if len(req["routers"]) > 1:
         raise No(f"public_block: one router serves it, and network.yml has {len(req['routers'])} of kind router ({', '.join(req['routers'])})")
+    at = ((req.get("entry") or {}).get("storage") or {}).get("address")
+    if at:
+        if address(at, "the router's storage: address") not in network(req["pools"]["static"], "public_pools") if req["pools"] else \
+                address(at, "the router's storage: address") not in block:
+            raise No(f"the router's storage: {at} is not in " + (f"the static pool ({req['pools']['static']})" if req["pools"] else f"public_block ({block})"))
+        e = load()["addresses"].get(at)
+        if e:
+            raise No(f"the router's storage: {at} is {e['owner']}'s {e['name']}: another, or that one released first")
     if not req["routing"]:
         raise No("public_block: the site has no routing block (ip_blocks.routing): the routers' shared address is its first")
 
@@ -190,7 +199,7 @@ def allocate(req, state, owner, name, want="", pool=""):
         raise No(f"--pool: {pool} is not dynamic or static")
     # an address asked for by name is one to keep: static, unless said
     pool = pool or ("static" if split and not want else "")
-    block = [str(a) for a in (split[pool] if pool else ipaddress.IPv4Network(req["block"]))]
+    block = [str(a) for a in (split[pool] if pool else ipaddress.IPv4Network(req["block"])) if str(a) != req["storage_at"]]
     has = find(state, owner, name)
     if has is not None:
         if want and want != has:
@@ -376,7 +385,7 @@ def compare(want, has):
 def probes(req, state):
     going = live(req, state)
     for a in (str(a) for a in ipaddress.IPv4Network(req["block"])):
-        if a not in going:
+        if a not in going and a != req["storage_at"]:
             yield f"{a} silent"
             break
     for a, e in going.items():
@@ -393,6 +402,9 @@ def rows(req, state):
     in_pool = lambda a: next((n for n, p in split.items() if ipaddress.IPv4Address(a) in p), "")
     for a in block + sorted(set(state["addresses"]) - set(block)):
         e = state["addresses"].get(a)
+        if a == req["storage_at"]:
+            yield a, "site", in_pool(a), "", "storage", (req["entry"]["storage"].get("to") or ""), "tcp/443<-0.0.0.0/0"
+            continue
         if e is None:
             yield a, "free", in_pool(a), "", "", "", ""
             continue

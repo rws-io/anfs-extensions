@@ -118,6 +118,7 @@ locals {
     vip       = local.vip
     public    = local.public == null ? "" : local.public
     dnat      = local.s.nat.destination
+    storage   = local.s.storage
     peers     = local.pair ? [local.addr[local.peer[n][0]]] : []
     telemetry = local.telemetry
     dnsmasq   = local.s.dnsmasq
@@ -298,6 +299,11 @@ resource "terraform_data" "guards" {
     precondition {
       condition     = local.public == null ? true : alltrue([for a in local.exposed : !cidrcontains(local.public, a)])
       error_message = "nat.destination: an address of the public block, whose addresses cim network address gives out."
+    }
+    precondition {
+      condition = local.s.storage == null ? true : local.public != null && try(
+        cidrcontains(local.public, local.s.storage.address) && cidrcontains(local.lan.cidr, local.s.storage.to), false)
+      error_message = "storage: {address: one of public_block, to: the NAS's address on the LAN}."
     }
     precondition {
       condition     = length(local.keys) > 0

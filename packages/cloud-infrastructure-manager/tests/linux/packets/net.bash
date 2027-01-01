@@ -234,6 +234,7 @@ router:
   kind: router
   image: {file_id: "local:import/r.qcow2"}
   members: {router1: {node: p}, router2: {node: q}}
+  storage: {address: 172.31.1.167, to: 10.40.101.20}
   legs:
     - {name: demo, bridge: t430011, cidr: 10.43.1.0/24, vip: 1, first: 2}
     - {name: acme, bridge: t430012, cidr: 10.43.2.0/24, vip: 1, first: 2, mtu: 1400}

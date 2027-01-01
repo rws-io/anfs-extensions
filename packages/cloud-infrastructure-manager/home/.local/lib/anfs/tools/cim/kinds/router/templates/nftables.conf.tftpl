@@ -110,6 +110,11 @@ table inet filter {
 %{ for g in guests ~}
     iifname "${g.interface}" ip saddr != { ${join(", ", g.sources)} } drop
 %{ endfor ~}
+%{ if storage != null ~}
+    # the tenants' storage: https to the one port of the NAS, from anyone who reaches the address; what
+    # else is asked of it is dropped below, as of an address that is nobody's
+    ct status dnat ct original ip daddr ${storage.address} ct original protocol tcp ct original proto-dst 443 accept
+%{ endif ~}
 %{ if public != "" ~}
     ct original ip daddr @public ct original ip daddr . ct reply ip saddr != @public_pair counter drop
     ct reply ip daddr @public ct reply ip daddr . ct original ip saddr != @public_pair counter drop
@@ -163,6 +168,9 @@ table ip nat {
 %{ for d in dnat ~}
     iifname "lan" ip daddr ${d.address}%{ if d.port != null } ${d.protocol} dport ${d.port}%{ else }%{ if d.to_port != null } meta l4proto ${d.protocol}%{ endif }%{ endif } dnat to ${d.to}%{ if d.to_port != null }:${d.to_port}%{ endif }
 %{ endfor ~}
+%{ if storage != null ~}
+    ip daddr ${storage.address} tcp dport 443 dnat to ${storage.to}:${storage.port}
+%{ endif ~}
 %{ if public != "" ~}
     dnat to ip daddr map @public_in
 %{ endif ~}
@@ -170,6 +178,10 @@ table ip nat {
 
   chain postrouting {
     type nat hook postrouting priority srcnat; policy accept;
+%{ if storage != null ~}
+    # the NAS answers by its own gateway, which knows nothing of this: so it is asked by the routers
+    ct original ip daddr ${storage.address} snat to ${vip}
+%{ endif ~}
 %{ if public != "" ~}
     oifname "lan" snat to ip saddr map @public_out
 %{ endif ~}
