@@ -4956,6 +4956,11 @@ YML
   run "$CIM" service apply dns nas -y
   [ "$status" -eq 75 ]
   [[ "$output" == *"services is not applied:"* ]]
+  # a certificate needs no host of the site's
+  yq -i '.certificate = {"kind": "certificate", "names": ["a.example.com"]}' "$SITES/sg/services.yml"
+  rm -f "$(STATE_SG)/entries/hosts/"*.state "$HOME/ansible-run"
+  run "$CIM" service apply certificate -y
+  grep -q 'kinds/certificate/playbook.yml' "$HOME/ansible-run" || { echo "$output"; false; }
 }
 
 @test "a plan compares a pcm resource with what the last apply kept: entry_state is the state's directory, entry_dir a plan's cache" {
@@ -7307,6 +7312,158 @@ print(f & 15, an, ".".join(map(str, m[-4:])) if an and t == 1 else "")' "$p" "$1
   [ "$status" -ne 0 ]
   flat
   [[ "$FLAT" == *"pcm's dnsmasq is 0.2.0, and cim needs 0.3.0 or later"* ]]
+}
+
+# The certificate kind's playbook, run by Ansible for real: a fake podman that is lego (a certificate of its own
+# making, CERT_DAYS of 90 days left, unless it has one for the same names), a fake systemctl. ENTRY the run
+# directory, SEC the entry's secrets, PLAY the command line
+certificate_play() {
+  local venv ans="$CIM_LIB/ansible" b="$HOME/.local/bin"
+  test_venv
+  venv="$REPLY"
+  [[ -x "$venv/bin/ansible-playbook" ]] || skip "no cim venv at $venv (cim setup, or CIM_TEST_VENV)"
+  FAKE="$BATS_TEST_TMPDIR/fake" ENTRY="$BATS_TEST_TMPDIR/entry" SEC="$BATS_TEST_TMPDIR/secrets"
+  mkdir -p "$FAKE" "$ENTRY" "$b" "$BATS_TEST_TMPDIR/linger" "$BATS_TEST_TMPDIR/site/inventory"
+  mkdir -p -m 700 "$SEC"
+  touch "$BATS_TEST_TMPDIR/linger/$(id -un)"
+  cat > "$b/podman" <<SH
+#!/usr/bin/env bash
+echo "\$*" >> "$FAKE/podman-calls"
+[ ! -e "$FAKE/lego-down" ] || { echo "lego: no" >&2; exit 1; }
+names=()
+while (( \$# )); do
+  case "\$1" in *:/data) d="\${1%:/data}" ;; --domains) names+=("\$2"); shift ;; esac
+  shift
+done
+mkdir -p "\$d/certificates"; cd "\$d/certificates"
+[ "\$(cat names 2>/dev/null)" != "\${names[*]}" ] || [ -e "$FAKE/due" ] || exit 0
+echo "\${names[*]}" > names
+san="\$(printf 'DNS:%s,' "\${names[@]}")"
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=x -addext "subjectAltName=\${san%,}" \\
+  -not_before "\$(date -u -d "-\$(( 90 - \$(cat "$FAKE/days") )) days" +%Y%m%d%H%M%SZ)" -not_after "\$(date -u -d "+\$(cat "$FAKE/days") days 1 hour" +%Y%m%d%H%M%SZ)" \\
+  -keyout k -out c 2>/dev/null && cat c k > certificate.pem
+SH
+  cat > "$b/systemctl" <<SH
+#!/usr/bin/env bash
+echo "\$*" >> "$FAKE/systemctl-calls"
+case "\$2" in
+  is-active) [ -f "$FAKE/timer" ] && echo active || { echo inactive; exit 3; } ;;
+  show) cat "$FAKE/result" 2>/dev/null || echo success ;;
+  restart) touch "$FAKE/timer" ;;
+esac
+SH
+  chmod +x "$b/podman" "$b/systemctl"
+  echo 90 > "$FAKE/days"
+  printf 'all: {hosts: {}}\n' > "$BATS_TEST_TMPDIR/site/inventory/hosts.yml"
+  echo '{"name": "sg"}' > "$ENTRY/site.json"
+  cert_entry '["storage.sin.example.com", "*.storage.sin.example.com"]' letsencrypt-staging
+  export ANSIBLE_CONFIG="$ans/ansible.cfg" ANSIBLE_ROLES_PATH="$ans/roles" ANSIBLE_COLLECTIONS_PATH="$TEST_COLLECTIONS" PYTHONDONTWRITEBYTECODE=1 PYTHONWARNINGS=ignore
+  PLAY=("$venv/bin/ansible-playbook" -i "$BATS_TEST_TMPDIR/site/inventory/hosts.yml" "$CIM_LIB/kinds/certificate/playbook.yml"
+    -e "entry_dir=$ENTRY" -e "secrets_dir=$SEC" -e "cluster_file=$BATS_TEST_TMPDIR/site/cluster.yml" -e "cert_linger_dir=$BATS_TEST_TMPDIR/linger" -e "ansible_python_interpreter=$venv/bin/python")
+}
+cert_entry() { printf '{"name": "certificate", "kind": "certificate", "names": %s, "acme": "%s", "for": ["nas"]}\n' "$1" "$2" > "$ENTRY/entry.json"; }
+cert_plan() { run "${PLAY[@]}" --check </dev/null; [ "$status" -eq 0 ] || { echo "$output"; false; }; PLANNED="$(yq -p=json -r '.lines[] | .[0] + " " + .[1]' "$ENTRY/plan.json" | paste -sd'|' -)"; }
+
+@test "the certificate kind: refused without a token of its own; plan, apply, the timer, verify; other names, another CA, one not renewed and a failed run are said; an apply hands nothing over" {
+  certificate_play
+  local unit="$HOME/.config/systemd/user/cim-certificate-sg-certificate" one
+  run "${PLAY[@]}" --check </dev/null
+  [ "$status" -ne 0 ]
+  flat
+  [[ "$FLAT" == *"cloudflare-token is not there, or is empty"* ]] || { echo "$FLAT"; false; }
+  echo s3cret-token > "$SEC/cloudflare-token"; chmod 644 "$SEC/cloudflare-token"
+  run "${PLAY[@]}" </dev/null
+  [ "$status" -ne 0 ]
+  flat
+  [[ "$FLAT" == *"is 0644, and must be 0600"* ]] && [ ! -e "$FAKE/podman-calls" ]
+  chmod 600 "$SEC/cloudflare-token"
+  cert_plan
+  [ "$PLANNED" = "~ cim-certificate-sg-certificate.timer: once a day, renewed when due, then applied: nas|+ a certificate for storage.sin.example.com, *.storage.sin.example.com from letsencrypt-staging (there is none)" ] || { echo "$PLANNED"; false; }
+  [ "$(yq -p=json -r '.notes[0]' "$ENTRY/plan.json")" = "from letsencrypt-staging: a trial, which no client trusts" ]
+  [ ! -e "$FAKE/podman-calls" ] && [ ! -e "$unit.timer" ]
+  run "${PLAY[@]}" </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [ "$(file_mode "$SEC/certificate.pem")" = 600 ] && grep -q 'PRIVATE KEY' "$SEC/certificate.pem"
+  # the token is in no argument, unit or output
+  ! grep -rq s3cret-token "$FAKE" "$HOME/.config" && [[ "$output" != *s3cret-token* ]]
+  grep -qF -- '--hand "--dir" "'"$SEC"'" "--acme" "letsencrypt-staging" "--for" "nas" "storage.sin.example.com" "*.storage.sin.example.com"' "$unit.service" || { cat "$unit.service"; false; }
+  grep -qx -- '--user enable cim-certificate-sg-certificate.timer' "$FAKE/systemctl-calls"
+  [ "$(yq -p=json -r .certificate "$ENTRY/outputs.json")" = "$SEC/certificate.pem" ]
+  # again: nothing
+  one="$(cat "$SEC/certificate.pem")"
+  cert_plan; [ -z "$PLANNED" ] || { echo "$PLANNED"; false; }
+  PATH="/opt/another:$PATH" cert_plan; [ -z "$PLANNED" ] || { echo "$PLANNED"; false; }
+  run "${PLAY[@]}" </dev/null
+  [ "$status" -eq 0 ] && [[ "$output" == *"changed=0"* ]] && [ "$(cat "$SEC/certificate.pem")" = "$one" ]
+  run "${PLAY[@]}" -e cim_verify=true </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  # the timer's last run failed
+  echo exit-code > "$FAKE/result"
+  run "${PLAY[@]}" -e cim_verify=true </dev/null
+  [ "$status" -ne 0 ]
+  flat
+  [[ "$FLAT" == *"the last run of cim-certificate-sg-certificate failed: journalctl --user -u cim-certificate-sg-certificate"* ]]
+  rm "$FAKE/result"
+  # another CA, whose lego has none: lego down, the one there stays
+  cert_entry '["storage.sin.example.com", "*.storage.sin.example.com"]' letsencrypt
+  cert_plan; [[ "$PLANNED" == *"from letsencrypt (the one there is came from another CA)" ]] || { echo "$PLANNED"; false; }
+  touch "$FAKE/lego-down"
+  run "${PLAY[@]}" </dev/null
+  [ "$status" -ne 0 ] && [ "$(cat "$SEC/certificate.pem")" = "$one" ]
+  rm "$FAKE/lego-down"
+  run "${PLAY[@]}" </dev/null
+  [ "$status" -eq 0 ] && [ "$(cat "$SEC/certificate.pem")" != "$one" ]
+  # other names; then one nobody renewed
+  cert_entry '["storage.sin.example.com"]' letsencrypt
+  cert_plan; [[ "$PLANNED" == *"(the one there is names *.storage.sin.example.com, storage.sin.example.com)" ]] || { echo "$PLANNED"; false; }
+  echo 10 > "$FAKE/days"
+  run "${PLAY[@]}" </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  run "${PLAY[@]}" -e cim_verify=true </dev/null
+  [ "$status" -ne 0 ]
+  flat
+  [[ "$FLAT" == *"the certificate: 10 days left"* ]] || { echo "$FLAT"; false; }
+  # names that are none
+  for one in '[]' '["*"]' '["a b.com"]' '["storage.*.example.com"]'; do
+    cert_entry "$one" letsencrypt
+    run "${PLAY[@]}" --check </dev/null
+    [ "$status" -ne 0 ]
+    flat
+    [[ "$FLAT" == *"must be domain names, a wildcard as"* ]] || { echo "$one: $FLAT"; false; }
+  done
+}
+
+@test "certificate.sh --hand: a service that is ok is applied once for a certificate; one that is not is left and said" {
+  certificate_play
+  cat > "$HOME/.local/bin/cim" <<SH
+#!/usr/bin/env bash
+echo "\$*" >> "$FAKE/cim-calls"
+case "\$2" in show) printf '{"status": "%s"}\n' "\$(cat "$FAKE/status")" ;; apply) [ ! -e "$FAKE/apply-fails" ] ;; esac
+SH
+  chmod +x "$HOME/.local/bin/cim"
+  (umask 077; echo t > "$SEC/cloudflare-token")
+  hand() { PATH="$HOME/.local/bin:$PATH" run "$CIM_LIB/kinds/certificate/certificate.sh" --dir "$SEC" --acme letsencrypt --for nas --hand storage.sin.example.com; }
+  echo changed > "$FAKE/status"
+  hand
+  [ "$status" -eq 1 ] && [[ "$output" == *"not handed to nas, which is changed: cim service apply nas"* ]] || { echo "$output"; false; }
+  ! grep -q apply "$FAKE/cim-calls"
+  echo ok > "$FAKE/status"; touch "$FAKE/apply-fails"
+  hand
+  [ "$status" -eq 1 ] && [[ "$output" == *"the apply of nas failed"* ]]
+  rm "$FAKE/apply-fails"; : > "$FAKE/cim-calls"
+  hand
+  [ "$status" -eq 0 ] && grep -qx 'service apply nas -y' "$FAKE/cim-calls"
+  : > "$FAKE/cim-calls"
+  hand
+  [ "$status" -eq 0 ] && [ ! -s "$FAKE/cim-calls" ]
+  touch "$FAKE/due"
+  hand
+  [ "$status" -eq 0 ] && grep -qx 'service apply nas -y' "$FAKE/cim-calls"
+  # what cim says of an entry has the status where certificate.sh reads it
+  telemetry_site
+  rm "$HOME/.local/bin/cim"
+  run --separate-stderr "$CIM" service show telemetry --json
+  [ "$(yq -p=json -oy -r .status <<< "$output")" = pending ] || { echo "$output"; false; }
 }
 
 @test "the cluster's telemetry tasks run: made through fake pvesh, the metric server once the collector answers, then no change; verify passes; a moved receiver set; none taken away" {

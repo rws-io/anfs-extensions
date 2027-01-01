@@ -145,6 +145,10 @@ services}` it also names the public addresses (`ip-172-31-1-160.compute.<zone>`)
 (`storage.<zone>` and all under it), a zone it never forwards; `upstream: []` makes it nobody's
 resolver. `kinds/pcm-dnsmasq/README.md`.
 
+**A certificate that clients trust** (0.23.0) for a service of the site's is a `certificate` entry (`{kind:
+certificate, names: [...], for: [nas]}`): from Let's Encrypt, proved by a DNS record at Cloudflare, renewed by a
+timer on the machine cim runs on, which then applies the services it is for. `kinds/certificate/README.md`.
+
 **A Debian host's NFS mounts** are declared in hosts.yml, each mount point naming a share of a
 truenas entry (`nfs_mounts: {/mnt/nas/snapshots: nas/snapshots}`; or `<server>:/<export>`). cim
 resolves the share (`sh/mounts.sh`: the entry's `storage_address`, `/mnt/<pool>/<share>`; every
@@ -255,7 +259,7 @@ What each layer runs:
 | hosts | `site.yml --check --diff -l H` (approximate) | `site.yml -l H` | `host-verify.yml -l H` |
 | cluster | `cluster.yml --check --diff`: the cluster that runs on the members against `cluster.yml` (else the members against the last apply's), the guests', the telemetry's and cim's API token's lines | `cluster.yml` | `verify.yml` (with members: on each, through the key), and cim's API token authenticates; with tenants declared, each item of the offer |
 | network, services | the entry's run directory in cim's cache, `tofu plan -out` (kept there) | that plan while fresh, applied there, else a new one in its run directory; an entry of several members, one member at a time (below) | the kind's `verify.sh`, if any |
-| a kind that is a playbook (truenas, pcm-telemetry, pcm-openbao, pcm-dnsmasq, pcm-netboot) | its `playbook.yml --check --diff`: the lines it leaves (`plan.json`) | its run | its run with `cim_verify=true` |
+| a kind that is a playbook (truenas, pcm-telemetry, pcm-openbao, pcm-dnsmasq, pcm-netboot, certificate) | its `playbook.yml --check --diff`: the lines it leaves (`plan.json`) | its run | its run with `cim_verify=true` |
 
 **Several members** (a router pair): apply confirms the entry's whole plan, then applies it a
 member at a time, in `members:` order (the backup before the master), then the rest. Each step is

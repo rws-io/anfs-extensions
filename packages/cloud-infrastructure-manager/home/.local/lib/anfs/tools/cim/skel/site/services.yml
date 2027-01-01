@@ -31,6 +31,11 @@
 #       blocks: [172.31.1.160/29] # default: the site's public_block
 #       services: {storage: 172.31.1.164}   # storage.<zone>, and every name under it
 #
+#   certificate:                  # Let's Encrypt's, by a DNS record at Cloudflare (kinds/certificate/README.md)
+#     kind: certificate           # its token: <state>/secrets/services/certificate/cloudflare-token, 0600
+#     names: [storage.sin.rws.example.com, "*.storage.sin.rws.example.com"]
+#     for: [nas]                  # applied again when it is renewed
+#
 #   pxe:                          # PXE on the backplane (kinds/pcm-netboot/README.md): cim device
 #     kind: pcm-netboot           # prepare installs a node over the network, armed for one install
 #     host: bp1

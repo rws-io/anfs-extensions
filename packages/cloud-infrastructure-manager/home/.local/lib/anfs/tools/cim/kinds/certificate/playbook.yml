@@ -1,0 +1,225 @@
+# certificate: a certificate from Let's Encrypt, got and renewed by a DNS record at Cloudflare, for the site's services
+#
+# A kind that is a playbook (cim's play.sh), run by cim service plan (--check), apply and verify
+# (cim_verify=true), on the machine cim runs on. The entry, in services.yml:
+#
+#   certificate:
+#     kind: certificate
+#     names: [storage.sin.rws.example.com, "*.storage.sin.rws.example.com"]
+#     acme: letsencrypt            # the default; letsencrypt-staging (a trial: no client trusts it), or a URL
+#     for: [nas]                   # the services that are applied again when it is renewed
+#
+# In the entry's secrets ($SITE_STATE/secrets/services/<entry>, 0700): cloudflare-token, put there by the person or
+# for them (0600), and certificate.pem, the certificate, its chain and its key, for a service to read.
+#   1. lingering on for the account
+#   2. cim-certificate-<site>-<entry>.service and .timer (systemd, the account's): certificate.sh, once a day
+#   3. certificate.sh now: the certificate, when there is none, it is due, or the names or the CA changed. What it
+#      is for is not applied here (the next run of the timer does that, or cim service apply)
+# verify: the certificate is for these names, from that CA, with a quarter of its life left; the timer's last run passed.
+
+- name: The certificate
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    cert_entry: "{{ lookup('ansible.builtin.file', entry_dir ~ '/entry.json') | from_json }}"
+    cert_site: "{{ lookup('ansible.builtin.file', entry_dir ~ '/site.json') | from_json }}"
+    cert_mode: "{{ 'verify' if (cim_verify | default(false) | bool) else ('plan' if ansible_check_mode else 'apply') }}"
+    cert_names: "{{ [cert_entry.names] if cert_entry.names | default([]) is string else cert_entry.names | default([], true) }}"
+    cert_for: "{{ [cert_entry.for] if cert_entry.for | default([]) is string else cert_entry.for | default([], true) }}"
+    cert_acme: "{{ cert_entry.acme | default('letsencrypt', true) | string }}"
+    cert_unit: "cim-certificate-{{ cert_site.name }}-{{ cert_entry.name }}"
+    cert_units: "{{ ansible_facts.env.XDG_CONFIG_HOME | default(ansible_facts.env.HOME ~ '/.config', true) }}/systemd/user"
+    cert_env: {PATH: "{{ anfs_path }}", XDG_RUNTIME_DIR: "{{ ansible_facts.env.XDG_RUNTIME_DIR | default('/run/user/' ~ ansible_facts.user_uid, true) }}"}
+    # the unit's own PATH, never this shell's: a plan from another shell would find a change
+    cert_home: "{{ ansible_facts.env.HOME }}"
+    cert_path: >-
+      {{ [ansible_facts.env.ANFS_PACKAGE_ROOT | default(cert_home ~ '/.local/share/anfs/extensions', true) ~ '/.local/bin',
+          cert_home ~ '/.local/bin', cert_home ~ '/.local/share/mise/shims', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin',
+          '/home/linuxbrew/.linuxbrew/bin'] | join(':') }}
+    cert_args: >-
+      {%- set a = ['--dir', secrets_dir, '--acme', cert_acme] -%}
+      {%- for e in cert_for -%}{%- set _ = a.extend(['--for', e]) -%}{%- endfor -%}
+      {{- a + cert_names -}}
+    cert_service: |
+      # cim (kinds/certificate): a certificate of {{ cert_site.name }}'s, renewed when it is due
+      [Unit]
+      Description=cim: the certificate for {{ cert_names | join(', ') }}
+      [Service]
+      Type=oneshot
+      WorkingDirectory={{ cluster_file | dirname }}
+      Environment=PATH={{ cert_path }}
+      RuntimeDirectory={{ cert_unit }}
+      Environment=_CIM_RUNTIME_DIR=%t/{{ cert_unit }}
+      ExecStart={{ playbook_dir }}/certificate.sh --hand {{ cert_args | map('regex_replace', '^(.*)$', '"\1"') | join(' ') }}
+      TimeoutStartSec=3600
+    cert_timer: |
+      # cim (kinds/certificate): once a day, at any hour of it
+      [Unit]
+      Description=cim: the certificate for {{ cert_names | join(', ') }}, once a day
+      [Timer]
+      OnCalendar=daily
+      RandomizedDelaySec=12h
+      Persistent=true
+      [Install]
+      WantedBy=timers.target
+  tasks:
+    - name: Its account and paths
+      ansible.builtin.setup:
+        gather_subset: [min]
+
+    - name: Its anfs commands
+      ansible.builtin.include_role: {name: anfs_commands}
+
+    - name: It names a certificate
+      ansible.builtin.assert:
+        that:
+          - cert_names | length > 0
+          - cert_names | reject('match', '^(\*\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$') | list | length == 0
+          - cert_acme is match('^(letsencrypt|letsencrypt-staging|https://[^\s"%$]+)$')
+          - cert_for | reject('match', '^[a-z][a-z0-9-]*$') | list | length == 0
+        fail_msg: >-
+          {{ cert_entry.name }}: names: {{ cert_names | join(', ') or '(none)' }} must be domain names, a wildcard as
+          *.<name>; acme: {{ cert_acme }} letsencrypt, letsencrypt-staging or an https URL; for: services' entries
+        quiet: true
+
+    - name: The token
+      ansible.builtin.stat:
+        path: "{{ secrets_dir }}/cloudflare-token"
+        get_checksum: false
+      register: cert_token
+
+    - name: The token is there, and nobody else's to read
+      ansible.builtin.assert:
+        that:
+          - cert_token.stat.exists
+          - cert_token.stat.size | default(0) > 0
+          - cert_token.stat.mode | default('') in ['0600', '0400']
+        fail_msg: >-
+          {{ cert_entry.name }}: {{ secrets_dir }}/cloudflare-token {{ 'is not there, or is empty' if not cert_token.stat.exists
+          or cert_token.stat.size == 0 else 'is ' ~ cert_token.stat.mode ~ ', and must be 0600' }}: a Cloudflare API token that may
+          edit the DNS of the names' zone (the kind's README)
+        quiet: true
+
+    - name: The certificate there is
+      ansible.builtin.command:
+        argv: "{{ [playbook_dir ~ '/certificate.sh', '--look'] + cert_args }}"
+      register: cert_looked
+      changed_when: false
+      check_mode: false
+
+    - name: Lingering for {{ ansible_facts.user_id }}
+      ansible.builtin.stat:
+        path: "{{ cert_linger_dir | default('/var/lib/systemd/linger') }}/{{ ansible_facts.user_id }}"
+        get_checksum: false
+      register: cert_linger
+
+    - name: The units' directory
+      ansible.builtin.file:
+        path: "{{ cert_units }}"
+        state: directory
+        mode: "0755"
+      check_mode: "{{ cert_mode != 'apply' }}"
+
+    - name: The service and its timer
+      ansible.builtin.copy:
+        dest: "{{ cert_units }}/{{ cert_unit }}.{{ item }}"
+        content: "{{ cert_service if item == 'service' else cert_timer }}"
+        mode: "0644"
+      loop: [service, timer]
+      register: cert_files
+      check_mode: "{{ cert_mode != 'apply' }}"
+
+    - name: How they are
+      ansible.builtin.command:
+        argv: "{{ ['systemctl', '--user'] + item }}"
+      environment: "{{ cert_env }}"
+      loop:
+        - [is-active, "{{ cert_unit }}.timer"]
+        - [show, -P, Result, "{{ cert_unit }}.service"]
+      register: cert_state
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: What there is to do
+      ansible.builtin.set_fact:
+        cert_why: >-
+          {%- if not cert_is.there -%} there is none
+          {%- elif cert_is.names | sort != cert_names | unique | sort -%} the one there is names {{ cert_is.names | join(', ') }}
+          {%- elif not cert_is.same_ca -%} the one there is came from another CA
+          {%- elif cert_is.left < 33 -%} {{ cert_is.days }} days left
+          {%- endif -%}
+        cert_lines: >-
+          {%- set l = [] -%}
+          {%- if not cert_linger.stat.exists -%}
+          {%- set _ = l.append(['+', 'loginctl enable-linger ' ~ ansible_facts.user_id ~ ': the timer runs with nobody logged in']) -%}
+          {%- endif -%}
+          {%- if cert_files is changed or cert_state.results[0].stdout | trim != 'active' -%}
+          {%- set _ = l.append(['~', cert_unit ~ '.timer: once a day, renewed when due' ~ (', then applied: ' ~ cert_for | join(', ') if cert_for else '')]) -%}
+          {%- endif -%}
+          {{- l -}}
+      vars: &looked
+        cert_is: "{{ cert_looked.stdout | from_json }}"
+
+    - name: Its timer runs with nobody logged in (loginctl enable-linger)
+      ansible.builtin.command:
+        argv: [loginctl, enable-linger, "{{ ansible_facts.user_id }}"]
+      become: true
+      when: cert_mode == 'apply' and not cert_linger.stat.exists
+
+    - name: The certificate (certificate.sh)
+      ansible.builtin.command:
+        argv: "{{ [playbook_dir ~ '/certificate.sh'] + cert_args }}"
+      environment: "{{ cert_env }}"
+      register: cert_ran
+      changed_when: "'certificate: new: ' in cert_ran.stderr"
+      when: cert_mode == 'apply'
+
+    - name: The timer, loaded, running and at boot
+      ansible.builtin.command:
+        argv: "{{ ['systemctl', '--user'] + item }}"
+      environment: "{{ cert_env }}"
+      loop:
+        - [daemon-reload]
+        - [enable, "{{ cert_unit }}.timer"]
+        - [restart, "{{ cert_unit }}.timer"]
+      when: cert_mode == 'apply' and (cert_files is changed or cert_state.results[0].stdout | trim != 'active')
+
+    - name: The certificate is for these names, from that CA, with time left, and its timer runs
+      ansible.builtin.assert:
+        that: cert_problems | length == 0
+        fail_msg: "{{ cert_problems | join('; ') }}"
+        success_msg: "{{ cert_entry.name }}: {{ cert_names | join(', ') }}, from {{ cert_acme }}, {{ cert_is.days }} days left; {{ cert_unit }}.timer runs"
+      vars:
+        <<: *looked
+        cert_problems: >-
+          {%- set p = cert_lines | map(attribute=1) | list -%}
+          {%- if cert_why and not (cert_is.there and cert_is.left >= 25 and cert_why is search('days left')) -%}
+          {%- set _ = p.append('the certificate: ' ~ cert_why) -%}
+          {%- endif -%}
+          {%- if cert_state.results[1].stdout | trim not in ['', 'success'] -%}
+          {%- set _ = p.append('the last run of ' ~ cert_unit ~ ' failed: journalctl --user -u ' ~ cert_unit) -%}
+          {%- endif -%}
+          {{- p -}}
+      when: cert_mode == 'verify'
+
+    - name: The plan (plan.json)
+      ansible.builtin.copy:
+        dest: "{{ entry_dir }}/plan.json"
+        content: >-
+          {{ {'lines': cert_lines + ([['+' if cert_why == 'there is none' else '~', 'a certificate for ' ~ cert_names | join(', ')
+                                       ~ ' from ' ~ cert_acme ~ ' (' ~ cert_why ~ ')']] if cert_why else []),
+              'notes': (['from letsencrypt-staging: a trial, which no client trusts'] if cert_acme == 'letsencrypt-staging' else [])} | to_nice_json }}
+        mode: "0644"
+      check_mode: false
+      changed_when: false
+      when: cert_mode == 'plan'
+
+    - name: What it publishes (outputs.json)
+      ansible.builtin.copy:
+        dest: "{{ entry_dir }}/outputs.json"
+        content: "{{ {'certificate': secrets_dir ~ '/certificate.pem', 'names': cert_names, 'acme': cert_acme, 'for': cert_for} | to_nice_json }}"
+        mode: "0644"
+      changed_when: false
+      when: cert_mode == 'apply'
