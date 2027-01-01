@@ -24,8 +24,11 @@ up and the next one made.
 2. On ctm's host (ctm 0.9.0 or later), as the user whose door it is, one line in `~/.ssh/authorized_keys`, with the `.pub`'s text at the end:
 
    ```
-   restrict,from="<this host's address, as that one sees it>",command="python3 -IB .local/lib/anfs/tools/ctm/sh/door.py join" ssh-ed25519 AAAA... ctm-doors: east
+   restrict,from="<this host's address, as that one sees it>",command="python3 -IB <ctm's library>/sh/door.py join" ssh-ed25519 AAAA... ctm-doors: east
    ```
+
+   ctm's library is `.local/share/anfs/extensions/.local/lib/anfs/tools/ctm` on a host `anfs setup` made, and `.local/lib/anfs/tools/ctm` where
+   packages are linked into the home. Does the file end with a newline? Without one this line joins the last key and breaks it.
 
 3. Here, `~/.config/anfs/tools/ctm-doors/east.conf`, an ssh_config with one host, named `door`. The known_hosts file has the
    host's key, compared with what that host itself says (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` there):

@@ -514,9 +514,10 @@ opens this door and nothing else, no shell and no other forwarding, by its line
 in ~/.ssh/authorized_keys here:
 
   restrict,from="<its address>",command="python3 -IB
-  .local/lib/anfs/tools/ctm/sh/door.py join" ssh-ed25519 ...
+  <ctm's library>/sh/door.py join" ssh-ed25519 ...
 
-(one line). Each ssh with that key is then one connection to the door, on stdin and stdout.
+(one line; the library is .local/lib/anfs/tools/ctm, under
+.local/share/anfs/extensions when packages have that root). Each ssh with that key is then one connection to the door, on stdin and stdout.
 rws/ctm-doors makes a socket of them on the other host. Whoever has the key acts
 as you on every tenant, as at the door itself.
 

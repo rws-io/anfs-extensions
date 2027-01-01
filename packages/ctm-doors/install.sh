@@ -32,7 +32,10 @@ _ctm_doors_installed() {
 
 post_install() {
   _ctm_doors_pkg
-  local conf name had n=0
+  local conf name had run n=0
+  # where ppm linked it: the home or the package root
+  run="$(anfs_lib_dir ctm-doors)/door"
+  [[ -x "$run" ]] || { ppm_fail "no $run"; return; }
   # the directory first: a container mounts it, whether or not a door is there yet
   mkdir -p -m 0700 "$CTM_DOORS"
   while IFS= read -r had; do
@@ -48,7 +51,7 @@ post_install() {
     name="${name%.conf}"
     [[ "$name" =~ ^[a-z][a-z0-9-]{0,30}$ ]] || { ppm_fail "$name.conf: a door's name is small letters, digits and -"; return; }
     _ctm_doors_spec "$name"
-    anfs_service_write CTM_DOORS_SVC "$HOME/.local/lib/anfs/tools/ctm-doors/door" listen "$conf" "$CTM_DOORS/$name.sock" &&
+    anfs_service_write CTM_DOORS_SVC "$run" listen "$conf" "$CTM_DOORS/$name.sock" &&
       anfs_service_load CTM_DOORS_SVC || { ppm_fail "the door '$name' is not open: journalctl --user -u ctm-doors-$name"; return; }
     n=$((n + 1))
   done

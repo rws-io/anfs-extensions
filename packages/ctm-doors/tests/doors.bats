@@ -108,7 +108,10 @@ with_key() { timeout 10 ssh -F "$T/one.conf" -o BatchMode=yes -o LogLevel=ERROR 
 @test "install: a service for each conf; one that is gone goes; remove takes them all" {
   local lib="${ANFS_TEST_LIB:-$HOME/.local/lib/anfs}" units="$HOME/.config/systemd/user" conf="$HOME/.config/anfs/tools/ctm-doors"
   [[ -f "$lib/service.sh" ]] || skip "no anfs library (ANFS_TEST_LIB)"
-  mkdir -p "$T/bin" "$conf"
+  # packages in a root of their own, as anfs setup has them: nothing of theirs is in the home
+  export ANFS_PACKAGE_ROOT="$T/root"
+  mkdir -p "$T/bin" "$conf" "$T/root/.local/lib/anfs/tools"
+  ln -s "$PKG/home/.local/lib/anfs/tools/ctm-doors" "$T/root/.local/lib/anfs/tools/ctm-doors"
   printf '#!/bin/sh\necho "$*" >> "%s/systemctl"\n' "$T" > "$T/bin/systemctl"
   printf '#!/bin/sh\necho yes\n' > "$T/bin/loginctl"
   chmod +x "$T/bin/"*
@@ -122,7 +125,7 @@ with_key() { timeout 10 ssh -F "$T/one.conf" -o BatchMode=yes -o LogLevel=ERROR 
   run hook post_install
   echo "$output"
   [ "$status" -eq 0 ]
-  grep -q "^ExecStart=.*/door listen $conf/one.conf $HOME/.local/state/anfs/tools/ctm-doors/doors/one.sock$" "$units/ctm-doors-one.service"
+  grep -q "^ExecStart=$T/root/.local/lib/anfs/tools/ctm-doors/door listen $conf/one.conf $HOME/.local/state/anfs/tools/ctm-doors/doors/one.sock$" "$units/ctm-doors-one.service"
   grep -q 'restart ctm-doors-two.service' "$T/systemctl"
   rm "$conf/two.conf"
   run hook post_install
