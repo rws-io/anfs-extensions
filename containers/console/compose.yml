@@ -1,0 +1,73 @@
+# RWS's console: a Rails app over ctm, in production mode, one process for the pages and the jobs, its data in SQLite.
+#
+# pcm service: `pcm up console`. Every variable, with its default, lives in .env.schema; README.md has the first start.
+#
+# It has no login: whoever it answers is the operator. So it listens on one address of the host's, answers one network
+# (CONSOLE_LAN), and looks at each caller's own address. That is why the network is pasta's: it hands the callers' addresses on.
+# A network of compose's own (a bridge) puts one of its own in their place, and the app then refuses everyone.
+#
+# Both run as the container's root, which rootless podman makes the account pcm runs as, with none of root's rights: the
+# doors' sockets and the data are that account's own, 0600. restart: always, because podman-restart.service starts only
+# those after a boot.
+
+x-pcm:
+  allow_mounts:
+    # ctm's doors, sockets that rws/ctm-doors keeps
+    - ${CONSOLE_DOORS_DIR}
+    # where the copies of the database go: another machine's disk, mounted here
+    - ${CONSOLE_COPIES_DIR}
+    # a directory with certificate.pem in it
+    - ${CONSOLE_CERTIFICATE_DIR}
+
+services:
+  app:
+    image: ${CONSOLE_IMAGE}:${CONSOLE_TAG}
+    pull_policy: never
+    user: "0:0"
+    command: ["serve"]
+    restart: always
+    stop_grace_period: 30s
+    network_mode: pasta
+    cap_drop: [ALL]
+    ports:
+      - "${CONSOLE_ADDRESS}:${CONSOLE_HTTP_PORT}:8080"
+      - "${CONSOLE_ADDRESS}:${CONSOLE_HTTPS_PORT}:8443"
+    environment:
+      SECRET_KEY_BASE: ${CONSOLE_SECRET_KEY_BASE}
+      CONSOLE_LAN: ${CONSOLE_LAN}
+      CONSOLE_LAN_NAMES: ${CONSOLE_NAMES}
+      # In here 127.0.0.1 is the health check, and nobody
+      CONSOLE_LOOPBACK: up
+      CONSOLE_HTTPS: ${CONSOLE_HTTPS}
+      CONSOLE_HTTPS_PORT: ${CONSOLE_HTTPS_PORT}
+      CONSOLE_CERTIFICATE: /certificate/certificate.pem
+      CTM_DOORS: ${CONSOLE_DOORS}
+      CTM_DOORS_DIR: /doors
+    volumes:
+      - ${ANFS_PCM_VOLUMES_DIR}/console/storage:/rails/storage
+      - ${CONSOLE_DOORS_DIR}:/doors
+      - ${CONSOLE_CERTIFICATE_DIR}:/certificate:ro
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8080/up"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 60s
+
+  # A copy of the database each day, taken while it is in use. Its disk may be away without stopping the app
+  copies:
+    image: ${CONSOLE_IMAGE}:${CONSOLE_TAG}
+    pull_policy: never
+    user: "0:0"
+    command: ["copies"]
+    restart: always
+    network_mode: none
+    cap_drop: [ALL]
+    environment:
+      COPIES_AT: "${CONSOLE_COPIES_AT}"
+      COPIES_KEEP: "${CONSOLE_COPIES_KEEP}"
+    volumes:
+      - ${ANFS_PCM_VOLUMES_DIR}/console/storage:/rails/storage
+      - ${CONSOLE_COPIES_DIR}:/copies
+    x-pcm:
+      optional: true

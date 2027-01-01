@@ -8,6 +8,7 @@ the source), cloned at `~/.local/share/anfs/sources/rws/extensions`.
 
 ```
 packages/<name>/     ppm: package.yml, home/ (linked into $HOME), install.sh, tests/
+containers/<name>/   pcm: compose.yml, container.yml, .env.schema
 stacks/<name>/       stm: stack.yml (resources installed together)
 releases/<name>/     vrm: release.yml (what a release is made of)
 docs/home-lab.md     the guide: a home lab, from nothing to a site cim converges
@@ -28,7 +29,12 @@ depend on anfs's, never the other way.
 | Package | What it is |
 | --- | --- |
 | [cloud-infrastructure-manager](packages/cloud-infrastructure-manager/README.md) | A site's cloud, from its metal to its services, converged in layers (cim) |
+| [ctm-doors](packages/ctm-doors/README.md) | ctm's doors on other hosts, each as a socket here, over ssh |
 | pikvm | Maintenance commands for a PiKVM over ssh (pikvm) |
+
+| Container | What it is |
+| --- | --- |
+| [console](containers/console/README.md) | RWS's console, tenants and their VMs over ctm, for one network |
 
 | Stack | What it is |
 | --- | --- |
