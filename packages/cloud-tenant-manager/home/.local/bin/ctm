@@ -54,6 +54,8 @@ source "$ANFS_CTM_LIB_HOME/sh/tofu.sh"
 source "$ANFS_CTM_LIB_HOME/sh/public.sh"
 # shellcheck source=/dev/null
 source "$ANFS_CTM_LIB_HOME/sh/buckets.sh"
+# shellcheck source=/dev/null
+source "$ANFS_CTM_LIB_HOME/sh/images.sh"
 
 # shellcheck disable=SC2034 # read by cli.sh
 CLI_TOOL=ctm
@@ -94,6 +96,7 @@ and <site>.yml (no instance yet) in ANFS_CTM_TENANTS_DIR. Nothing in the cluster
   --opt "--disk SIZE: The quota: disk in all (default 20G)" \
   --opt "--public-addresses N: The quota: static public addresses (default 1)" \
   --opt "--storage SIZE: The quota: its buckets together (default 10G; 0G: none)" \
+  --opt "--images N: The quota: images of its own (default 5)" \
   --example "ctm create lab/acme --site lab --ssh-key ~/.ssh/id_ed25519.pub"
 cli_cmd "tenant update" "Change a tenant's quota or its keys
 
@@ -109,6 +112,7 @@ were made with, until somebody changes them inside. Neither needs an apply." \
   --opt "--disk SIZE: The quota: disk in all" \
   --opt "--public-addresses N: The quota: static public addresses" \
   --opt "--storage SIZE: The quota: its buckets together" \
+  --opt "--images N: The quota: images of its own" \
   --opt "--ssh-public-key TEXT...: A public key, its one line; one for each who logs in" \
   --opt "--no-keys: No key: each new instance has its own" \
   --example "ctm update acme --cores 4 --memory 4G" --example "ctm update acme --site lab --disk 40G"
@@ -375,12 +379,36 @@ cli_cmd "bucket-key remove" "Remove a key: it opens nothing from then on" --chan
   --example "ctm bucket-key rm acme acme-uploads app"
 # shellcheck source=/dev/null
 source "$ANFS_CTM_LIB_HOME/sh/dns.sh"
-cli_group image "The images a site offers"
-cli_cmd "image list" "The images a site offers
+cli_group image "The images instances are made from: a site's, and a tenant's own"
+cli_cmd "image list" "The images a site offers, and a tenant's own
 
-By cim's offer. LATEST: the name without its date, on the image it stands for today." \
-  --opt "--site SITE: The site" --table "IMAGE:name LATEST:latest" \
-  --example "ctm image list --site lab"
+By cim's offer. LATEST: the name without its date, on the image it stands for today. KIND: site, for
+everyone; own, that tenant's alone, with --tenant. DISK: what an instance of it needs at least." \
+  --opt "--site SITE: The site" --opt "--tenant TENANT: This tenant's own too, at its site" \
+  --table "IMAGE:name LATEST:latest KIND:kind DISK:disk :size# :created" \
+  --example "ctm image list --site lab" --example "ctm image list --tenant acme"
+cli_cmd "image show" "A tenant's own image, and the instances made from it" \
+  "${_tenant[@]}" --arg "name: The image" "${_site[@]}" \
+  --detail "name:Name latest tenant site disk size#:Bytes_kept created instances[]" \
+  --example "ctm image show acme web-base"
+cli_cmd "image create" "Save an instance as an image of the tenant's own
+
+The instance is shut down by its power button, a snapshot of its disk taken, and it is started again:
+it is away for some seconds and its boot, and has to react to the button within 90 seconds. A copy is
+then cleaned and kept (ctm help images has what is taken out, and what is not: a key or a password in a
+program's own files goes with it). Nobody logs in to what is made from it but by the keys or
+the console login its instance is given. Debian alone; an encrypted disk or LVM's is refused." --changes --host \
+  --opt "-n --dry-run: Say what would be done; change nothing" \
+  "${_tenant[@]}" --arg "name: 1 to 40 lower-case letters, digits and dashes" "${_site[@]}" \
+  --opt "--instance NAME: The instance it is made of" \
+  --example "ctm image create acme web-base --instance web1"
+cli_cmd "image remove" "Remove an image of the tenant's own
+
+For good. The instances made from it have disks of their own, and stay. Refused while one in the
+tenant's file is still to be made from it." --changes --host \
+  --opt "-n --dry-run: Say what would be done; change nothing" \
+  "${_tenant[@]}" --arg "name: The image" "${_site[@]}" \
+  --example "ctm image rm acme web-base"
 
 cli_group door "The socket a program asks ctm on"
 cli_cmd "door status" "Whether the door is open, where, and what it takes
@@ -414,6 +442,7 @@ cli_topic files "A tenant's two files, and the numbers ctm gives"
 cli_topic door "How a program asks ctm, and what it may ask"
 cli_topic public "Public addresses and security groups: what each does, and when"
 cli_topic public-door "Their methods on the door: params, results, failures"
+cli_topic images "A tenant's own images: what is saved, and what is taken out"
 cli_topic storage "Buckets and their keys: what a program uses, and on the door"
 cli_topic isolation "The drills that prove tenants apart, from inside an instance"
 
@@ -427,7 +456,8 @@ topic_files() {
   sites: [lab]
   quota: {instances: 2, cores: 2, memory: 1G, disk: 20G,    # at each site
           public_addresses: 1,                              # not said: 1
-          storage: 10G}                                     # its buckets; not said: 10G
+          storage: 10G,                                     # its buckets; not said: 10G
+          images: 5}                                        # of its own; not said: 5
   ssh_keys: ["ssh-ed25519 AAAA... op"]                      # public ones; optional
   domains: [acme.example.com]    # it may have DNS zones in these (ctm dns-grant); optional
 
@@ -459,7 +489,7 @@ memory and disk, ctm instance remove takes one out, and ctm instance down and
 up write its state: stopped or running (not said: running).
 state: stopped written by hand is the next apply's, which cuts its power.
 
-image: one the site offers, or its name without the date: the newest then. A
+image: one the site offers or of the tenant's own, or its name without the date: the newest then. A
 newer one later does not rebuild what runs; another name does.
 
 cores, memory, disk: the next apply's, the disk and what is on it kept. New
@@ -504,7 +534,7 @@ refuses every other, with nothing run:
   ctm.bucket_key.list, create, remove
   ctm.dns_zone.list, show, create, remove
   ctm.dns_record.list, show, create, update, remove
-  ctm.image.list
+  ctm.image.list, show, create, remove
   rpc.discover, anfs.version.show    what a client asks first; ctm's part alone
                                      (discover takes method: one of these)
 
@@ -639,6 +669,45 @@ instance is made, and the next ctm apply gives it its address.
 
 A change that a router did not confirm is said, and ctm list has the tenant as failed: ctm
 apply gives the routers all of it again.
+TOPIC
+}
+
+topic_images() {
+  cat <<'TOPIC'
+ctm image create saves an instance's disk as an image of the tenant's own, where
+the site keeps them (cim's cluster.yml: tenants: own_images). Instances are made
+from it as from the site's: image: <its name> in the file, at the same site. No
+other tenant sees it or can use it: to them there is none of that name.
+
+Taken out of the copy, so that what is made from it is a new machine and lets in
+only whom its maker names; the instance itself keeps all of it:
+
+  who it is     ssh host keys, the machine's id, its hostname, the random seed
+  what it was   cloud-init's state, the network it wrote, DHCP leases
+  who gets in   every user's ~/.ssh, keys and known hosts; every password; the
+                sudo rule of the login it was made with. The users stay, locked
+  what was done shell histories, logs, /tmp and /var/tmp, mail, core dumps, swap
+  what was deleted and was still on the disk
+
+NOT taken out: what a program keeps in files of its own: a wallet's or a TLS key,
+a token in a configuration or an environment file, a database. Remove those
+before you save it. cron jobs and services run in what is made from it too.
+
+An instance's disk is at least the image's. The quota (images) is how many a
+tenant has at each site. Removing one leaves what was made from it alone. An
+instance being saved holds the tenant: another ctm on it waits or is told so (75).
+
+On the door (ctm help door):
+
+  ctm.image.list {site, tenant}              rows: name, latest, kind, disk, size,
+                                             created; the tenant's own with tenant
+  ctm.image.show {tenant, name}              and instances
+  ctm.image.create {tenant, name, instance}  a minute or more
+  ctm.image.remove {tenant, name}
+
+A refusal names its field: name taken, unknown, invalid, exhausted (the quota),
+used, refused (why: its words), busy (try again), failed; instance pending,
+required; site unavailable (it keeps none, or not now).
 TOPIC
 }
 
@@ -974,6 +1043,7 @@ _quota_read() {
   [[ "${CLI_OPT[public-addresses]:-1}" =~ ^(0|[1-9][0-9]{0,2})$ ]] || cli_field_err public_addresses invalid "--public-addresses: ${CLI_OPT[public-addresses]} is not a number"
   [[ "${CLI_OPT[memory]:-1G}" =~ ^[1-9][0-9]{0,6}[MG]$ ]] || cli_field_err memory invalid "--memory: write 512M or 2G"
   [[ "${CLI_OPT[disk]:-20G}" =~ ^[1-9][0-9]{0,6}[GT]$ ]] || cli_field_err disk invalid "--disk: write 10G"
+  [[ "${CLI_OPT[images]:-5}" =~ ^(0|[1-9][0-9]{0,2})$ ]] || cli_field_err images invalid "--images: ${CLI_OPT[images]} is not a number"
   [[ "${CLI_OPT[storage]:-10G}" =~ ^(0G|[1-9][0-9]{0,6}[GT])$ ]] || cli_field_err storage invalid "--storage: write 10G (0G: none)"
 }
 
@@ -1026,7 +1096,7 @@ cmd_create() {
 name: $name
 number: $number # its own for good, the same at every site
 sites: [$site]
-quota: {instances: ${CLI_OPT[instances]:-2}, cores: ${CLI_OPT[cores]:-2}, memory: ${CLI_OPT[memory]:-1G}, disk: ${CLI_OPT[disk]:-20G}${CLI_OPT[public-addresses]:+, public_addresses: ${CLI_OPT[public-addresses]}}${CLI_OPT[storage]:+, storage: ${CLI_OPT[storage]}}} # at each site
+quota: {instances: ${CLI_OPT[instances]:-2}, cores: ${CLI_OPT[cores]:-2}, memory: ${CLI_OPT[memory]:-1G}, disk: ${CLI_OPT[disk]:-20G}${CLI_OPT[public-addresses]:+, public_addresses: ${CLI_OPT[public-addresses]}}${CLI_OPT[storage]:+, storage: ${CLI_OPT[storage]}}${CLI_OPT[images]:+, images: ${CLI_OPT[images]}}} # at each site
 # Public keys: who logs in to the instances that take them (tenant_keys)
 ssh_keys:${key:+
   - "$key"}
@@ -1050,7 +1120,7 @@ cmd_update() {
   ctm_ref_die "$1"
   [[ -z "$site" ]] || ctm_site
   _quota_read
-  for k in instances cores memory disk public_addresses storage; do
+  for k in instances cores memory disk public_addresses storage images; do
     v="${CLI_OPT[${k//_/-}]:-}"
     [[ -n "$v" ]] || continue
     # checked above: no character in it to escape
@@ -1072,7 +1142,7 @@ cmd_update() {
     [[ -z "$site" ]] || cli_field_err no_keys invalid "a tenant's keys are the same at every site: without --site"
     (( ${#keys[@]} == 0 )) || cli_field_err no_keys invalid "--ssh-public-key or --no-keys, not both"
   fi
-  [[ "$quota" != "{}" || ${#keys[@]} -gt 0 || "$none" == true ]] || cli_usage_err "say what to change: --instances, --cores, --memory, --disk, --public-addresses, --storage, --ssh-public-key or --no-keys"
+  [[ "$quota" != "{}" || ${#keys[@]} -gt 0 || "$none" == true ]] || cli_usage_err "say what to change: --instances, --cores, --memory, --disk, --public-addresses, --storage, --images, --ssh-public-key or --no-keys"
   # tenant.yml is every site's
   while IFS= read -r SITE; do [[ -z "$SITE" ]] || { ctm_lock; fp[$SITE]="$(ctm_fp)"; }; done < <(ctm_sites)
   SITE=""
@@ -2102,31 +2172,6 @@ cmd_bucket_key_remove() {
   anfs_changes_end "$REF at $SITE: $3"
 }
 
-cmd_image_list() {
-  SITE="${CLI_OPT[site]:-}"
-  [[ -n "$SITE" ]] || cli_field_err site required "say the site: --site SITE"
-  [[ "$SITE" =~ ^[a-z][a-z0-9-]*$ ]] || cli_field_err site invalid "$SITE is not a site's name"
-  ctm_offer
-  [[ "$(yq -p=json -oy '.images.ok' <<< "$OFFER")" == true ]] \
-    || anfs_die "$SITE does not offer images: $(yq -p=json -oy -r '.images.why // "no reason said"' <<< "$OFFER")"
-  local n short
-  local -a names
-  local -A newest=()
-  mapfile -t names < <(yq -p=json -oy -r '.images.images[].name' <<< "$OFFER")
-  for n in "${names[@]}"; do
-    [[ "$n" =~ ^(.+)-[0-9]{8}$ ]] || continue
-    short="${BASH_REMATCH[1]}"
-    [[ "$n" < "${newest[$short]:-}" ]] || newest[$short]="$n"
-  done
-  # an image of that very name is what the name means
-  for n in "${names[@]}"; do unset "newest[$n]"; done
-  for n in "${names[@]}"; do
-    short="${n%-*}"
-    [[ "${newest[$short]:-}" == "$n" ]] || short=""
-    anfs_row "$n" "$short"
-  done | anfs_table
-}
-
 # --- The door ----------------------------------------------------------------------------------
 
 _door() {
@@ -2419,6 +2464,13 @@ cmd_destroy() {
     ctm_dns_zones || anfs_die "whether $REF has DNS zones is not known: $(_dns .error.why)"
     [[ -z "$REPLY" ]] || anfs_die_next "ctm dns-zone list $REF" "$REF has DNS zones: remove each first (ctm dns-zone remove): $REPLY"
   fi
+  # nor an image: the next tenant of that name would have it
+  made="$(ctm_images_count "$TENANT")"
+  case "$made" in
+    0) ;;
+    '?') anfs_warn "$SITE does not say its images now: whether $TENANT has any is not known. A later tenant of that name would have them" ;;
+    *) anfs_die_next "ctm image list --tenant $REF" "$REF has images at $SITE: remove each first (ctm image remove)" ;;
+  esac
   ctm_render "$ANFS_CTM_STATE_HOME"
   ctm_plan -destroy
   made="$(sed -nE 's/.*\tVM ([0-9]+) on .*/\1/p' <<< "$ROWS" | paste -sd, -)"

@@ -33,7 +33,7 @@ In `ANFS_CTM_TENANTS_DIR` (infra's `tenants/`: `ctm config set ANFS_CTM_TENANTS_
 name: acme
 number: 1                  # 1 to 254: its own for good, the same at every site
 sites: [lab]
-quota: {instances: 2, cores: 2, memory: 1G, disk: 20G, public_addresses: 1, storage: 10G}   # at each of its sites
+quota: {instances: 2, cores: 2, memory: 1G, disk: 20G, public_addresses: 1, storage: 10G, images: 5}   # at each of its sites
 ssh_keys: ["ssh-ed25519 AAAA... op"]   # optional: for the instances that take them
 ```
 
@@ -46,7 +46,7 @@ quota: {instances: 4, cores: 8, memory: 8G, disk: 80G}   # optional: this site's
 
 The quota holds at each site by itself: instances at one do not count at another. A site's own
 `quota:` takes the place of `tenant.yml`'s there, its first four numbers all said. `public_addresses`, the
-static ones, and `storage`, its buckets together, may be left out: `tenant.yml`'s then, or 1 and 10G. Over it is refused with
+static ones, `storage`, its buckets together, and `images`, those of its own, may be left out: `tenant.yml`'s then, or 1, 10G and 5. Over it is refused with
 the site's name and the numbers, before any site is asked.
 
 An instance is numbers, not a size's name. `image` is one the site offers, or its name without the
@@ -342,6 +342,23 @@ State is local and the operator's alone (0600, directories 0700), in
 exists**: back it up. An apply that stops part way is taken up by the next one; a guest Proxmox
 made and OpenTofu did not record is refused by name, and is removed by hand.
 
+## A tenant's own images
+
+    ctm image create acme web-base --instance web1
+    ctm instance create acme web2 --image web-base --cores 1 --memory 512M --disk 10G --tenant-keys
+
+`ctm image create` saves an instance as an image of that tenant's, as an AMI is one; `ctm help images` is the
+user's page: what is taken out of it and what is not. The work is cim's (`cim cluster image create`, its
+README has each step): ctm's token has no right to read a disk or to write an image, and gets none. ctm looks the
+instance up in the tenant's own file and state, checks that its number and pool are the tenant's, and passes cim
+the tenant's name, the VM's ID and the image's name; cim's node checks the pool again. Nobody passes a
+VM's ID or a volume to ctm.
+
+The files on the NAS are the record: ctm keeps none. An own image is in the offer with its owner, apart from
+the site's, and another tenant's is not looked at: its name answers as one that nobody has. An instance keeps
+what it was made from, so that removing the image changes nothing of it. `ctm destroy` refuses while the tenant
+has images there.
+
 ## The door
 
 Every command of ctm's is a method of the toolkit API on this host (`anfs rpc`:
@@ -351,7 +368,7 @@ that takes these and refuses everything else, with nothing run.
     ctm.tenant.list, show, create, update, plan, apply, test
     ctm.instance.list, show, create, update, remove, down, up, restart
     ctm.instance.attach                  a stream (ctm help door)
-    ctm.image.list
+    ctm.image.list, show, create, remove
     ctm.public_address.list, create, connect, disconnect, remove
     ctm.public_address_pool.list
     ctm.storage_pool.list

@@ -53,6 +53,7 @@ J
 #!/usr/bin/env bash
 echo "$*" >> "${FAKE_OFFER%/*}/cim.log"
 [[ "$*" != "network address "* ]] || exec python3 "$FAKE_CIM_PY" "${@:3}"
+[[ "$*" != "cluster image "* ]] || exec python3 "${FAKE_CIM_PY%/*}/fake-cim-image.py" "${@:3}"
 [[ "$*" == "cluster offer --site "* ]] || { echo "cim: not asked by ctm: $*" >&2; exit 64; }
 if [[ "$*" == *" --only buckets" ]]; then
   # as cim: the others are not asked, and nothing is ok but this

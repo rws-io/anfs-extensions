@@ -8,7 +8,8 @@ JSON out; it reads no file, no network and no secret. The standard library only.
 
 The request (sh/tenant.sh): {ref, site, tenant: <tenant.yml>, sites: {<site>: <site>.yml},
 stored: {<site>: <GiB of its buckets>}, others: [{ref, name, number, domains}], ledger: {<number>: <ref>}, and for build: offer: <cim cluster
-offer's>, numbers: {<instance>: nn} (as given before), dns: [..]}.
+offer's>, numbers: {<instance>: nn} (as given before), dns: [..],
+was: <the last apply's instances, model.json's>}.
 
 The answer: {problems: [[file, rule, what]...], sums: [[what, used, quota]...], model: {..}}: sums at
 the site, model from build, both only with no problem. update takes {.., update: {site: <the one
@@ -34,6 +35,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import dns  # noqa: E402  (beside this file: -I leaves its directory out)
+import images  # noqa: E402
 import public  # noqa: E402
 
 NAME = re.compile(r"^[a-z]([a-z0-9-]{0,18}[a-z0-9])?$")
@@ -42,6 +44,8 @@ QUOTA = ("instances", "cores", "memory", "disk")
 STATICS, STATICS_DEFAULT = "public_addresses", 1
 # what its buckets may hold together there (sh/buckets.py has them), in GiB, and where a quota does not say
 STORAGE, STORAGE_DEFAULT = "storage", 10
+# the images of its own it may have there (cim's offer lists them: held to it as one is saved)
+IMAGES, IMAGES_DEFAULT = "images", 5
 # what a plan needs of the offer; front_door and buckets are not among them
 NEEDS = ("api", "account", "zone", "range", "mtu", "cpu", "images", "storage", "vxlan")
 # a login at the console: a Linux user's name, and crypt(3)'s sha512, whole. Proxmox passes on what
@@ -192,7 +196,7 @@ class Files:
         if not isinstance(q, dict):
             self.no(f, "quota", "quota: a map: {instances: 2, cores: 2, memory: 1G, disk: 20G}")
             return out
-        self.keys(f, "quota.", q, (*QUOTA, STATICS, STORAGE))
+        self.keys(f, "quota.", q, (*QUOTA, STATICS, STORAGE, IMAGES))
         for k in QUOTA:
             if k not in q:
                 self.no(f, "quota", f"quota.{k}: not said")
@@ -200,6 +204,7 @@ class Files:
                 out[k] = self.number(f, f"quota.{k}", k, q[k])
         # not said: a site's own quota leaves it to tenant.yml's, and that to the default
         out[STATICS] = self.number(f, f"quota.{STATICS}", STATICS, q[STATICS], 0) if STATICS in q else self.quota.get(STATICS, STATICS_DEFAULT)
+        out[IMAGES] = self.number(f, f"quota.{IMAGES}", IMAGES, q[IMAGES], 0) if IMAGES in q else self.quota.get(IMAGES, IMAGES_DEFAULT)
         if STORAGE not in q:
             out[STORAGE] = self.quota.get(STORAGE, STORAGE_DEFAULT)
         else:
@@ -372,13 +377,6 @@ class Files:
                         f"over the quota at {site}: {STORAGE}: its buckets are {held}G together, the quota is {quota[STORAGE]}G")
 
 
-def resolve(name, images):
-    """An image of the offer by its name, or by its name without its date: the newest then."""
-    exact = [i for i in images if i["name"] == name]
-    dated = sorted((i for i in images if re.match(re.escape(name) + r"-[0-9]{8}$", i["name"])), key=lambda i: i["name"])
-    return (exact or dated or [None])[-1]
-
-
 def assign(names, had):
     """A number for each instance: the one it had; a new one gets the lowest that none has, one
     being removed by the same apply included (its VM may still be there)."""
@@ -422,10 +420,16 @@ def build(r, files):
         return no(f"{site}.yml", "instances", "a tenant has 99 instances at a site at most")
     nodes, made, hashes = o["zone"]["nodes"], {}, {}
     for name, i in instances.items():
-        image, nn = resolve(i["image"], o["images"]["images"]), given[name]
+        image, nn, was = images.resolve(i["image"], o, r["tenant"]["name"]), given[name], (r.get("was") or {}).get(name) or {}
+        # one that was made keeps what it was made from, which may be gone: a new name alone makes it again
+        if image is None and name in had and was.get("image_name") == i["image"]:
+            image = {"volid": was["image"]}
         if image is None:
             no(f"{site}.yml", "image", f"instances.{name}.image: {site} does not offer {i['image']} "
-               f"(it offers {', '.join(x['name'] for x in o['images']['images'])})")
+               f"(it offers {', '.join(images.names(o, r['tenant']['name']))})")
+            continue
+        if "disk" in image and i["disk"] < images.gib(image):
+            no(f"{site}.yml", "disk", f"instances.{name}.disk: {i['disk']}G is less than {i['image']}'s, {images.gib(image)}G: a disk does not shrink")
             continue
         vmid = int(f"{octet}{number:03d}{nn:02d}")
         mac = hashlib.sha256(f"{site}/{vmid}".encode()).hexdigest()[:10]
@@ -478,7 +482,7 @@ def update(r):
     want, changed = dict(doc), []
 
     def was(k):
-        default = {STATICS: STATICS_DEFAULT, STORAGE: f"{STORAGE_DEFAULT}G"}
+        default = {STATICS: STATICS_DEFAULT, IMAGES: IMAGES_DEFAULT, STORAGE: f"{STORAGE_DEFAULT}G"}
         return now.get(k, (tenant.get("quota") or {}).get(k, default[k]) if k in default else "none")
 
     if quota:
@@ -520,6 +524,7 @@ def main(what, r):
             used, quota = files.used[r["site"]], files.at(r["site"])
             out["sums"] = [[k, said(k, used[k]), said(k, quota[k])] for k in (*QUOTA, STATICS)]
             out["sums"].append([STORAGE, said("disk", used[STORAGE]), said("disk", quota[STORAGE])])
+            out["images"] = quota[IMAGES]
         if what == "build":
             if r["site"] not in files.instances:
                 files.no(f"{r['site']}.yml", "file", "not there")

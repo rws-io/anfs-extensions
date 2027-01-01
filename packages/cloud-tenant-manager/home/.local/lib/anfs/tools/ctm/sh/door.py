@@ -52,6 +52,10 @@ ALLOWED = {
     "ctm.instance.up": ("write", 540),
     "ctm.instance.restart": ("write", 540),
     "ctm.image.list": ("read", 60),
+    "ctm.image.show": ("read", 60),
+    # the guest's 90 seconds, then cleaning and writing its disk
+    "ctm.image.create": ("write", 5400),
+    "ctm.image.remove": ("write", 240),
     "ctm.public_address.list": ("read", 60),
     "ctm.public_address.create": ("write", 240),
     "ctm.public_address.connect": ("write", 240),

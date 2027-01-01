@@ -67,7 +67,7 @@ ctm_state_dir() { printf '%s/sites/%s/%s\n' "$ANFS_CTM_STATE_HOME" "$SITE" "$REF
 # The files as model.py takes them, into REQUEST; what does not read, into BAD (a line each:
 # file TAB rule TAB what)
 ctm_request() {
-  local f site others="[]" sites="{}" tenant=null ledger="{}" numbers="{}" n r
+  local f site others="[]" sites="{}" tenant=null ledger="{}" numbers="{}" was="{}" n r
   BAD=""
   if ctm_yaml "$DIR/tenant.yml"; then tenant="$REPLY"; else BAD+="tenant.yml"$'\t'"yaml"$'\t'"$REPLY"$'\n'; fi
   while IFS= read -r site; do
@@ -92,11 +92,13 @@ ctm_request() {
   if [[ -n "$SITE" ]]; then
     f="$(ctm_state_dir)/numbers.json"
     [[ ! -s "$f" ]] || numbers="$(cat "$f")"
+    f="$(ctm_state_dir)/model.json"
+    [[ ! -s "$f" ]] || was="$(yq -p=json -o=json -I=0 '.instances // {} | map_values(pick(["image_name", "image"]))' "$f")"
   fi
-  REQUEST="$(REF="$REF" SITE="$SITE" T="$tenant" S="$sites" O="$others" L="$ledger" N="$numbers" DNS="$ANFS_CTM_DNS" B="$(ctm_buckets_used "$REF")" \
+  REQUEST="$(REF="$REF" SITE="$SITE" T="$tenant" S="$sites" O="$others" L="$ledger" N="$numbers" W="$was" DNS="$ANFS_CTM_DNS" B="$(ctm_buckets_used "$REF")" \
     yq -n -o=json -I=0 '{"ref": strenv(REF), "site": strenv(SITE), "tenant": (strenv(T) | from_json),
       "sites": (strenv(S) | from_json), "others": (strenv(O) | from_json), "ledger": (strenv(L) | from_json),
-      "numbers": (strenv(N) | from_json), "stored": (strenv(B) | from_json), "dns": (strenv(DNS) | split(" ") | map(select(. != "")))}')"
+      "numbers": (strenv(N) | from_json), "was": (strenv(W) | from_json), "stored": (strenv(B) | from_json), "dns": (strenv(DNS) | split(" ") | map(select(. != "")))}')"
 }
 
 # model.py's answer into ANSWER, its problems added to BAD
