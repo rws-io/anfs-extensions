@@ -7,11 +7,16 @@
 #
 #   dns:
 #     kind: pcm-dnsmasq
-#     host: node2                  # a host in hosts.yml (os debian) that runs pcm: the site host
+#     host: node2                  # a host in hosts.yml (os debian or raspios) that runs pcm: the site host
 #     listen: 10.40.0.2            # required: the one address it answers on (an address of the host's)
-#     upstream: [10.40.0.1]        # its forwarders; default: the site's lan_dns, as it is now
+#     upstream: [10.40.0.1]        # its forwarders; default: the site's lan_dns, as it is now; []: it
+#                                  # forwards nothing, and refuses every name that is not its own
 #     port: 53                     # the default
 #     lookup: deb.debian.org       # verify: a name outside the site that must resolve
+#     public:                      # the names of public addresses, a zone of its own (none when not said)
+#       zone: sin.rws.example.com  # ip-172-31-1-173.compute.<zone> is 172.31.1.173, and the reverse
+#       blocks: [172.31.1.160/29]  # the blocks; default: the site's public_block. Another cim site's here too
+#       services: {storage: 172.31.1.164}   # storage.<zone> and every name under it: one address
 #
 # On the host, as the account cim reaches it as (the site's ansible user; the backplane: the
 # account cim runs as), with that account's pcm and its stack source (dnsmasq 0.3.0 or later):
@@ -24,12 +29,13 @@
 #      layer's roles/unprivileged_ports: a sysctl drop-in, loaded; never raised)
 #   4. $ANFS_PCM_VOLUMES_DIR/dnsmasq/dnsmasq.d/cim.conf: bound to listen alone, no-resolv, a server=
 #      per upstream, domain= and local=/<site_domain>/, a host-record per name the inventory
-#      states (filter_plugins/dnsmasq_site.py says which and in what order)
+#      states (filter_plugins/dnsmasq_site.py says which and in what order); the public zone, local too
 #   5. ~/.config/anfs/tools/pcm/containers/dnsmasq/local.env (0600): DNSMASQ_DNS_PORT; a line of the person's
 #      is kept
 #   6. pcm up dnsmasq when it is not running; when it runs and cim.conf, local.env or the
 #      resource changed, pcm down then pcm up (dnsmasq reads its config at start alone)
-#   7. it answers: every name in cim.conf at listen:port, as declared (dnsq.py: the host's python3)
+#   7. it answers: every name in cim.conf at listen:port, as declared (dnsq.py: the host's python3); of the
+#      public zone each block's first and last, each service, and that an unknown name is not there
 # verify: the same looked at, every name answered with its address, and lookup resolves through it.
 
 - name: The entry
@@ -46,10 +52,10 @@
         that:
           - dns_entry.host | default('', true) | length > 0
           - dns_entry.host in groups['all']
-          - hostvars[dns_entry.host].os | default('') == 'debian'
+          - hostvars[dns_entry.host].os | default('') in ['debian', 'raspios']
         fail_msg: >-
           {{ dns_entry.name }}: host: {{ dns_entry.host | default('(none)', true) }} is not a host in hosts.yml
-          with os debian (pcm runs there: the site host, node2 in the lab)
+          with os debian or raspios (pcm runs there: the site host, node2 in the lab; a backplane)
         quiet: true
 
     - name: Note it
@@ -58,20 +64,29 @@
           {%- set upstream = dns_entry.upstream if dns_entry.upstream is defined and dns_entry.upstream is not none
                              else (dns_site.lan | default({})).dns | default([]) -%}
           {%- set names = dns_site | dnsmasq_records(dns_entries) -%}
+          {%- set public = dns_entry | dnsmasq_public(dns_entries) -%}
           {{- {'entry': dns_entry, 'mode': dns_mode,
                'listen': dns_entry.listen | default('', true) | string,
                'port': dns_entry.port | default(53, true) | int,
                'upstream': ([upstream] if upstream is string else upstream) | map('string') | list,
                'domain': dns_site.domain | default('', true) | string,
                'lookup': dns_entry.lookup | default('deb.debian.org', true) | string,
+               'forwards': upstream | length > 0, 'public': public,
+               'asked': names.records + public.checks | default([]),
                'records': names.records, 'notes': names.notes} -}}
+
+    - name: Its public zone reads
+      ansible.builtin.assert:
+        that: dns.public.problems | default([]) | length == 0
+        fail_msg: "{{ dns_entry.name }}: {{ dns.public.problems | default([]) | join('; ') }}"
+        quiet: true
 
     - name: It listens on one IPv4 address, forwards to others, in a domain
       ansible.builtin.assert:
         that:
           - dns.listen is match('^([0-9]{1,3}\.){3}[0-9]{1,3}$') and dns.listen != '0.0.0.0'
           - dns.port > 0 and dns.port < 65536
-          - dns.upstream | length > 0
+          - dns.forwards or dns_entry.upstream is defined
           - dns.upstream | select('match', '^([0-9]{1,3}\.){3}[0-9]{1,3}(#[0-9]+)?$') | list | length == dns.upstream | length
           - dns.listen not in dns.upstream
           - dns.domain | length > 0
@@ -79,7 +94,7 @@
         fail_msg: >-
           {{ dns_entry.name }}: listen: {{ dns.listen or '(none)' }} must be an address of the host's (required; never
           0.0.0.0), port 1-65535, upstream: {{ dns.upstream | join(', ') or '(none: the site has no lan_dns)' }} IPv4
-          forwarders, never listen itself (a loop: name them before lan_dns names this server), and the site a
+          forwarders ([] for none), never listen itself (a loop: name them before lan_dns names this server), and the site a
           site_domain and hosts with a target_ip (group_vars/all.yml, hosts.yml)
         quiet: true
 
@@ -103,7 +118,7 @@
     dns_pcm: "{{ anfs_pcm }}"
     dns_path: "{{ anfs_path }}"
     dns_look: "{{ dns.mode != 'apply' }}"
-    dns_conf: "{{ dns.records | dnsmasq_conf(dns.listen, dns.upstream, dns.domain) }}"
+    dns_conf: "{{ dns.records | dnsmasq_conf(dns.listen, dns.upstream, dns.domain, dns.public) }}"
     # what a test points elsewhere: /proc (who holds the port); the ports rootless podman binds only
     # by the sysctl (below 1024)
     dns_proc: /proc
@@ -330,7 +345,8 @@
       ansible.builtin.script:
         cmd: >-
           {{ playbook_dir }}/dnsq.py query {{ dns.listen }} {{ dns.port }}
-          {{ ((dns.records | map(attribute=0) | list) + ([dns.lookup] if dns.mode == 'verify' else [])) | join(' ') }}
+          {{ ((dns.asked | map(attribute=0) | list) + ([dns.public.absent] if dns.public else [])
+              + ([dns.lookup] if dns.mode == 'verify' and dns.forwards else [])) | join(' ') }}
         executable: python3
       register: dns_answers
       until: >-
@@ -356,8 +372,13 @@
           {%- set _ = l.append(['~', unprivileged_ports.line ~ ': rootless podman binds :' ~ dns.port]) -%}
           {%- endif -%}
           {%- if dns_conf_set is changed -%}
-          {%- set _ = l.append(['~', 'dnsmasq.d/cim.conf: ' ~ dns.records | length ~ ' names in ' ~ dns.domain ~ ', forwarding to '
-                                     ~ dns.upstream | join(', ') ~ ', on ' ~ dns.listen ~ ':' ~ dns.port]) -%}
+          {%- set _ = l.append(['~', 'dnsmasq.d/cim.conf: ' ~ dns.records | length ~ ' names in ' ~ dns.domain ~ ', forwarding '
+                                     ~ ('to ' ~ dns.upstream | join(', ') if dns.forwards else 'nothing') ~ ', on ' ~ dns.listen ~ ':' ~ dns.port]) -%}
+          {%- if dns.public -%}
+          {%- set _ = l.append(['~', 'the public zone ' ~ dns.public.zone ~ ': '
+                                     ~ ((['ip-<address>.compute for ' ~ dns.public.blocks | join(', ')] if dns.public.blocks else [])
+                                        + (dns.public.services | dictsort | map('join', ' and all under it at ') | list)) | join('; ')]) -%}
+          {%- endif -%}
           {%- endif -%}
           {%- if dns_env_set is changed -%}
           {%- set _ = l.append(['~', 'local.env: DNSMASQ_DNS_PORT=' ~ dns.port]) -%}
@@ -371,7 +392,7 @@
         dns_problems: >-
           {%- set p = [] -%}
           {%- set got = dns_answers.stdout | default('{}', true) | from_json -%}
-          {%- for r in dns.records -%}
+          {%- for r in dns.asked -%}
           {%- set a = got[r[0]] | default({'rcode': none, 'addresses': []}) -%}
           {%- if a.rcode is none -%}
           {%- set _ = p.append(r[0] ~ ': no answer from ' ~ dns.listen ~ ':' ~ dns.port) -%}
@@ -379,7 +400,10 @@
           {%- set _ = p.append(r[0] ~ ' is ' ~ (a.addresses | join(', ') or 'not found (rcode ' ~ a.rcode ~ ')') ~ ' at ' ~ dns.listen ~ ', not ' ~ r[1]) -%}
           {%- endif -%}
           {%- endfor -%}
-          {%- if dns.mode == 'verify' -%}
+          {%- if dns.public and (got[dns.public.absent] | default({})).rcode | default(none) not in [none, 3] -%}
+          {%- set _ = p.append(dns.public.absent ~ ' is not a name of the public zone, and the answer is not that (rcode ' ~ got[dns.public.absent].rcode ~ ')') -%}
+          {%- endif -%}
+          {%- if dns.mode == 'verify' and dns.forwards -%}
           {%- set a = got[dns.lookup] | default({'rcode': none, 'addresses': []}) -%}
           {%- if a.addresses | length == 0 -%}
           {%- set _ = p.append(dns.lookup ~ ' does not resolve through ' ~ dns.listen ~ ' (rcode ' ~ (a.rcode if a.rcode is not none else 'none: no answer') ~ '; its upstream ' ~ dns.upstream | join(', ') ~ ')') -%}
@@ -393,7 +417,8 @@
         fail_msg: "{{ ((dns_lines | map(attribute=1) | list) + dns_problems) | join('; ') }}"
         success_msg: >-
           {{ inventory_hostname }} ({{ dns.listen }}:{{ dns.port }}): {{ dns.records | length }} names in {{ dns.domain }}
-          answered; {{ dns.lookup }} resolves (through {{ dns.upstream | join(', ') }})
+          answered{{ ', and the public zone ' ~ dns.public.zone if dns.public else '' }};
+          {{ dns.lookup ~ ' resolves (through ' ~ dns.upstream | join(', ') ~ ')' if dns.forwards else 'nothing is forwarded' }}
       when: dns.mode == 'verify'
 
     - name: It answers (apply)
@@ -425,7 +450,9 @@
         dest: "{{ entry_dir }}/outputs.json"
         content: >-
           {{ {'host': dns.entry.host, 'address': dns.listen, 'port': dns.port, 'domain': dns.domain,
-              'upstream': dns.upstream, 'names': dns.records | length} | to_nice_json }}
+              'upstream': dns.upstream, 'names': dns.records | length}
+             | combine({'public': {'zone': dns.public.zone, 'blocks': dns.public.blocks, 'services': dns.public.services}} if dns.public else {})
+             | to_nice_json }}
         mode: "0644"
       changed_when: false
       when: dns.mode == 'apply'

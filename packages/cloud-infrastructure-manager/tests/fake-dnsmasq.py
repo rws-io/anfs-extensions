@@ -5,9 +5,10 @@ server on 127.0.0.1 that answers as cim.conf says, reading it at each query.
   fake-dnsmasq.py <dir> <cim.conf>
 
 Writes its port to <dir>/port and each name asked to <dir>/calls. A name a host-record= gives:
-its address. Another in local=/<domain>/: NXDOMAIN. Any other: 192.0.2.53 when cim.conf has a
+its address; one of a synth-domain='s block, and one in address=/<domain>/, too. Another in a local=/<domain>/: NXDOMAIN. Any other: 192.0.2.53 when cim.conf has a
 server= (forwarded), else REFUSED. <dir>/down present: no answer at all."""
 
+import ipaddress
 import os
 import socket
 import struct
@@ -22,7 +23,7 @@ os.rename(os.path.join(d, "port.tmp"), os.path.join(d, "port"))
 
 
 def config():
-    records, local, servers = {}, None, False
+    records, local, servers, under = {}, [], False, {}
     try:
         with open(conf) as f:
             for line in f:
@@ -31,12 +32,22 @@ def config():
                     name, addr = line.split("=", 1)[1].split(",")[:2]
                     records[name.lower()] = addr
                 elif line.startswith("local=/"):
-                    local = line.split("/")[1].lower()
+                    local.append(line.split("/")[1].lower())
+                elif line.startswith("address=/"):
+                    under[line.split("/")[1].lower()] = line.split("/")[2]
+                elif line.startswith("synth-domain="):
+                    domain, block, prefix = line.split("=", 1)[1].split(",")
+                    for a in ipaddress.IPv4Network(block):
+                        records["%s%s.%s" % (prefix, str(a).replace(".", "-"), domain.lower())] = str(a)
                 elif line.startswith("server="):
                     servers = True
     except OSError:
         pass
-    return records, local, servers
+    return records, local, servers, under
+
+
+def inside(name, domain):
+    return name == domain or name.endswith("." + domain)
 
 
 while True:
@@ -52,11 +63,14 @@ while True:
     name = ".".join(labels).lower()
     with open(os.path.join(d, "calls"), "a") as f:
         f.write(name + "\n")
-    records, local, servers = config()
+    records, local, servers, under = config()
+    below = [d for d in under if inside(name, d)]
     addr, rcode = None, 0
     if name in records:
         addr = records[name]
-    elif local and (name == local or name.endswith("." + local)):
+    elif below:
+        addr = under[below[0]]
+    elif any(inside(name, d) for d in local):
         rcode = 3
     elif servers:
         addr = "192.0.2.53"

@@ -26,6 +26,10 @@
 #     host: node2
 #     listen: 10.40.0.2           # required: the one address it answers on
 #     upstream: [10.40.0.1]       # its forwarders (default: lan_dns as it is); then lan_dns: [10.40.0.2]
+#     public:                     # names for the public addresses: ip-172-31-1-160.compute.<zone>
+#       zone: sin.rws.example.com
+#       blocks: [172.31.1.160/29] # default: the site's public_block
+#       services: {storage: 172.31.1.164}   # storage.<zone>, and every name under it
 #
 #   pxe:                          # PXE on the backplane (kinds/pcm-netboot/README.md): cim device
 #     kind: pcm-netboot           # prepare installs a node over the network, armed for one install

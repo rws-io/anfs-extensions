@@ -10,7 +10,7 @@
 #                  VMs that run node_exporter (lan_agents: cim_lan_agents_json)
 #   entries.json   the pcm-dnsmasq kind's alone (its names): services.yml's and network.yml's
 #                  entries, and the VMs the network entries put on the LAN (cim_lan_hosts:
-#                  lan_hosts, [{name, address, entry}]); {"services": {}, "network": {}, ...}
+#                  lan_hosts, [{name, address, entry}]), and the site's public_block ("" none)
 #   plan.json      what the last run found to do, {"lines": [[<sign>, <what>], ...], "notes":
 #                  [...]} (+ make, ~ change, - take away; a note for a person): the kind's
 #                  playbook writes it, a check run's (plan) and a real one's (apply)
@@ -82,8 +82,8 @@ cim_play_entries_json() {
     rows+="$(N="$name" A="$address" E="$entry" yq -n -o=json -I=0 '{"name": strenv(N), "address": strenv(A), "entry": strenv(E)}'),"
   done < <(cim_lan_hosts)
   lan="[${rows%,}]"
-  SVC="$svc" NET="$net" LAN="$lan" yq -n -o=json -I=2 '{"services": (strenv(SVC) | from_json),
-    "network": (strenv(NET) | from_json), "lan_hosts": (strenv(LAN) | from_json)}'
+  SVC="$svc" NET="$net" LAN="$lan" BLOCK="$(cim_public_block)" yq -n -o=json -I=2 '{"services": (strenv(SVC) | from_json),
+    "network": (strenv(NET) | from_json), "lan_hosts": (strenv(LAN) | from_json), "public_block": strenv(BLOCK)}'
 }
 
 # Where a playbook kind keeps its entry's secrets (an API key, a certificate's pin): made 0700,

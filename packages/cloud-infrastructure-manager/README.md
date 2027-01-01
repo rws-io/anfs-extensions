@@ -140,7 +140,10 @@ whose port another resolver holds (libvirt's dnsmasq on a pmm network's gateway)
 `lan_dns` is not changed for it: once `cim service test dns` passes, with `upstream:` set
 explicitly (else it would forward to itself), point the site at it, `lan_dns: [<listen>]` in
 group_vars/all.yml, then `cim host plan` and `cim host apply` (and `cim network apply <router>` for
-a router with `dnsmasq: true`, which forwards its legs to `lan.dns`). `kinds/pcm-dnsmasq/README.md`.
+a router with `dnsmasq: true`, which forwards its legs to `lan.dns`). With `public: {zone, blocks,
+services}` it also names the public addresses (`ip-172-31-1-160.compute.<zone>`) and services
+(`storage.<zone>` and all under it), a zone it never forwards; `upstream: []` makes it nobody's
+resolver. `kinds/pcm-dnsmasq/README.md`.
 
 **A Debian host's NFS mounts** are declared in hosts.yml, each mount point naming a share of a
 truenas entry (`nfs_mounts: {/mnt/nas/snapshots: nas/snapshots}`; or `<server>:/<export>`). cim

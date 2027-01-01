@@ -6166,6 +6166,7 @@ YML
 dns: {kind: pcm-dnsmasq, host: node2, listen: 172.31.1.102, upstream: [172.31.1.1]}
 openbao: {kind: pcm-openbao, host: node2, names: [vault], snapshots: /mnt/nas/snapshots/openbao}
 YML
+  echo 'public_block: 172.31.1.160/29' >> "$SITES/sg/inventory/group_vars/all.yml"
   ok_record cluster cluster
   printf '%s\n' '{"lines": [["~", "dnsmasq.d/cim.conf: 4 names in sg.rws.internal, forwarding to 172.31.1.1, on 172.31.1.102:53"]], "notes": []}' > "$BATS_TEST_TMPDIR/plan.json"
   export STUB_PLAY_PLAN="$BATS_TEST_TMPDIR/plan.json"
@@ -6180,6 +6181,7 @@ YML
   local wd
   wd="$HOME/.cache/anfs/tools/cim/sites/sg/runs/services/dns"
   [ "$(yq -p=json -r '.services.openbao.names[0] + " " + .services.dns.listen + " " + (.network | keys | length | tostring) + " " + (.lan_hosts | length | tostring)' "$wd/entries.json")" = "vault 172.31.1.102 0 0" ]
+  [ "$(yq -p=json -r .public_block "$wd/entries.json")" = 172.31.1.160/29 ]
   run "$CIM" service plan openbao
   [ "$status" -eq 0 ] || { echo "$output"; false; }
   [ ! -e "$HOME/.cache/anfs/tools/cim/sites/sg/runs/services/openbao/entries.json" ]
@@ -7007,6 +7009,120 @@ YML
   [[ "$FLAT" == *"node2.lab.internal: no answer from 127.0.0.1:$PORT"* ]]
 }
 
+# dnsmasq_public's answer for an entry's public: (JSON) and a site's public_block, and cim.conf's lines for it
+dnsmasq_zone() {
+  python3 -B -c '
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from dnsmasq_site import dnsmasq_public, dnsmasq_conf
+p = dnsmasq_public({"public": json.loads(sys.argv[2])}, {"public_block": sys.argv[3]})
+if sys.argv[4] == "conf":
+    print(dnsmasq_conf([], sys.argv[5], sys.argv[6].split(), "lab.internal", p), end="")
+elif p.get("problems"):
+    for x in p["problems"]: print("PROBLEM " + x)
+else:
+    for x in p["checks"]: print(" ".join(x))
+' "$CIM_LIB/kinds/pcm-dnsmasq/filter_plugins" "$@"
+}
+
+@test "pcm-dnsmasq's public zone: a name for each address of a block, the site's own by default; services; what does not read is said" {
+  local two='{"zone": "Sin.rws.example.com.", "blocks": ["172.31.1.160/29", "172.31.1.168/29"], "services": {"storage": "172.31.1.172"}}'
+  run dnsmasq_zone "$two" "" conf 10.40.0.2 ""
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [ "$(grep -v '^#' <<< "$output" | paste -sd'|' -)" = "listen-address=10.40.0.2|bind-interfaces|no-resolv|no-hosts|domain-needed|domain=lab.internal|local=/lab.internal/|local=/sin.rws.example.com/|synth-domain=compute.sin.rws.example.com,172.31.1.160/29,ip-|synth-domain=compute.sin.rws.example.com,172.31.1.168/29,ip-|address=/storage.sin.rws.example.com/172.31.1.172|local=/storage.sin.rws.example.com/" ] || { echo "$output"; false; }
+  run dnsmasq_zone '{"zone": "sin.rws.example.com"}' 172.31.1.160/29 checks
+  [ "$(paste -sd'|' <<< "$output")" = "ip-172-31-1-160.compute.sin.rws.example.com 172.31.1.160 public 172.31.1.160/29|ip-172-31-1-167.compute.sin.rws.example.com 172.31.1.167 public 172.31.1.160/29" ] || { echo "$output"; false; }
+  local p want
+  while IFS='|' read -r p want; do
+    run dnsmasq_zone "$p" "" checks
+    [[ "$output" == *"PROBLEM $want"* ]] || { echo "$p: $output"; false; }
+  done <<'TXT'
+{}|public.zone: (none) is not a domain
+{"zone": "sin"}|public.zone: sin is not a domain
+{"zone": "a b.com"}|public.zone: a b.com is not a domain
+{"zone": "sin.x.com"}|public: has no blocks (the site declares no public_block) and no services
+{"zone": "sin.x.com", "block": "1"}|public.block: not one of zone, blocks, services
+{"zone": "sin.x.com", "blocks": ["172.31.1.161/29"]}|public.blocks: 172.31.1.161/29 is not a network by its first address
+{"zone": "sin.x.com", "blocks": ["10.0.0.0/8"]}|public.blocks: 10.0.0.0/8 is more than 256 addresses
+{"zone": "sin.x.com", "blocks": ["172.31.1.160/28", "172.31.1.168/29"]}|public.blocks: 172.31.1.160/28 and 172.31.1.168/29 overlap
+{"zone": "sin.x.com", "services": {"compute": "172.31.1.164"}}|public.services: compute is not a name for one
+{"zone": "sin.x.com", "services": {"a.b": "172.31.1.164"}}|public.services: a.b is not a name for one
+{"zone": "sin.x.com", "services": {"storage": "nas"}}|public.services.storage: nas is not an IPv4 address
+TXT
+}
+
+@test "the public zone in dnsmasq itself: answered from its own data, no AAAA is not no name, nothing of it forwarded, another name refused or forwarded" {
+  command -v dnsmasq >/dev/null || skip "no dnsmasq here (the bench has it)"
+  local d="$BATS_TEST_TMPDIR/real" p zone=sin.rws.example.com up
+  mkdir -p "$d"
+  p="$(python3 -c 'import socket; s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+  # its type and name asked: "<rcode> <number of answers> <the last answer's last 4 bytes>"
+  ask() {
+    python3 -B -c '
+import socket, struct, sys
+port, t, n = int(sys.argv[1]), {"A": 1, "AAAA": 28, "HTTPS": 65, "TXT": 16, "PTR": 12}[sys.argv[2]], sys.argv[3]
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.settimeout(1)
+q = struct.pack(">HHHHHH", 7, 0x100, 1, 0, 0, 0) + b"".join(bytes([len(p)]) + p.encode() for p in n.split(".")) + b"\0" + struct.pack(">HH", t, 1)
+for _ in range(20):
+    try:
+        s.sendto(q, ("127.0.0.1", port)); m = s.recv(4096); break
+    except ConnectionRefusedError: __import__("time").sleep(0.1)
+    except socket.timeout: print("none"); sys.exit()
+f, _, an = struct.unpack(">HHH", m[2:8])
+print(f & 15, an, ".".join(map(str, m[-4:])) if an and t == 1 else "")' "$p" "$1" "$2" | sed 's/ $//'
+  }
+  # up: no upstream; one where nothing answers, so a name forwarded has no answer
+  for up in "" 127.0.0.1#9; do
+    dnsmasq_zone '{"zone": "'"$zone"'", "blocks": ["172.31.1.160/29", "172.31.1.168/29"], "services": {"storage": "172.31.1.172"}}' "" conf 127.0.0.1 "$up" > "$d/cim.conf"
+    dnsmasq --keep-in-foreground --log-facility="$d/log$up" --log-queries --port="$p" --pid-file= --conf-file=/dev/null --conf-dir="$d/,*.conf" >/dev/null 2>&1 3>&- &
+    FAKE_PID=$!
+    [ "$(ask A ip-172-31-1-173.compute.$zone)" = "0 1 172.31.1.173" ] || { ask A ip-172-31-1-173.compute.$zone; cat "$d/log$up"; false; }
+    [ "$(ask A ip-172-31-1-160.compute.$zone)" = "0 1 172.31.1.160" ]
+    [ "$(ask A b.storage.$zone)" = "0 1 172.31.1.172" ] && [ "$(ask A storage.$zone)" = "0 1 172.31.1.172" ]
+    for t in AAAA HTTPS; do
+      [ "$(ask $t ip-172-31-1-173.compute.$zone)" = "0 0" ] && [ "$(ask $t b.storage.$zone)" = "0 0" ]
+    done
+    [ "$(ask A ip-172-31-1-176.compute.$zone)" = "3 0" ] && [ "$(ask A x.$zone)" = "3 0" ] && [ "$(ask TXT x.$zone)" = "3 0" ]
+    [[ "$(ask PTR 173.1.31.172.in-addr.arpa)" == "0 1"* ]]
+    [ "$(ask A example.com)" = "$([[ -n "$up" ]] && echo none || echo "5 0")" ]
+    ! grep "forwarded .*$zone" "$d/log$up"
+    kill "$FAKE_PID"; wait "$FAKE_PID" 2>/dev/null || true
+  done
+  grep -q 'forwarded example.com' "$d/log127.0.0.1#9"
+}
+
+@test "pcm-dnsmasq's play with a public zone: a backplane that forwards nothing; the plan names the zone; each block and service asked; a name that is not one" {
+  pcm_dnsmasq_play
+  sed -i 's/os: debian, ansible/os: raspios, ansible/' "$BATS_TEST_TMPDIR/hosts.yml"
+  entry() { printf '{"name": "dns", "kind": "pcm-dnsmasq", "host": "node2", "listen": "127.0.0.1", "port": %s, "upstream": [], "public": %s}\n' "$PORT" "$1" > "$ENTRY/entry.json"; }
+  entry '{"zone": "sin.rws.example.com", "blocks": ["172.31.1.160/29"], "services": {"storage": "172.31.1.164"}}'
+  run "${PLAY[@]}" --check </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [[ "$(yq -p=json -r '.lines[] | .[0] + " " + .[1]' "$ENTRY/plan.json" | paste -sd'|' -)" == *"|~ dnsmasq.d/cim.conf: 6 names in lab.internal, forwarding nothing, on 127.0.0.1:$PORT|~ the public zone sin.rws.example.com: ip-<address>.compute for 172.31.1.160/29; storage and all under it at 172.31.1.164|"* ]] || { cat "$ENTRY/plan.json"; false; }
+  run "${PLAY[@]}" </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  ! grep -q '^server=' "$CONF" && grep -qx 'local=/sin.rws.example.com/' "$CONF"
+  grep -qx 'ip-172-31-1-167.compute.sin.rws.example.com' "$FAKE/calls" && grep -qx 'cim-check.storage.sin.rws.example.com' "$FAKE/calls"
+  [ "$(yq -p=json -o=json -I0 '.public' "$ENTRY/outputs.json")" = '{"blocks":["172.31.1.160/29"],"services":{"storage":"172.31.1.164"},"zone":"sin.rws.example.com"}' ]
+  : > "$FAKE/calls"
+  run "${PLAY[@]}" -e cim_verify=true </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  flat
+  [[ "$FLAT" == *"6 names in lab.internal answered, and the public zone sin.rws.example.com; nothing is forwarded"* ]] || { echo "$FLAT"; false; }
+  ! grep -qx 'deb.debian.org' "$FAKE/calls"
+  # by hand: a block gone, and the zone's own names answered by somebody else
+  sed -i '/^synth-domain=/d; s|^local=/sin.rws.*|server=192.0.2.1|' "$CONF"
+  run "${PLAY[@]}" -e cim_verify=true </dev/null
+  [ "$status" -ne 0 ]
+  flat
+  [[ "$FLAT" == *"ip-172-31-1-160.compute.sin.rws.example.com is 192.0.2.53 at 127.0.0.1, not 172.31.1.160"*"cim-check.sin.rws.example.com is not a name of the public zone, and the answer is not that (rcode 0)"* ]] || { echo "$FLAT"; false; }
+  entry '{"zone": "sin.rws.example.com", "blocks": ["172.31.1.161/29"]}'
+  run "${PLAY[@]}" --check </dev/null
+  [ "$status" -ne 0 ]
+  flat
+  [[ "$FLAT" == *"dns: public.blocks: 172.31.1.161/29 is not a network by its first address"* ]]
+}
+
 @test "pcm-dnsmasq's play refuses: no listen, listen not the host's, upstream itself, its port held by another process (named), an old dnsmasq" {
   pcm_dnsmasq_play
   printf '{"name": "dns", "kind": "pcm-dnsmasq", "host": "node2"}\n' > "$ENTRY/entry.json"
@@ -7018,7 +7134,7 @@ YML
   run "${PLAY[@]}" --check </dev/null
   [ "$status" -ne 0 ]
   flat
-  [[ "$FLAT" == *"upstream: 10.40.0.1 IPv4 forwarders, never listen itself"* ]]
+  [[ "$FLAT" == *"upstream: 10.40.0.1 IPv4 forwarders ([] for none), never listen itself"* ]]
   printf '{"name": "dns", "kind": "pcm-dnsmasq", "host": "node2", "listen": "192.0.2.77", "port": %s}\n' "$PORT" > "$ENTRY/entry.json"
   run "${PLAY[@]}" --check </dev/null
   [ "$status" -ne 0 ]
