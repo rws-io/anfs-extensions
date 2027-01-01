@@ -67,6 +67,8 @@ cim's `pcm-powerdns` kind does all of it, on a site's host.
 - **Another server of port 53 on the host** is no matter, in either order, as long as it has an address of its own: dnsmasq
   with `bind-interfaces` and `listen-address`, in the host's network or published. One on every address (`0.0.0.0`) clashes
   with it.
+- **The host's own programs** reach it as others do, from any of the host's addresses: in the containers is an address of their own
+  (`compose.yml`, `network_mode`), and none of the host's.
 - **Its own address has to be on the host** before the service starts: put it in the network's lasting settings. Where it is
   not there, podman says `Cannot assign requested address`, starts the others, and does not try this one again: `pcm up rws/powerdns`.
 

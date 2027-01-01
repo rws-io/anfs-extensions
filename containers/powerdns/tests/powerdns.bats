@@ -11,7 +11,8 @@ setup_file() {
   command -v podman >/dev/null || skip "no podman"
   # shellcheck disable=SC1091
   value() { sed -n "s/^$1=//p" "$HERE/.env.schema"; }
-  export PDNS PROXY
+  export PDNS PROXY NET
+  NET="$(sed -n 's/^ *network_mode: "\(pasta.*\)"$/\1/p' "$HERE/compose.yml" | sort -u)"   # compose.yml's, the same for both
   PDNS="$(value POWERDNS_IMAGE):$(value POWERDNS_TAG)" PROXY="$(value POWERDNS_PROXY_IMAGE):$(value POWERDNS_PROXY_TAG)"
   export W="$BATS_FILE_TMPDIR" EAST=east-token WEST=west-token
   openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=powerdns -addext 'subjectAltName=IP:127.0.0.1' \
@@ -27,12 +28,12 @@ gone() { podman rm -f -t 2 $N-proxy $N-server $N-copies >/dev/null 2>&1; podman 
 
 # run and state in one volume: on a Mac a socket does not pass through a directory of the host's
 server() {
-  podman run -d --name $N-server --user 0:0 --cap-drop ALL -p 127.0.0.1:15300:5300/udp -p 127.0.0.1:15300:5300/tcp \
+  podman run -d --name $N-server --network "$NET" --user 0:0 --cap-drop ALL -p 127.0.0.1:15300:5300/udp -p 127.0.0.1:15300:5300/tcp \
     -e POWERDNS_NAMESERVER=ns.example.com -v $N-v:/powerdns -v "$HERE/powerdns-pcm:/pcm/powerdns-pcm:ro" --entrypoint sh "$PDNS" \
     -c 'mkdir -p /powerdns/data /powerdns/state /powerdns/run; exec python3 -IBu /pcm/powerdns-pcm server' >/dev/null
 }
 proxy() {
-  podman run -d --name $N-proxy --user 0:0 --cap-drop ALL -p 127.0.0.1:18443:8443 \
+  podman run -d --name $N-proxy --network "$NET" --user 0:0 --cap-drop ALL -p 127.0.0.1:18443:8443 \
     -e "POWERDNS_CLIENTS=${1:-east=$(sum $EAST),west=$(sum $WEST)}" -v $N-v:/powerdns -v "$HERE/proxy-pcm:/pcm/proxy-pcm:ro" \
     -v "$HERE/haproxy.cfg:/powerdns/haproxy.cfg:ro" -v "$HERE/guard.lua:/powerdns/guard.lua:ro" -v "$W/certificate:/certificate:ro" \
     --entrypoint sh "$PROXY" /pcm/proxy-pcm >/dev/null
@@ -82,6 +83,15 @@ code() { dig +time=2 +tries=1 "$@" @127.0.0.1 -p 15300 | grep -oE 'status: [A-Z]
   done
   [ "$(code in.soon.example.com SOA)" = "status: NXDOMAIN" ]
   is 204 ask $EAST DELETE soon.example.com.
+}
+
+@test "neither has an address of the host's: a question from the host itself is not taken for the container's own" {
+  [ "$(grep -c "network_mode: \"$NET\"" "$HERE/compose.yml")" = 2 ]
+  local c
+  for c in server proxy; do
+    podman exec $N-$c cat /proc/net/fib_trie > "$W/fib"
+    [ "$(grep -B1 'host LOCAL' "$W/fib" | grep -oE '[0-9]+(\.[0-9]+){3}' | grep -v '^127\.' | sort -u)" = 192.0.2.2 ]
+  done
 }
 
 @test "without a client's token, or for anything but the zones, nothing is answered" {

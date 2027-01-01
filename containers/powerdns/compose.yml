@@ -11,6 +11,10 @@
 # way to it (guard.lua). All three run as the container's root, which rootless podman makes the account pcm runs as,
 # with none of root's rights: the key is that account's own file, 0600. restart: always, because podman-restart.service starts
 # only those after a boot. The network is pasta's: it hands the callers' addresses on, and no port but these is open.
+#
+# Each has an address of its own in there (-a, -n, -g; one of documentation's, seen nowhere else). pasta gives the container
+# those of the host's card when nothing is said, and a question from the host itself then looks like the container's own and is
+# never answered, once the card has more than one.
 
 x-pcm:
   allow_mounts:
@@ -26,7 +30,7 @@ services:
     entrypoint: ["python3", "-IBu", "/powerdns/powerdns-pcm"]
     command: ["server"]
     restart: always
-    network_mode: pasta
+    network_mode: "pasta:-a,192.0.2.2,-n,24,-g,192.0.2.1"
     cap_drop: [ALL]
     ports:
       - "${POWERDNS_ADDRESS}:${POWERDNS_PORT}:5300/udp"
@@ -50,7 +54,7 @@ services:
     user: "0:0"
     entrypoint: ["sh", "/powerdns/proxy-pcm"]
     restart: always
-    network_mode: pasta
+    network_mode: "pasta:-a,192.0.2.2,-n,24,-g,192.0.2.1"
     cap_drop: [ALL]
     ports:
       - "${POWERDNS_ADDRESS}:${POWERDNS_API_PORT}:8443"
