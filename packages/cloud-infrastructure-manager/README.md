@@ -96,7 +96,8 @@ the block inside `ip_blocks.exposed`. A site that declares neither has nothing o
 - **The tenants' storage** (the truenas kind's `buckets:`) has one address of the block, of its static pool:
   `storage: {address: 172.31.1.167, to: 10.40.0.20}` in the router's entry. The routers send its port 443 to the
   NAS's 8443, from outside and from every tenant, and nothing else of it is answered: not the NAS's page, not the
-  admin API. The NAS sees the routers' shared address as the caller. cim gives that address to nobody, and `list` has it
+  admin API. The NAS sees the routers' shared address as the caller. Its logs have that address for everyone: who
+  asked is not known there. cim gives that address to nobody, and `list` has it
   as `site`. Like a leg it is in the members' files, so each is made anew for it, the backup first.
 - One `set` that takes a VM's address away and gives it another is one change of a router's rules: the
   VM never has both, nor neither, and the connections through the old one end with it.
