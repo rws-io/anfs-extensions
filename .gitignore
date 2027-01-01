@@ -1,0 +1,3 @@
+# Python writes these beside what it runs; they carry the paths of the machine
+__pycache__/
+*.pyc
