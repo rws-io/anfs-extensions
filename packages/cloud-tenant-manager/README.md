@@ -315,6 +315,7 @@ that takes these and refuses everything else, with nothing run.
     ctm.image.list
     ctm.public_address.list, create, connect, disconnect, remove
     ctm.public_address_pool.list
+    ctm.storage_pool.list
     ctm.bucket.list, show, create, update, remove
     ctm.bucket_key.list, create, remove
     ctm.security_group.list, create, update, remove

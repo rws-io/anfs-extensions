@@ -220,6 +220,14 @@ class List:
         if self.change:
             self.lock.close()
 
+    @contextlib.contextmanager
+    def unlocked(self):
+        """What takes long, with the list free for others; read again after it."""
+        self.save()
+        self.lock.close()
+        yield
+        self.__enter__()
+
     def save(self):
         with open(os.open(self.path + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
             json.dump(self.all, f, indent=1, sort_keys=True)
@@ -278,7 +286,7 @@ def wanted(b):
 def shown(r, name, b, have=None):
     o = r["offer"] or {}
     domain = o.get("domain")
-    return {"name": name, "site": r["site"], "status": "ok" if b.get("id") else "pending", "max_size": f"{b['max_size']}G",
+    return {"name": name, "site": r["site"], "status": "pending" if not b.get("id") else "removing" if b.get("removing") else "ok", "max_size": f"{b['max_size']}G",
             "public": b["public"], "cors_origins": b["cors_origins"], "url": f"https://{name}.{domain}" if domain else None,
             "endpoint": o.get("endpoint"), "region": o.get("region"), "certificate": o.get("certificate"),
             "bytes": have["bytes"] if have else None, "objects": have["objects"] if have else None, "keys": len(b["keys"])}
@@ -340,6 +348,8 @@ def update(r, l, g):
     b, want = l.of(r["owner"], r["name"]), settings(r)
     if not b.get("id"):
         raise No("name", "pending", f"{r['name']} was not made to its end: create it again, or remove it")
+    if b.get("removing"):
+        raise No("name", "pending", f"{r['name']} is being removed: remove it again if that did not end")
     changed = sorted(k for k, v in want.items() if b[k] != v)
     if "max_size" in changed and want["max_size"] > b["max_size"]:
         fits(l, r, r["name"], want["max_size"])
@@ -366,7 +376,13 @@ def remove(r, l, g):
                     g.call("DeleteKey", {"id": b["keys"][k]["id"]})
                 del b["keys"][k]
                 l.save()
-            g.empty(name, have["id"], r["owner"])
+            # no key is made to it meanwhile; a run that ends in between leaves it so, and remove --force goes on
+            b["removing"] = True
+            with l.unlocked():
+                g.empty(name, have["id"], r["owner"])
+            if name not in l.buckets or l.buckets[name].get("id") != have["id"]:   # another run was first
+                return {"name": name, "objects": have["objects"], "bytes": have["bytes"]}
+            b = l.buckets[name]
         try:
             with gone():
                 g.call("DeleteBucket", {"id": have["id"]})
@@ -407,8 +423,8 @@ def key_create(r, l, g):
         raise No("name", "taken", f"{r['bucket']} has a key {name} already: its secret was given when it was made, and is not kept", 73)
     if len(b["keys"]) >= KEYS:
         raise No("name", "quota", f"a bucket has {KEYS} keys at most")
-    if not b.get("id"):
-        raise No("bucket", "pending", f"{r['bucket']} was not made to its end: create it again")
+    if not b.get("id") or b.get("removing"):
+        raise No("bucket", "pending", f"{r['bucket']} is being removed" if b.get("removing") else f"{r['bucket']} was not made to its end: create it again")
     made = g.call("CreateKey", body={"name": f"{r['owner']}/{r['bucket']}/{name}"})
     try:
         g.call("AllowBucketKey", body={"bucketId": b["id"], "accessKeyId": made["accessKeyId"], "permissions": ACCESS[r["access"]]})
@@ -443,6 +459,8 @@ def test(r, l, g):
         odd, have = [], g.info(name)
         if not b.get("id"):
             odd.append("not made to its end (ctm bucket create again)")
+        elif b.get("removing"):
+            odd.append("not removed to its end (ctm bucket remove --force again)")
         elif not have:
             odd.append("not there")
         else:
@@ -467,7 +485,13 @@ def test(r, l, g):
     return {"checks": checks}
 
 
-ASKED = {"list": rows, "create": create, "update": update, "remove": remove, "key-list": key_list, "key-create": key_create,
+def pool(r, l, _):
+    o, total = r["offer"], r["offer"]["limit"] // GIB
+    free = max(total - sum(b["max_size"] for b in l.buckets.values()), 0)
+    return {"total": f"{total}G", "free": f"{free}G", "region": o.get("region"), "endpoint": o.get("endpoint"), "certificate": o.get("certificate")}
+
+
+ASKED = {"pool": pool, "list": rows, "create": create, "update": update, "remove": remove, "key-list": key_list, "key-create": key_create,
          "key-remove": key_remove, "test": test}
 
 
@@ -475,9 +499,9 @@ def main(what, r):
     offer = r.get("offer")
     if not offer and what not in ("list", "key-list"):
         raise No("site", "unavailable", f"{r['site']} has no storage")
-    with List(r["list"], what not in ("list", "key-list", "test")) as l:
+    with List(r["list"], what not in ("pool", "list", "key-list", "test")) as l:
         g = None
-        if offer and what != "key-list":
+        if offer and what not in ("pool", "key-list"):
             if what == "list":
                 with contextlib.suppress(No):
                     g = Garage(offer)

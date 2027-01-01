@@ -316,8 +316,8 @@ cli_group bucket "A tenant's buckets: storage with S3's protocol"
 cli_cmd "bucket list" "A tenant's buckets, and what is in them
 
 USED and OBJECTS as the storage says now. STATUS: ok; pending: one whose making did not end (create it
-again, or remove it)." "${_tenant[@]}" \
-  --table "BUCKET:name STATUS:status SITE:site MAX_SIZE:max_size USED:bytes# OBJECTS:objects# PUBLIC:public? KEYS:keys# :cors_origins[] :url :endpoint :region" \
+again, or remove it); removing: one that is being emptied (remove it again if that did not end)." "${_tenant[@]}" \
+  --table "BUCKET:name STATUS:status SITE:site MAX_SIZE:max_size USED:bytes# OBJECTS:objects# PUBLIC:public? KEYS:keys# :cors_origins[] :url :endpoint :region :certificate" \
   --example "ctm bucket list acme"
 cli_cmd "bucket show" "One bucket: its size, its address, who reads it" \
   "${_tenant[@]}" --arg "name: The bucket" "${_site[@]}" \
@@ -351,6 +351,12 @@ tenant for 30 days: until then no other can take it." --changes --host \
   --opt "-f --force: With every object in it" \
   "${_tenant[@]}" --arg "name: The bucket" "${_site[@]}" \
   --example "ctm bucket rm acme acme-uploads"
+cli_group storage-pool "The storage a site gives out"
+cli_cmd "storage-pool list" "What a site has of storage for buckets, and how much is left to give
+
+One row, or nothing at a site that has none. FREE: what no bucket has, as their sizes count whole." \
+  --opt "--site SITE: The site" --table "POOL:pool TOTAL:total FREE:free REGION:region ENDPOINT:endpoint CERTIFICATE:certificate" \
+  --example "ctm storage-pool list --site lab"
 cli_group bucket-key "The keys a tenant's buckets are used with"
 cli_cmd "bucket-key list" "The keys of a tenant's buckets; never a secret" \
   "${_tenant[@]}" --opt "--bucket BUCKET: Of this one alone" \
@@ -649,11 +655,13 @@ There is one copy, on the site's NAS: keep another of what must not be lost.
 
 ON THE DOOR (ctm help door). Each acts at once: no plan, no apply
 
+  ctm.storage_pool.list {site}
+      [{pool, total, free, region, endpoint, certificate}]: one row; [] at a site with no
+      storage. certificate: site, or own: one that clients have to be given
   ctm.bucket.list {tenant}
       [{name, status, site, max_size, bytes, objects, public, keys, cors_origins, url,
-      endpoint, region}]   bytes and objects are null when the storage does not answer
-  ctm.bucket.show {tenant, name, site}        the same of one, and certificate: site, or
-      own: one that clients have to be given
+      endpoint, region, certificate}]   bytes and objects are null when the storage does not answer
+  ctm.bucket.show {tenant, name, site}        the same of one
   ctm.bucket.create {tenant, name, max_size, public, cors_origin: [..], site}
       Fails: name invalid, taken (another tenant's too: whose is not said);
       max_size invalid, quota (the tenant's), exhausted (the site's); cors_origin invalid
@@ -1941,11 +1949,23 @@ _bucket_rows() {
   STORED="$(CLI_JSON=false ctm_stored 2>/dev/null; printf '%s' "$STORED")" || STORED=""
   ctm_buckets list || ctm_buckets_no
   if [[ "$(ctm_b .asked)" != true ]]; then why="$(ctm_b .why)"; anfs_warn "$SITE's storage was not asked what is in them${why:+: $why}"; fi
-  ctm_b '.rows[] | [.name, .status, .site, .max_size, .bytes // "", .objects // "", .public, .keys, (.cors_origins | join(" ")), .url // "", .endpoint // "", .region // ""] | map(tostring) | join("\x1f")' \
+  ctm_b '.rows[] | [.name, .status, .site, .max_size, .bytes // "", .objects // "", .public, .keys, (.cors_origins | join(" ")), .url // "", .endpoint // "", .region // "", .certificate // ""] | map(tostring) | join("\x1f")' \
     | while IFS=$'\x1f' read -r -a row; do anfs_row "${row[@]}"; done
 }
 
 cmd_bucket_list() { ctm_ref_die "$1"; _each_site _bucket_rows; }
+
+cmd_storage_pool_list() {
+  SITE="${CLI_OPT[site]:-}"
+  [[ -n "$SITE" ]] || cli_field_err site required "say the site: --site SITE"
+  [[ "$SITE" =~ ^[a-z][a-z0-9-]*$ ]] || cli_field_err site invalid "$SITE is not a site's name"
+  ctm_offer
+  if [[ "$(yq -p=json -oy '.buckets.ok // false' <<< "$OFFER")" == true ]]; then
+    TENANT=-/- STORED="$(yq -p=json -o=json -I=0 '.buckets' <<< "$OFFER")"
+    ctm_buckets pool || ctm_buckets_no
+    anfs_row buckets "$(ctm_b .total)" "$(ctm_b .free)" "$(ctm_b .region)" "$(ctm_b .endpoint)" "$(ctm_b .certificate)"
+  fi | anfs_table
+}
 
 cmd_bucket_show() {
   local k

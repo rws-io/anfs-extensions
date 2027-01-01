@@ -173,3 +173,49 @@ g() { yq -p=json -o=json -I=0 "$1" "$GARAGE"; }
     python3 -IB "$PKG/home/.local/lib/anfs/tools/ctm/sh/door.py" methods | grep -qx "ctm.$m" || { echo "$m"; false; }
   done
 }
+
+@test "buckets: one that is emptied keeps nobody waiting, takes no key and no change, and its removal goes on where it ended" {
+  ok bucket create acme files; ok bucket-key create acme files app
+  yq -i -p=json -o=json '.buckets[0].objects = 2 | .buckets[0].bytes = 9' "$GARAGE"
+  # what is asked while the objects go; then the emptying ends half way, and the second time to its end
+  cat > "$T/during.py" <<'PY'
+import json, os, runpy, subprocess, sys
+m = runpy.run_path(sys.argv[1]); out = open(os.environ["T"] + "/during.out", "w")
+def empty(self, name, id, owner):
+    for c in json.loads(os.environ["DURING"]):
+        p = subprocess.run([os.environ["CTM"], *c, "--json"], capture_output=True, text=True)
+        out.write(f"{' '.join(c)}: {p.returncode} {p.stdout}{p.stderr}\n"); out.flush()
+    if os.environ.get("HALF"):
+        raise OSError("cut")
+    g = json.load(open(os.environ["GARAGE"])); g["buckets"][0]["objects"] = 0; json.dump(g, open(os.environ["GARAGE"], "w"))
+m["Garage"].empty = empty
+r = json.load(sys.stdin)
+try:
+    print(json.dumps(m["main"]("remove", r)))
+except OSError as e:
+    print("ended:", e)
+PY
+  req="$(S="$STATE/sites/lab/buckets.json" yq -n -o=json -I=0 '{"site": "lab", "owner": "lab/acme", "name": "files", "force": true, "list": strenv(S)}')"
+  req="$(R="$req" yq -p=json -o=json -I=0 '{"offer": .buckets} as $o | strenv(R) | from_json | . * $o' "$FAKE_OFFER")"
+  export T CTM GARAGE DURING='[["bucket","create","beta","theirs"],["bucket-key","create","acme","files","late"],["bucket","update","acme","files","--public"],["bucket","list","acme"]]'
+  HALF=1 run python3 -IB "$T/during.py" "$PKG/home/.local/lib/anfs/tools/ctm/sh/buckets.py" <<< "$req"
+  [[ "$output" == *"ended: cut"* ]] || { echo "$output"; false; }
+  grep -q '^bucket create beta theirs: 0 ' "$T/during.out" || { cat "$T/during.out"; false; }
+  grep -q '^bucket-key create acme files late: 1 .*pending' "$T/during.out"
+  grep -q '^bucket update acme files --public: 1 .*pending' "$T/during.out"
+  grep -q '"status": *"removing"' "$T/during.out"
+  go test acme; [ "$status" -eq 1 ]
+  DURING='[]' run python3 -IB "$T/during.py" "$PKG/home/.local/lib/anfs/tools/ctm/sh/buckets.py" <<< "$req"
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [ "$("$CTM" bucket list acme --json)" = "[]" ]
+  [ "$("$CTM" bucket list beta --json | yq -p=json '.[0].name')" = theirs ]
+}
+
+@test "storage-pool list: what the site has and what is left; nothing at a site with none" {
+  ok bucket create acme files --max-size 5G
+  ok storage-pool list --site lab --json
+  [ "$(yq -p=json -o=json -I=0 '.[0] | [.total, .free, .region, .endpoint, .certificate]' <<< "$output")" = '["20G","15G","sin","https://storage.sin.example.com","site"]' ]
+  offer 'del(.buckets)'
+  ok storage-pool list --site lab --json
+  [ "$output" = "[]" ]
+}

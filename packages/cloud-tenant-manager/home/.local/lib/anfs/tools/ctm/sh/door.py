@@ -59,6 +59,7 @@ ALLOWED = {
     "ctm.security_group.create": ("write", 240),
     "ctm.security_group.update": ("write", 240),
     "ctm.security_group.remove": ("write", 60),
+    "ctm.storage_pool.list": ("read", 60),
     "ctm.bucket.list": ("read", 120),
     "ctm.bucket.show": ("read", 120),
     "ctm.bucket.create": ("write", 240),
