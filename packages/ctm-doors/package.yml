@@ -1,0 +1,13 @@
+version: 0.1.0
+author: rjayroach
+description: "ctm's doors on other hosts, each as a socket here, over ssh"
+categories: [utils]
+# A user service for each door (install.sh); systemd's linger, so they are there without a login
+platforms: [linux]
+depends: [anfs/core, anfs/linger]
+links: [.local/lib/anfs/tools/ctm-doors/]
+system:
+  linux: [socat]
+  debian: [socat, openssh-client]
+meta:
+  layer: common

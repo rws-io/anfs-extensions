@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# door listen <conf> <socket>   one door of ctm's on another host, as a socket here (a user service of
+#                               rws/ctm-doors: install.sh). Each connection to it is an ssh of its own
+# door ssh <conf>               one connection, on stdin and stdout: what a connection to the socket runs
+#
+# <conf> is an ssh_config with one host in it, "door". Its key can do one thing there, join ctm's door, so nothing is asked
+# for here: no command, no shell, no forwarding. What the file says of these options is not taken.
+#
+# The connections share one ssh connection while it lives (ControlMaster), so a new one costs a round trip, not a
+# login. sshd takes ten in one; the next makes a login of its own. A connection that says nothing for half a minute is
+# given up, and the one after it starts anew.
+set -euo pipefail
+what="${1:-}" conf="${2:?}"
+[[ -r "$conf" ]] || { echo "ctm-doors: no $conf" >&2; exit 78; }
+
+case "$what" in
+  listen)
+    socket="${3:?}" self="$(readlink -f "${BASH_SOURCE[0]}")"
+    # socat's own words for its addresses
+    [[ "$self$conf$socket" != *[\ ,:\"\'\\!\(\)\[\]\{\}]* ]] || { echo "ctm-doors: a path with a space or one of , : ! ( ) [ ] { } quotes is none for socat" >&2; exit 78; }
+    (( ${#socket} < 100 )) || { echo "ctm-doors: $socket is too long for a socket" >&2; exit 78; }
+    umask 077
+    mkdir -p "${socket%/*}"
+    # one that closes first is waited for 5 seconds: what was asked goes on at ctm all the same
+    exec socat -t 5 "UNIX-LISTEN:$socket,fork,unlink-early,mode=0600,max-children=48" "EXEC:$self ssh $conf"
+    ;;
+  ssh)
+    run="${XDG_RUNTIME_DIR:-/run/user/$UID}/ctm-doors"
+    mkdir -p -m 0700 "$run"
+    exec ssh -T -a -x -F "$conf" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no \
+      -o ClearAllForwardings=yes -o PermitLocalCommand=no -o EscapeChar=none -o RequestTTY=no -o LogLevel=ERROR \
+      -o ConnectTimeout=10 -o ServerAliveInterval=10 -o ServerAliveCountMax=3 \
+      -o ControlMaster=auto -o ControlPersist=yes -o ControlPath="$run/%C" door
+    ;;
+  *) echo "door: listen or ssh" >&2; exit 64 ;;
+esac
