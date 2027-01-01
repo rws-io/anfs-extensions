@@ -33,7 +33,7 @@ In `ANFS_CTM_TENANTS_DIR` (infra's `tenants/`: `ctm config set ANFS_CTM_TENANTS_
 name: acme
 number: 1                  # 1 to 254: its own for good, the same at every site
 sites: [lab]
-quota: {instances: 2, cores: 2, memory: 1G, disk: 20G, public_addresses: 1}   # at each of its sites
+quota: {instances: 2, cores: 2, memory: 1G, disk: 20G, public_addresses: 1, storage: 10G}   # at each of its sites
 ssh_keys: ["ssh-ed25519 AAAA... op"]   # optional: for the instances that take them
 ```
 
@@ -46,7 +46,7 @@ quota: {instances: 4, cores: 8, memory: 8G, disk: 80G}   # optional: this site's
 
 The quota holds at each site by itself: instances at one do not count at another. A site's own
 `quota:` takes the place of `tenant.yml`'s there, its first four numbers all said. `public_addresses`, the
-static ones, may be left out: `tenant.yml`'s then, or 1. Over it is refused with
+static ones, and `storage`, its buckets together, may be left out: `tenant.yml`'s then, or 1 and 10G. Over it is refused with
 the site's name and the numbers, before any site is asked.
 
 An instance is numbers, not a size's name. `image` is one the site offers, or its name without the
@@ -145,6 +145,33 @@ next apply gives the routers all of it again.
 A guest that shuts itself down keeps its dynamic address: ctm sees only what it did itself. A new
 tenant has no leg on the router yet, so its instances are made without an address, and the first apply after the
 leg gives it. An instance made again from another image is closed meanwhile and keeps its address.
+
+## Buckets
+
+Storage with S3's protocol, where the site's NAS has it (cim's `buckets:`, the offer's `buckets`). `ctm help
+storage` is the user's page and the methods'. A bucket is `https://<bucket>.<the site's domain for storage>`; what
+uses it has a key of that bucket's alone.
+
+    ctm bucket create acme acme-uploads --max-size 5G --cors-origin https://app.example.com
+    ctm bucket-key create acme acme-uploads app    # the secret is shown once
+    ctm bucket update acme acme-site --public; ctm bucket list acme
+
+- **Buckets are not in the tenant's files**, and no apply makes or removes one. A bucket is data: a line gone
+  from a file, or a file from an old commit, must not be a bucket gone. The site's list in ctm's state,
+  `sites/<site>/buckets.json` (0600), has them: whose each name is, its settings, its keys' IDs. Garage knows no
+  tenants, so **back the list up** with the rest of the state.
+- **A name is one tenant's among all.** `taken` does not say whose. A removed one is held for its tenant for 30
+  days (`HELD`), so that no other gets what old links still ask for.
+- **Sizes count whole**, in the quota (`storage`, 10G when not said) and against what the site has for
+  all: what is given out is there. Garage refuses a write past a bucket's size.
+- **A secret is in one answer and nowhere else**: not in ctm's state, a log or a later answer. ctm's token at
+  Garage cannot ask for it.
+- `ctm test` compares each bucket with the list: its size, who reads it, its origins, its keys' rights.
+  `ctm bucket update` puts back what was changed by hand.
+- A tenant with buckets is not destroyed. A bucket with objects is not removed without `--force`.
+
+`sh/buckets.py` is all of it. The list is written before Garage is asked, so a run that ends in between leaves the
+bucket `pending`, its tenant's: `create` again ends it.
 
 ## When it is done
 
@@ -288,6 +315,8 @@ that takes these and refuses everything else, with nothing run.
     ctm.image.list
     ctm.public_address.list, create, connect, disconnect, remove
     ctm.public_address_pool.list
+    ctm.bucket.list, show, create, update, remove
+    ctm.bucket_key.list, create, remove
     ctm.security_group.list, create, update, remove
     rpc.discover, anfs.version.show      what an SDK asks first; ctm's part alone
 
@@ -320,6 +349,7 @@ the new one.
 `tests/answers.bats` is the wait until an instance answers.
 `tests/public.bats` is public addresses and security groups, with cim's own `sh/public.py` behind the stand-in
 (`tests/fake-cim.py`), and checks after each run that no router sent to an instance that was not there.
+`tests/buckets.bats` is buckets and keys, with a stand-in for Garage (`tests/fake-garage.py`).
 `tests/provider.bats` runs the real OpenTofu and provider against the stand-in API, which refuses
 what ctm's rights, as documented, do not allow; it needs the network. `tests/made-by-0.4.0` is what
 that ctm left (files, state, VMs), which a later one has to plan no change for. `tests/app.bats` is what a

@@ -52,6 +52,8 @@ source "$ANFS_CTM_LIB_HOME/sh/tenant.sh"
 source "$ANFS_CTM_LIB_HOME/sh/tofu.sh"
 # shellcheck source=/dev/null
 source "$ANFS_CTM_LIB_HOME/sh/public.sh"
+# shellcheck source=/dev/null
+source "$ANFS_CTM_LIB_HOME/sh/buckets.sh"
 
 # shellcheck disable=SC2034 # read by cli.sh
 CLI_TOOL=ctm
@@ -91,6 +93,7 @@ and <site>.yml (no instance yet) in ANFS_CTM_TENANTS_DIR. Nothing in the cluster
   --opt "--memory SIZE: The quota: memory in all (default 1G)" \
   --opt "--disk SIZE: The quota: disk in all (default 20G)" \
   --opt "--public-addresses N: The quota: static public addresses (default 1)" \
+  --opt "--storage SIZE: The quota: its buckets together (default 10G; 0G: none)" \
   --example "ctm create lab/acme --site lab --ssh-key ~/.ssh/id_ed25519.pub"
 cli_cmd "tenant update" "Change a tenant's quota or its keys
 
@@ -105,6 +108,7 @@ were made with, until somebody changes them inside. Neither needs an apply." \
   --opt "--memory SIZE: The quota: memory in all" \
   --opt "--disk SIZE: The quota: disk in all" \
   --opt "--public-addresses N: The quota: static public addresses" \
+  --opt "--storage SIZE: The quota: its buckets together" \
   --opt "--ssh-public-key TEXT...: A public key, its one line; one for each who logs in" \
   --opt "--no-keys: No key: each new instance has its own" \
   --example "ctm update acme --cores 4 --memory 4G" --example "ctm update acme --site lab --disk 40G"
@@ -308,6 +312,61 @@ Refused while an instance has it." --changes \
   "${_tenant[@]}" --arg "name: The group" "${_site[@]}" \
   --example "ctm security-group rm acme web"
 unset _rule
+cli_group bucket "A tenant's buckets: storage with S3's protocol"
+cli_cmd "bucket list" "A tenant's buckets, and what is in them
+
+USED and OBJECTS as the storage says now. STATUS: ok; pending: one whose making did not end (create it
+again, or remove it)." "${_tenant[@]}" \
+  --table "BUCKET:name STATUS:status SITE:site MAX_SIZE:max_size USED:bytes# OBJECTS:objects# PUBLIC:public? KEYS:keys# :cors_origins[] :url :endpoint :region" \
+  --example "ctm bucket list acme"
+cli_cmd "bucket show" "One bucket: its size, its address, who reads it" \
+  "${_tenant[@]}" --arg "name: The bucket" "${_site[@]}" \
+  --detail "name:Name status site max_size bytes#:Used objects# public? cors_origins[] url endpoint region certificate keys#" \
+  --example "ctm bucket show acme acme-uploads"
+cli_cmd "bucket create" "A new bucket, at once
+
+Its name is its own among all tenants', as it is a part of its address. Its size counts in the quota
+(storage), whole, whatever is in it. Without --public nothing of it is read without a key. What uses it
+needs a key: ctm bucket-key create." \
+  "${_tenant[@]}" --arg "name: 3 to 63 lower-case letters, digits and dashes" "${_site[@]}" \
+  --opt "--max-size SIZE: How much it holds: 5G (default 1G)" \
+  --opt "--public: Anyone reads an object by its address; nobody lists or writes without a key" \
+  --opt "--cors-origin ORIGIN...: A site whose pages may use it: https://app.example.com" \
+  --example "ctm bucket create acme acme-uploads --max-size 5G"
+cli_cmd "bucket update" "Change a bucket's size, who reads it, or its origins
+
+At once. A size below what is in it only refuses what is written from then on. The origins given are all
+it has." "${_tenant[@]}" --arg "name: The bucket" "${_site[@]}" \
+  --opt "--max-size SIZE: How much it holds" \
+  --opt "--public: Anyone reads an object by its address" \
+  --opt "--no-public: Nothing without a key" \
+  --opt "--cors-origin ORIGIN...: All the sites whose pages may use it" \
+  --opt "--no-cors: None" \
+  --example "ctm bucket update acme acme-uploads --max-size 10G" --example "ctm bucket update acme acme-site --public"
+cli_cmd "bucket remove" "Remove a bucket and its keys
+
+Refused while there is anything in it: --force removes that too, for good. Its name is held for the
+tenant for 30 days: until then no other can take it." --changes --host \
+  --opt "-n --dry-run: Say what would be done; change nothing" \
+  --opt "-f --force: With every object in it" \
+  "${_tenant[@]}" --arg "name: The bucket" "${_site[@]}" \
+  --example "ctm bucket rm acme acme-uploads"
+cli_group bucket-key "The keys a tenant's buckets are used with"
+cli_cmd "bucket-key list" "The keys of a tenant's buckets; never a secret" \
+  "${_tenant[@]}" --opt "--bucket BUCKET: Of this one alone" \
+  --table "KEY:name BUCKET:bucket ACCESS:access ACCESS_KEY_ID:access_key_id SITE:site" \
+  --example "ctm bucket-key list acme"
+cli_cmd "bucket-key create" "A new key to a bucket; its secret is shown this once
+
+For that bucket alone. ctm does not keep the secret and nobody can ask for it again: one that is lost is
+removed, and another made." \
+  "${_tenant[@]}" --arg "bucket: The bucket" --arg "name: Its name: 1 to 20 lower-case letters, digits and dashes" "${_site[@]}" \
+  --opt "--access ACCESS: read_write or read_only (default read_write)" \
+  --example "ctm bucket-key create acme acme-uploads app"
+cli_cmd "bucket-key remove" "Remove a key: it opens nothing from then on" --changes --host \
+  --opt "-n --dry-run: Say what would be done; change nothing" \
+  "${_tenant[@]}" --arg "bucket: The bucket" --arg "name: The key" "${_site[@]}" \
+  --example "ctm bucket-key rm acme acme-uploads app"
 cli_group image "The images a site offers"
 cli_cmd "image list" "The images a site offers
 
@@ -347,6 +406,7 @@ cli_topic files "A tenant's two files, and the numbers ctm gives"
 cli_topic door "How a program asks ctm, and what it may ask"
 cli_topic public "Public addresses and security groups: what each does, and when"
 cli_topic public-door "Their methods on the door: params, results, failures"
+cli_topic storage "Buckets and their keys: what a program uses, and on the door"
 cli_topic isolation "The drills that prove tenants apart, from inside an instance"
 
 topic_files() {
@@ -358,7 +418,8 @@ topic_files() {
   number: 1              # 1 to 254, its own for good, the same at every site
   sites: [lab]
   quota: {instances: 2, cores: 2, memory: 1G, disk: 20G,    # at each site
-          public_addresses: 1}                              # not said: 1
+          public_addresses: 1,                              # not said: 1
+          storage: 10G}                                     # its buckets; not said: 10G
   ssh_keys: ["ssh-ed25519 AAAA... op"]                      # public ones; optional
 
   # lab/acme/lab.yml: what it has at the site lab
@@ -430,6 +491,8 @@ refuses every other, with nothing run:
   ctm.public_address.list, create, connect, disconnect, remove
   ctm.public_address_pool.list
   ctm.security_group.list, create, update, remove
+  ctm.bucket.list, show, create, update, remove
+  ctm.bucket_key.list, create, remove
   ctm.image.list
   rpc.discover, anfs.version.show    what a client asks first; ctm's part alone
                                      (discover takes method: one of these)
@@ -552,6 +615,62 @@ instance is made, and the next ctm apply gives it its address.
 
 A change that a router did not confirm is said, and ctm list has the tenant as failed: ctm
 apply gives the routers all of it again.
+TOPIC
+}
+
+topic_storage() {
+  cat <<'TOPIC'
+A bucket holds a tenant's files, on the site's storage and apart from every
+instance. Any program that speaks S3's protocol uses it, with four values:
+
+  endpoint            https://storage.<region>.<domain>   (ctm bucket show)
+  region              the site's; signatures with another are refused
+  bucket              its name; its own address is https://<bucket>.<the endpoint's host>
+  access key          an ID and a secret: ctm bucket-key create
+
+  ctm bucket create acme acme-uploads --max-size 5G --cors-origin https://app.example.com
+  ctm bucket-key create acme acme-uploads app        the secret is shown once
+
+private   nothing is read, listed or written without a key, or a link signed with one.
+public    anyone who reaches the storage reads an object by its address. Listing and
+          writing still take a key. --no-public closes it at once.
+origins   a page of another site uses the bucket from a browser only when its origin
+          is named (CORS). It opens nothing by itself.
+size      --max-size is counted whole in the tenant's quota (storage). A write past it
+          is refused (403).
+name      unique among all tenants, as it is a DNS name. One that is removed is held for
+          its tenant for 30 days.
+
+Not there, as Amazon's S3 has it: versions of an object, bucket policies, object lock.
+If-None-Match and an upload's ACL are taken and do nothing: keep no OpenTofu state with
+use_lockfile in a bucket.
+
+There is one copy, on the site's NAS: keep another of what must not be lost.
+
+ON THE DOOR (ctm help door). Each acts at once: no plan, no apply
+
+  ctm.bucket.list {tenant}
+      [{name, status, site, max_size, bytes, objects, public, keys, cors_origins, url,
+      endpoint, region}]   bytes and objects are null when the storage does not answer
+  ctm.bucket.show {tenant, name, site}        the same of one, and certificate: site, or
+      own: one that clients have to be given
+  ctm.bucket.create {tenant, name, max_size, public, cors_origin: [..], site}
+      Fails: name invalid, taken (another tenant's too: whose is not said);
+      max_size invalid, quota (the tenant's), exhausted (the site's); cors_origin invalid
+  ctm.bucket.update {tenant, name, max_size, public or no_public, cors_origin: [..] or
+      no_cors, site}
+      Its result has changed: what was. Fails: name unknown, pending; as create
+  ctm.bucket.remove {tenant, name, force, site}
+      Fails: name unknown, not_empty (force: true removes what is in it; it may take long)
+  ctm.bucket_key.list {tenant, bucket}        [{name, bucket, access, access_key_id, site}]
+  ctm.bucket_key.create {tenant, bucket, name, access, site}
+      {.., access_key_id, secret_access_key, endpoint, region}: the secret is in this
+      answer and nowhere else. access: read_write (not said), read_only
+      Fails: bucket unknown; name invalid, taken, quota (10 a bucket); access invalid
+  ctm.bucket_key.remove {tenant, bucket, name, site}      Fails: bucket, name unknown
+
+Any may fail with field site: unavailable (no storage there, or not now), unconfirmed (no
+answer: ask for the bucket before trying again), refused, locked (75: ask again).
 TOPIC
 }
 
@@ -806,6 +925,7 @@ _quota_read() {
   [[ "${CLI_OPT[public-addresses]:-1}" =~ ^(0|[1-9][0-9]{0,2})$ ]] || cli_field_err public_addresses invalid "--public-addresses: ${CLI_OPT[public-addresses]} is not a number"
   [[ "${CLI_OPT[memory]:-1G}" =~ ^[1-9][0-9]{0,6}[MG]$ ]] || cli_field_err memory invalid "--memory: write 512M or 2G"
   [[ "${CLI_OPT[disk]:-20G}" =~ ^[1-9][0-9]{0,6}[GT]$ ]] || cli_field_err disk invalid "--disk: write 10G"
+  [[ "${CLI_OPT[storage]:-10G}" =~ ^(0G|[1-9][0-9]{0,6}[GT])$ ]] || cli_field_err storage invalid "--storage: write 10G (0G: none)"
 }
 
 _KEY='^(ssh-(ed25519|rsa)|ecdsa-sha2-[^ ]+|sk-[^ ]+) [A-Za-z0-9+/=]+( [^"\[:cntrl:]]*)?$'
@@ -857,7 +977,7 @@ cmd_create() {
 name: $name
 number: $number # its own for good, the same at every site
 sites: [$site]
-quota: {instances: ${CLI_OPT[instances]:-2}, cores: ${CLI_OPT[cores]:-2}, memory: ${CLI_OPT[memory]:-1G}, disk: ${CLI_OPT[disk]:-20G}${CLI_OPT[public-addresses]:+, public_addresses: ${CLI_OPT[public-addresses]}}} # at each site
+quota: {instances: ${CLI_OPT[instances]:-2}, cores: ${CLI_OPT[cores]:-2}, memory: ${CLI_OPT[memory]:-1G}, disk: ${CLI_OPT[disk]:-20G}${CLI_OPT[public-addresses]:+, public_addresses: ${CLI_OPT[public-addresses]}}${CLI_OPT[storage]:+, storage: ${CLI_OPT[storage]}}} # at each site
 # Public keys: who logs in to the instances that take them (tenant_keys)
 ssh_keys:${key:+
   - "$key"}
@@ -881,11 +1001,11 @@ cmd_update() {
   ctm_ref_die "$1"
   [[ -z "$site" ]] || ctm_site
   _quota_read
-  for k in instances cores memory disk public_addresses; do
+  for k in instances cores memory disk public_addresses storage; do
     v="${CLI_OPT[${k//_/-}]:-}"
     [[ -n "$v" ]] || continue
     # checked above: no character in it to escape
-    [[ "$k" != memory && "$k" != disk ]] || v="\"$v\""
+    [[ "$k" != memory && "$k" != disk && "$k" != storage ]] || v="\"$v\""
     set+=".quota.$k = $v | "
     quota="${quota%\}}$([[ "$quota" == "{}" ]] || echo ,)\"$k\":$v}"
   done
@@ -903,7 +1023,7 @@ cmd_update() {
     [[ -z "$site" ]] || cli_field_err no_keys invalid "a tenant's keys are the same at every site: without --site"
     (( ${#keys[@]} == 0 )) || cli_field_err no_keys invalid "--ssh-public-key or --no-keys, not both"
   fi
-  [[ "$quota" != "{}" || ${#keys[@]} -gt 0 || "$none" == true ]] || cli_usage_err "say what to change: --instances, --cores, --memory, --disk, --public-addresses, --ssh-public-key or --no-keys"
+  [[ "$quota" != "{}" || ${#keys[@]} -gt 0 || "$none" == true ]] || cli_usage_err "say what to change: --instances, --cores, --memory, --disk, --public-addresses, --storage, --ssh-public-key or --no-keys"
   # tenant.yml is every site's
   while IFS= read -r SITE; do [[ -z "$SITE" ]] || { ctm_lock; fp[$SITE]="$(ctm_fp)"; }; done < <(ctm_sites)
   SITE=""
@@ -1777,6 +1897,150 @@ cmd_security_group_remove() {
   anfs_changes_end "$REF at $SITE: the group $name is gone"
 }
 
+# --- Buckets ------------------------------------------------------------------------------------
+
+# The tenant and the site, and what of storage that offers. Usage: _bucket_site <tenant>
+_bucket_site() { ctm_ref_die "$1"; ctm_site; ctm_stored; }
+
+# What the options say of a bucket, as a request's JSON
+_bucket_said() {
+  local public=null cors=null
+  if ${CLI_OPT[public]:-false}; then
+    ! ${CLI_OPT[no-public]:-false} || cli_field_err public invalid "--public or --no-public, not both"
+    public=true
+  elif ${CLI_OPT[no-public]:-false}; then public=false
+  fi
+  if [[ -n "${CLI_OPT[cors-origin]+set}" ]]; then
+    ! ${CLI_OPT[no-cors]:-false} || cli_field_err cors_origin invalid "--cors-origin or --no-cors, not both"
+    cors="$(C="${CLI_OPT[cors-origin]}" yq -n -o=json -I=0 'strenv(C) | split("\n") | map(select(. != ""))')"
+  elif ${CLI_OPT[no-cors]:-false}; then cors="[]"
+  fi
+  N="$1" Z="${CLI_OPT[max-size]:-}" P="$public" C="$cors" yq -n -o=json -I=0 '{"name": strenv(N), "public": (strenv(P) | from_json), "cors_origins": (strenv(C) | from_json),
+    "max_size": (strenv(Z) | select(. != "") // null)}'
+}
+
+# The tenant's quota of storage at SITE, in GiB
+_bucket_quota() {
+  ctm_request; ctm_model check
+  ctm_refuse "$REF, as its files are"
+  _a '.sums[] | select(.[0] == "storage") | .[2] | sub("G$", "")'
+}
+
+# A bucket's row of BUCKETS, as a result
+_bucket_result() {
+  anfs_result tenant "$REF" site "$SITE" name "$(ctm_b .name)" status "$(ctm_b .status)" max_size "$(ctm_b .max_size)" public? "$(ctm_b .public)" \
+    cors_origins[] "$(ctm_b '.cors_origins[]')" url "$(ctm_b .url)" endpoint "$(ctm_b .endpoint)" region "$(ctm_b .region)" \
+    certificate "$(ctm_b .certificate)" bytes# "$(ctm_b .bytes)" objects# "$(ctm_b .objects)" keys# "$(ctm_b .keys)" "$@"
+}
+
+# The tenant's buckets at SITE as rows; the storage not answering, they are there all the same
+_bucket_rows() {
+  local why
+  [[ "$(ctm_buckets_count "$TENANT")" != 0 ]] || return 0
+  # in a shell of its own: a site that does not offer it now ends that alone
+  STORED="$(CLI_JSON=false ctm_stored 2>/dev/null; printf '%s' "$STORED")" || STORED=""
+  ctm_buckets list || ctm_buckets_no
+  if [[ "$(ctm_b .asked)" != true ]]; then why="$(ctm_b .why)"; anfs_warn "$SITE's storage was not asked what is in them${why:+: $why}"; fi
+  ctm_b '.rows[] | [.name, .status, .site, .max_size, .bytes // "", .objects // "", .public, .keys, (.cors_origins | join(" ")), .url // "", .endpoint // "", .region // ""] | map(tostring) | join("\x1f")' \
+    | while IFS=$'\x1f' read -r -a row; do anfs_row "${row[@]}"; done
+}
+
+cmd_bucket_list() { ctm_ref_die "$1"; _each_site _bucket_rows; }
+
+cmd_bucket_show() {
+  local k
+  _bucket_site "$1"
+  ctm_buckets list "$(N="$2" yq -n -o=json -I=0 '{"name": strenv(N)}')" || ctm_buckets_no
+  [[ "$(ctm_b '.rows | length')" == 1 ]] || cli_field_err --exit 1 --next "ctm bucket list $REF" name unknown "$TENANT has no bucket $2 at $SITE"
+  for k in name status site max_size bytes objects public url endpoint region certificate keys; do anfs_field "$k" "$(K="$k" ctm_b '.rows[0][strenv(K)] | select(. != null) // (.rows[0][strenv(K)] | tostring | select(. == "false"))')"; done
+  mapfile -t k < <(ctm_b '.rows[0].cors_origins[]')
+  anfs_items cors_origins "${k[@]}"
+  anfs_detail
+}
+
+cmd_bucket_create() {
+  local said quota
+  _bucket_site "$1"
+  said="$(_bucket_said "$2")" quota="$(_bucket_quota)" || exit
+  ctm_buckets create "$(Q="$quota" yq -p=json -o=json -I=0 '.quota = (strenv(Q) | to_number)' <<< "$said")" || ctm_buckets_no
+  anfs_item "$2" created "$(ctm_b .url), $(ctm_b .max_size), $(_bucket_reads)"
+  _bucket_result
+  anfs_next "ctm bucket-key create $REF $2 app"
+}
+
+_bucket_reads() { if [[ "$(ctm_b .public)" == true ]]; then echo "public: anyone reads it"; else echo private; fi; }
+
+cmd_bucket_update() {
+  local said quota changed
+  said="$(_bucket_said "$2")" || exit
+  [[ "$(yq -p=json -oy '[.public, .cors_origins, .max_size] | map(select(. != null)) | length' <<< "$said")" != 0 ]] \
+    || cli_field_err max_size required "say what to change: --max-size, --public, --no-public, --cors-origin or --no-cors"
+  _bucket_site "$1"
+  quota="$(_bucket_quota)" || exit
+  ctm_buckets update "$(Q="$quota" yq -p=json -o=json -I=0 '.quota = (strenv(Q) | to_number)' <<< "$said")" || ctm_buckets_no
+  changed="$(ctm_b '.changed[]')"
+  anfs_item "$2" "$([[ -n "$changed" ]] && echo updated || echo unchanged)" "$(ctm_b .max_size), $(_bucket_reads)"
+  _bucket_result changed[] "$changed"
+  anfs_next "ctm bucket show $REF $2"
+}
+
+cmd_bucket_remove() {
+  local dry=false what
+  ! anfs_dry_run || dry=true
+  $dry || ctm_outlive
+  _bucket_site "$1"
+  ctm_buckets remove "$(N="$2" D="$dry" F="${CLI_OPT[force]:-false}" yq -n -o=json -I=0 '{"name": strenv(N), "dry": (strenv(D) == "true"), "force": (strenv(F) == "true")}')" \
+    || ctm_buckets_no
+  what="$(ctm_b .objects) objects, $(ctm_b .bytes) bytes"
+  if $dry; then
+    anfs_change "$2" remove plan "$what, and its keys"
+    anfs_changes_end "$REF at $SITE: $2"
+    return
+  fi
+  anfs_change "$2" remove done "$what; its name is $TENANT's for 30 days more"
+  anfs_result tenant "$REF" site "$SITE" name "$2" objects# "$(ctm_b .objects)" bytes# "$(ctm_b .bytes)" state removed
+  anfs_changes_end "$REF at $SITE: $2 is gone"
+}
+
+_bucket_key_rows() {
+  local -a row
+  [[ "$(ctm_buckets_count "$TENANT")" != 0 ]] || return 0
+  ctm_buckets key-list || ctm_buckets_no
+  ctm_b '.rows[] | [.name, .bucket, .access, .access_key_id, .site] | @tsv' | while IFS=$'\t' read -r -a row; do
+    [[ -n "${CLI_OPT[bucket]:-}" && "${row[1]}" != "${CLI_OPT[bucket]}" ]] || anfs_row "${row[@]}"
+  done
+}
+
+cmd_bucket_key_list() { ctm_ref_die "$1"; _each_site _bucket_key_rows; }
+
+_bucket_key_said() {
+  B="$2" N="$3" A="${CLI_OPT[access]:-read_write}" D="$1" yq -n -o=json -I=0 '{"bucket": strenv(B), "name": strenv(N), "access": strenv(A), "dry": (strenv(D) == "true")}'
+}
+
+cmd_bucket_key_create() {
+  _bucket_site "$1"
+  ctm_buckets key-create "$(_bucket_key_said false "$2" "$3")" || ctm_buckets_no
+  anfs_item "$3" created "$(ctm_b .access) on $2"
+  if ! anfs_json_lines; then
+    # on stdout whatever else is quiet: this is the only time it is there
+    printf 'access_key_id      %s\nsecret_access_key  %s\nendpoint           %s\nregion             %s\n' \
+      "$(ctm_b .access_key_id)" "$(ctm_b .secret_access_key)" "$(ctm_b .endpoint)" "$(ctm_b .region)"
+    anfs_note "the secret is not kept: this is the only time it is shown"
+  fi
+  anfs_result tenant "$REF" site "$SITE" bucket "$2" name "$3" access "$(ctm_b .access)" access_key_id "$(ctm_b .access_key_id)" \
+    secret_access_key "$(ctm_b .secret_access_key)" endpoint "$(ctm_b .endpoint)" region "$(ctm_b .region)"
+}
+
+cmd_bucket_key_remove() {
+  local dry=false
+  ! anfs_dry_run || dry=true
+  _bucket_site "$1"
+  ctm_buckets key-remove "$(_bucket_key_said "$dry" "$2" "$3")" || ctm_buckets_no
+  anfs_change "$3" remove "$($dry && echo plan || echo done)" "$(ctm_b .access_key_id) opens $2 no more"
+  $dry || anfs_result tenant "$REF" site "$SITE" bucket "$2" name "$3" access_key_id "$(ctm_b .access_key_id)" state removed
+  anfs_changes_end "$REF at $SITE: $3"
+}
+
 cmd_image_list() {
   SITE="${CLI_OPT[site]:-}"
   [[ -n "$SITE" ]] || cli_field_err site required "say the site: --site SITE"
@@ -2027,6 +2291,14 @@ cmd_test() {
     FOUND+=$'\n'"$detail"
     [[ "$(ctm_p '.checks | any_c(.[1] == "failed")')" != true ]] || rc=1
   fi
+  if [[ "$(ctm_buckets_count "$TENANT")" != 0 ]]; then
+    STORED="$(yq -p=json -o=json -I=0 '.buckets | select(.ok) // null' <<< "$OFFER")"
+    if ctm_buckets test; then detail="$(ctm_b '.checks[] | @tsv')"
+    else detail="buckets"$'\t'"failed"$'\t'"$(ctm_b .error.why)"
+    fi
+    FOUND+=$'\n'"$detail"
+    ! cut -f2 <<< "$detail" | grep -qx failed || rc=1
+  fi
   mapfile -t things < <(cut -f1 <<< "$FOUND")
   anfs_item_width "${things[@]}"
   while IFS=$'\t' read -r thing ok detail; do
@@ -2066,6 +2338,9 @@ cmd_destroy() {
   _applied "$1"
   ctm_lock
   d="$(ctm_state_dir)"
+  # what is in them is not ctm's to lose on the way
+  [[ "$(ctm_buckets_count "$TENANT")" == 0 ]] \
+    || anfs_die_next "ctm bucket list $REF" "$REF has buckets at $SITE: remove each first (ctm bucket remove)"
   # only the way in is asked of the offer: a site that offers less than it did still lets go
   ctm_way_in
   ctm_render "$ANFS_CTM_STATE_HOME"

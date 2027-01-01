@@ -7,7 +7,7 @@ JSON out; it reads no file, no network and no secret. The standard library only.
   model.py build < request.json    check, then the site's offer, then the model the plan is made from
 
 The request (sh/tenant.sh): {ref, site, tenant: <tenant.yml>, sites: {<site>: <site>.yml},
-others: [{ref, name, number}], ledger: {<number>: <ref>}, and for build: offer: <cim cluster
+stored: {<site>: <GiB of its buckets>}, others: [{ref, name, number}], ledger: {<number>: <ref>}, and for build: offer: <cim cluster
 offer's>, numbers: {<instance>: nn} (as given before), dns: [..]}.
 
 The answer: {problems: [[file, rule, what]...], sums: [[what, used, quota]...], model: {..}}: sums at
@@ -39,7 +39,9 @@ NAME = re.compile(r"^[a-z]([a-z0-9-]{0,18}[a-z0-9])?$")
 QUOTA = ("instances", "cores", "memory", "disk")
 # the static public addresses a tenant may hold at a site, and what holds where a quota does not say
 STATICS, STATICS_DEFAULT = "public_addresses", 1
-# what a plan needs of the offer; front_door and s3 are not among them
+# what its buckets may hold together there (sh/buckets.py has them), in GiB, and where a quota does not say
+STORAGE, STORAGE_DEFAULT = "storage", 10
+# what a plan needs of the offer; front_door and buckets are not among them
 NEEDS = ("api", "account", "zone", "range", "mtu", "cpu", "images", "storage", "vxlan")
 # a login at the console: a Linux user's name, and crypt(3)'s sha512, whole. Proxmox passes on what
 # begins $6$ as it is, and would hash anything else again
@@ -171,7 +173,7 @@ class Files:
         if not isinstance(q, dict):
             self.no(f, "quota", "quota: a map: {instances: 2, cores: 2, memory: 1G, disk: 20G}")
             return out
-        self.keys(f, "quota.", q, (*QUOTA, STATICS))
+        self.keys(f, "quota.", q, (*QUOTA, STATICS, STORAGE))
         for k in QUOTA:
             if k not in q:
                 self.no(f, "quota", f"quota.{k}: not said")
@@ -179,6 +181,10 @@ class Files:
                 out[k] = self.number(f, f"quota.{k}", k, q[k])
         # not said: a site's own quota leaves it to tenant.yml's, and that to the default
         out[STATICS] = self.number(f, f"quota.{STATICS}", STATICS, q[STATICS], 0) if STATICS in q else self.quota.get(STATICS, STATICS_DEFAULT)
+        if STORAGE not in q:
+            out[STORAGE] = self.quota.get(STORAGE, STORAGE_DEFAULT)
+        else:
+            out[STORAGE] = 0 if q[STORAGE] == "0G" else self.number(f, f"quota.{STORAGE}", "disk", q[STORAGE])
         return out
 
     def at(self, site):
@@ -341,6 +347,10 @@ class Files:
             if self.r["site"] in ("", site) and quota.get(STATICS) is not None and held > quota[STATICS]:
                 self.no(f"{site}.yml" if site in self.own else "tenant.yml", "quota",
                         f"over the quota at {site}: {STATICS}: {held} asked for, the quota is {quota[STATICS]}")
+            held = self.used[site][STORAGE] = (self.r.get("stored") or {}).get(site, 0)
+            if self.r["site"] in ("", site) and quota.get(STORAGE) is not None and held > quota[STORAGE]:
+                self.no(f"{site}.yml" if site in self.own else "tenant.yml", "quota",
+                        f"over the quota at {site}: {STORAGE}: its buckets are {held}G together, the quota is {quota[STORAGE]}G")
 
 
 def resolve(name, images):
@@ -449,7 +459,8 @@ def update(r):
     want, changed = dict(doc), []
 
     def was(k):
-        return now.get(k, (tenant.get("quota") or {}).get(k, STATICS_DEFAULT) if k == STATICS else "none")
+        default = {STATICS: STATICS_DEFAULT, STORAGE: f"{STORAGE_DEFAULT}G"}
+        return now.get(k, (tenant.get("quota") or {}).get(k, default[k]) if k in default else "none")
 
     if quota:
         want["quota"] = {**now, **quota}
@@ -489,6 +500,7 @@ def main(what, r):
         if r["site"] in files.used:
             used, quota = files.used[r["site"]], files.at(r["site"])
             out["sums"] = [[k, said(k, used[k]), said(k, quota[k])] for k in (*QUOTA, STATICS)]
+            out["sums"].append([STORAGE, said("disk", used[STORAGE]), said("disk", quota[STORAGE])])
         if what == "build":
             if r["site"] not in files.instances:
                 files.no(f"{r['site']}.yml", "file", "not there")

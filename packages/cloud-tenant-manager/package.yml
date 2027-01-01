@@ -21,6 +21,8 @@ meta:
     - {name: tenant-public-addresses, tool: ctm, class: state, noun: public-address}
     - {name: tenant-security-groups, tool: ctm, class: state, noun: security-group}
     - {name: site-public-address-pools, tool: ctm, class: state, noun: public-address-pool}
+    - {name: tenant-buckets, tool: ctm, class: state, noun: bucket}
+    - {name: tenant-bucket-keys, tool: ctm, class: state, noun: bucket-key}
     - {name: site-images, tool: ctm, class: state, noun: image}
     - {name: ctm-door, tool: ctm, class: state, noun: door}
   # its commands are methods of the toolkit API (anfs rpc), ctm.tenant.list and the rest

@@ -47,7 +47,7 @@ J
    {"name": "debian-13-20261217", "volid": "nas-images:import/debian-13-20261217.qcow2"}]},
  "storage": {"id": "local-zfs", "ok": true}, "vxlan": {"port": 4789, "ok": true},
  "front_door": {"offered": false, "ok": false, "why": "cim has no front door yet"},
- "s3": {"offered": false, "ok": false, "why": "cim has no S3 endpoint yet"}}
+ "buckets": {"offered": false, "ok": false, "why": "the site's NAS has no buckets"}}
 J
   cat > "$T/bin/cim" <<'S'
 #!/usr/bin/env bash

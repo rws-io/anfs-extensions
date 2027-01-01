@@ -93,10 +93,10 @@ ctm_request() {
     f="$(ctm_state_dir)/numbers.json"
     [[ ! -s "$f" ]] || numbers="$(cat "$f")"
   fi
-  REQUEST="$(REF="$REF" SITE="$SITE" T="$tenant" S="$sites" O="$others" L="$ledger" N="$numbers" DNS="$ANFS_CTM_DNS" \
+  REQUEST="$(REF="$REF" SITE="$SITE" T="$tenant" S="$sites" O="$others" L="$ledger" N="$numbers" DNS="$ANFS_CTM_DNS" B="$(ctm_buckets_used "${REF#*/}")" \
     yq -n -o=json -I=0 '{"ref": strenv(REF), "site": strenv(SITE), "tenant": (strenv(T) | from_json),
       "sites": (strenv(S) | from_json), "others": (strenv(O) | from_json), "ledger": (strenv(L) | from_json),
-      "numbers": (strenv(N) | from_json), "dns": (strenv(DNS) | split(" ") | map(select(. != "")))}')"
+      "numbers": (strenv(N) | from_json), "stored": (strenv(B) | from_json), "dns": (strenv(DNS) | split(" ") | map(select(. != "")))}')"
 }
 
 # model.py's answer into ANSWER, its problems added to BAD

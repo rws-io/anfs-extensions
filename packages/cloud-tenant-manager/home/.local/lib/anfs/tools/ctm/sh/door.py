@@ -59,6 +59,15 @@ ALLOWED = {
     "ctm.security_group.create": ("write", 240),
     "ctm.security_group.update": ("write", 240),
     "ctm.security_group.remove": ("write", 60),
+    "ctm.bucket.list": ("read", 120),
+    "ctm.bucket.show": ("read", 120),
+    "ctm.bucket.create": ("write", 240),
+    "ctm.bucket.update": ("write", 240),
+    # with all that is in it
+    "ctm.bucket.remove": ("write", 3600),
+    "ctm.bucket_key.list": ("read", 60),
+    "ctm.bucket_key.create": ("write", 240),
+    "ctm.bucket_key.remove": ("write", 240),
 }
 # what a method takes on the command line and not here: a file of this host's to read
 KEPT = {"ctm.tenant.create": {"ssh_key"}}
