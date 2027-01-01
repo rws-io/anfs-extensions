@@ -377,7 +377,7 @@ S
   grep -q '^KillMode=process$' "$unit"
   run "$CTM" door status --json
   [ "$status" -eq 0 ]
-  [ "$(yq -p=json -oy '.status + " " + .socket + " " + (.methods | length | tostring)' <<< "$output")" = "running $(SOCK) 27" ]
+  [ "$(yq -p=json -oy '.status + " " + .socket + " " + (.methods | length | tostring)' <<< "$output")" = "running $(SOCK) 36" ]
   # the package's removal closes it; a reinstall does not
   _ANFS_LIB_DIR="$ANFS_LIB" bash -c 'keep_tracker=true; . "$1"; post_remove' _ "$PKG/install.sh"
   [ -e "$unit" ]

@@ -359,7 +359,7 @@ One row, or nothing at a site that has none. FREE: what no bucket has, as their 
   --example "ctm storage-pool list --site lab"
 cli_group bucket-key "The keys a tenant's buckets are used with"
 cli_cmd "bucket-key list" "The keys of a tenant's buckets; never a secret" \
-  "${_tenant[@]}" --opt "--bucket BUCKET: Of this one alone" \
+  "${_tenant[@]}" \
   --table "KEY:name BUCKET:bucket ACCESS:access ACCESS_KEY_ID:access_key_id SITE:site" \
   --example "ctm bucket-key list acme"
 cli_cmd "bucket-key create" "A new key to a bucket; its secret is shown this once
@@ -1949,7 +1949,7 @@ _bucket_rows() {
   STORED="$(CLI_JSON=false ctm_stored 2>/dev/null; printf '%s' "$STORED")" || STORED=""
   ctm_buckets list || ctm_buckets_no
   if [[ "$(ctm_b .asked)" != true ]]; then why="$(ctm_b .why)"; anfs_warn "$SITE's storage was not asked what is in them${why:+: $why}"; fi
-  ctm_b '.rows[] | [.name, .status, .site, .max_size, .bytes // "", .objects // "", .public, .keys, (.cors_origins | join(" ")), .url // "", .endpoint // "", .region // "", .certificate // ""] | map(tostring) | join("\x1f")' \
+  US=$'\x1f' ctm_b '.rows[] | [.name, .status, .site, .max_size, .bytes // "", .objects // "", .public, .keys, (.cors_origins | join(" ")), .url // "", .endpoint // "", .region // "", .certificate // ""] | map(tostring) | join(strenv(US))' \
     | while IFS=$'\x1f' read -r -a row; do anfs_row "${row[@]}"; done
 }
 
@@ -2027,7 +2027,7 @@ _bucket_key_rows() {
   [[ "$(ctm_buckets_count "$TENANT")" != 0 ]] || return 0
   ctm_buckets key-list || ctm_buckets_no
   ctm_b '.rows[] | [.name, .bucket, .access, .access_key_id, .site] | @tsv' | while IFS=$'\t' read -r -a row; do
-    [[ -n "${CLI_OPT[bucket]:-}" && "${row[1]}" != "${CLI_OPT[bucket]}" ]] || anfs_row "${row[@]}"
+    anfs_row "${row[@]}"
   done
 }
 

@@ -195,7 +195,7 @@ try:
 except OSError as e:
     print("ended:", e)
 PY
-  req="$(S="$STATE/sites/lab/buckets.json" yq -n -o=json -I=0 '{"site": "lab", "owner": "lab/acme", "name": "files", "force": true, "list": strenv(S)}')"
+  req="$(S="$STATE/sites/lab/buckets.json" yq -n -o=json -I=0 '{"site": "lab", "owner": (load(strenv(S)).buckets.files.owner), "name": "files", "force": true, "list": strenv(S)}')"
   req="$(R="$req" yq -p=json -o=json -I=0 '{"offer": .buckets} as $o | strenv(R) | from_json | . * $o' "$FAKE_OFFER")"
   export T CTM GARAGE DURING='[["bucket","create","beta","theirs"],["bucket-key","create","acme","files","late"],["bucket","update","acme","files","--public"],["bucket","list","acme"]]'
   HALF=1 run python3 -IB "$T/during.py" "$PKG/home/.local/lib/anfs/tools/ctm/sh/buckets.py" <<< "$req"
