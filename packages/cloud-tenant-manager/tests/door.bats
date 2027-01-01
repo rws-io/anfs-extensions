@@ -223,7 +223,7 @@ code() { yq -p=json -oy '.error.code' <<< "${lines[${1:-0}]}"; }
 @test "door: discover has the door's methods alone, with their schemas; version, and no other tool's" {
   door
   call rpc.discover
-  [ "$(jl '.result.methods | map(.name) | sort | join(" ")')" = "anfs.version.show ctm.bucket.create ctm.bucket.list ctm.bucket.remove ctm.bucket.show ctm.bucket.update ctm.bucket_key.create ctm.bucket_key.list ctm.bucket_key.remove ctm.image.list ctm.instance.attach ctm.instance.create ctm.instance.down ctm.instance.list ctm.instance.remove ctm.instance.restart ctm.instance.show ctm.instance.up ctm.instance.update ctm.public_address.connect ctm.public_address.create ctm.public_address.disconnect ctm.public_address.list ctm.public_address.remove ctm.public_address_pool.list ctm.security_group.create ctm.security_group.list ctm.security_group.remove ctm.security_group.update ctm.storage_pool.list ctm.tenant.apply ctm.tenant.create ctm.tenant.list ctm.tenant.plan ctm.tenant.show ctm.tenant.test ctm.tenant.update rpc.discover" ]
+  [ "$(jl '.result.methods | map(.name) | sort | join(" ")')" = "anfs.version.show ctm.bucket.create ctm.bucket.list ctm.bucket.remove ctm.bucket.show ctm.bucket.update ctm.bucket_key.create ctm.bucket_key.list ctm.bucket_key.remove ctm.dns_record.create ctm.dns_record.list ctm.dns_record.remove ctm.dns_record.show ctm.dns_record.update ctm.dns_zone.create ctm.dns_zone.list ctm.dns_zone.remove ctm.dns_zone.show ctm.image.list ctm.instance.attach ctm.instance.create ctm.instance.down ctm.instance.list ctm.instance.remove ctm.instance.restart ctm.instance.show ctm.instance.up ctm.instance.update ctm.public_address.connect ctm.public_address.create ctm.public_address.disconnect ctm.public_address.list ctm.public_address.remove ctm.public_address_pool.list ctm.security_group.create ctm.security_group.list ctm.security_group.remove ctm.security_group.update ctm.storage_pool.list ctm.tenant.apply ctm.tenant.create ctm.tenant.list ctm.tenant.plan ctm.tenant.show ctm.tenant.test ctm.tenant.update rpc.discover" ]
   [ "$(jl '.result.methods[] | select(.name == "ctm.instance.create") | .params | map(.name) | map(select(. != "rpc_timeout")) | join(" ")')" = "site image cores memory disk ssh_public_key tenant_keys console_user console_password_hash no_public_address security_group yes tenant name streaming" ]
   [ "$(jl '.result.methods[] | select(.name == "ctm.instance.attach") | [(.params | map(.name + " " + .schema.type) | join(",")), .["x-anfs-grant"], .result.schema.properties.open.type] | join("; ")')" = "site string,cols integer,rows integer,tenant string,name string; terminal; boolean" ]
   [ "$(jl '.result.methods[] | select(.name == "ctm.instance.down") | .params[] | select(.name == "force") | .schema.type')" = boolean ]
@@ -401,7 +401,7 @@ S
   grep -q '^KillMode=process$' "$unit"
   run "$CTM" door status --json
   [ "$status" -eq 0 ]
-  [ "$(yq -p=json -oy '.status + " " + .socket + " " + (.methods | length | tostring)' <<< "$output")" = "running $(SOCK) 36" ]
+  [ "$(yq -p=json -oy '.status + " " + .socket + " " + (.methods | length | tostring)' <<< "$output")" = "running $(SOCK) 45" ]
   # the package's removal closes it; a reinstall does not
   _ANFS_LIB_DIR="$ANFS_LIB" bash -c 'keep_tracker=true; . "$1"; post_remove' _ "$PKG/install.sh"
   [ -e "$unit" ]

@@ -81,7 +81,7 @@ ctm_request() {
     [[ -f "$f" && "$f" != "$DIR/tenant.yml" ]] || continue
     r="${f%/tenant.yml}"; r="${r#"$ANFS_CTM_TENANTS_DIR"/}"
     if ! ctm_yaml "$f"; then BAD+="tenant.yml"$'\t'"number"$'\t'"whether another tenant has its number is not known: $r: $REPLY"$'\n'; continue; fi
-    others="$(D="$REPLY" R="$r" yq -p=json -o=json -I=0 '. + [(strenv(D) | from_json | {"ref": strenv(R), "name": .name, "number": .number})]' <<< "$others")"
+    others="$(D="$REPLY" R="$r" yq -p=json -o=json -I=0 '. + [(strenv(D) | from_json | {"ref": strenv(R), "name": .name, "number": .number, "domains": (.domains // [])})]' <<< "$others")"
   done
   if [[ -f "$ANFS_CTM_STATE_HOME/numbers" ]]; then
     while read -r n r; do

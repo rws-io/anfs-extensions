@@ -1,11 +1,12 @@
-version: 0.9.0
+version: 0.10.0
 author: rjayroach
 description: "A cluster's tenants: their pool, network and instances (ctm)"
 categories: [pdt]
 # Linux only: it runs on the site's host, beside cim (its tests in the Linux bench, tests/linux/run)
 platforms: [linux]
 # cim: the site ctm puts tenants on, asked by its commands alone: cim cluster offer, and cim network
-# address (cim 0.18.0; with one before it tenants have no public addresses; cim 0.25.0 for buckets). OpenTofu runs through mise (core's), pinned (sh/tofu.sh)
+# address (cim 0.18.0; with one before it tenants have no public addresses; cim 0.25.0 for buckets; for DNS
+# one whose offer has `dns`, README "DNS"). OpenTofu runs through mise (core's), pinned (sh/tofu.sh)
 depends: [cloud-infrastructure-manager]
 # ~/.local/lib/anfs/tools/ctm is one link: the library (sh/) and the OpenTofu module (modules/)
 links: [.local/lib/anfs/tools/ctm/]
@@ -24,6 +25,9 @@ meta:
     - {name: tenant-buckets, tool: ctm, class: state, noun: bucket}
     - {name: site-storage-pools, tool: ctm, class: state, noun: storage-pool}
     - {name: tenant-bucket-keys, tool: ctm, class: state, noun: bucket-key}
+    - {name: tenant-dns-grants, tool: ctm, class: state, noun: dns-grant}
+    - {name: tenant-dns-zones, tool: ctm, class: state, noun: dns-zone}
+    - {name: tenant-dns-records, tool: ctm, class: state, noun: dns-record}
     - {name: site-images, tool: ctm, class: state, noun: image}
     - {name: ctm-door, tool: ctm, class: state, noun: door}
   # its commands are methods of the toolkit API (anfs rpc), ctm.tenant.list and the rest

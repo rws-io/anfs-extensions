@@ -176,6 +176,42 @@ uses it has a key of that bucket's alone.
 `sh/buckets.py` is all of it. The list is written before Garage is asked, so a run that ends in between leaves the
 bucket `pending`, its tenant's: `create` again ends it.
 
+## DNS
+
+A tenant's own names, answered on the site's network: where the offer has `dns` (below). `ctm help dns` is the
+user's page and the methods'.
+
+    ctm dns-grant create acme acme.example.com     # the operator: acme may have zones in it
+    ctm dns-zone create acme acme.example.com      # from here on acme's own, on the door too
+    ctm dns-record create acme acme.example.com www A --value 192.0.2.10
+    dig @<the offer's server> www.acme.example.com
+
+- **A grant is a line of `tenant.yml`** (`domains: [acme.example.com]`), the operator's, never on the door. It is
+  refused when it is not under one of the site's `parents`, when it meets a `reserved` name or another tenant's domain
+  (one is the other, or is in it), and when the public DNS has the name: our answer would hide it on our own network.
+- **A zone is at the server, and the server says whose it is**: its account is `<environment>/<tenant>`. ctm keeps no list.
+  Several sites' ctms may use one server; a name taken at one is taken at all. Zones do not nest.
+- A tenant that asks for a zone it may not have is told one thing, whether the name is reserved, another's or nobody's.
+- **A record is a name and a type, with all its values**: A, AAAA, CNAME, MX, SRV, TXT; TTL 30 to 86400, else 300; `@` the
+  zone itself, `*` a wildcard. What is typed is read and written anew before the server has it.
+- Limits: 20 zones a tenant, 500 records a zone, 20 values a record.
+- A tenant with zones is not destroyed, nor a domain with zones taken back. `ctm test` asks the server each zone's serial, and
+  compares it with the API's.
+
+`sh/dns.py` is all of it. The server is PowerDNS Authoritative (5.0 or later), reached through a proxy that gives ctm a token of
+its own, TLS, and the API's zones alone; its key never leaves it. The offer's `dns`, and `cim cluster offer --only dns`:
+
+    dns:
+      ok: true
+      api: https://192.0.2.53:8443
+      token_file: /path/to/token         # 0600, this host's
+      certificate: /path/to/ca.pem       # the CA that signed the proxy's
+      server: 192.0.2.53                 # where names are answered; port: 53
+      nameservers: [ns.example.com]
+      catalog: ""                        # a catalog zone, when a second server follows it
+      parents: [example.com]             # a tenant's domain is under one of them
+      reserved: [infra.example.com]      # never given, nor what is in it, nor what it is in
+
 ## When it is done
 
 An apply that made, started or restarted an instance, `up` and `restart` end when the instance answers, so that
@@ -321,6 +357,8 @@ that takes these and refuses everything else, with nothing run.
     ctm.storage_pool.list
     ctm.bucket.list, show, create, update, remove
     ctm.bucket_key.list, create, remove
+    ctm.dns_zone.list, show, create, remove
+    ctm.dns_record.list, show, create, update, remove
     ctm.security_group.list, create, update, remove
     rpc.discover, anfs.version.show      what an SDK asks first; ctm's part alone
 
@@ -354,7 +392,8 @@ the new one.
 `tests/answers.bats` is the wait until an instance answers.
 `tests/public.bats` is public addresses and security groups, with cim's own `sh/public.py` behind the stand-in
 (`tests/fake-cim.py`), and checks after each run that no router sent to an instance that was not there.
-`tests/buckets.bats` is buckets and keys, with a stand-in for Garage (`tests/fake-garage.py`).
+`tests/buckets.bats` is buckets and keys, with a stand-in for Garage (`tests/fake-garage.py`); `tests/dns.bats` is zones
+and records, with one for PowerDNS and the public resolvers (`tests/fake-pdns.py`).
 `tests/provider.bats` runs the real OpenTofu and provider against the stand-in API, which refuses
 what ctm's rights, as documented, do not allow; it needs the network. `tests/made-by-0.4.0` is what
 that ctm left (files, state, VMs), which a later one has to plan no change for. `tests/app.bats` is what a

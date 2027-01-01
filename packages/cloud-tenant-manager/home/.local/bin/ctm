@@ -78,7 +78,7 @@ cli_cmd "tenant show" "One tenant: its number, quota, network, instances, router
 What its files say, and, once planned or applied, the network, the VM IDs and addresses it
 was given and the leg its site's router needs. An instance taken out of the file is there, as
 removed, until ctm apply has destroyed it. Asks no cluster." "${_tenant[@]}" "${_site[@]}" \
-  --detail "tenant:Name status number# site dir quota[name,used,limit] own_quota?:- ssh_keys[]:SSH_keys network cidr gateway instances[name,address,vmid,image,state,public_address]:Instances leg:Router_leg" \
+  --detail "tenant:Name status number# site dir quota[name,used,limit] own_quota?:- ssh_keys[]:SSH_keys domains[] network cidr gateway instances[name,address,vmid,image,state,public_address]:Instances leg:Router_leg" \
   --example "ctm show acme"
 cli_cmd "tenant create" "A new tenant's two files, to fill in
 
@@ -373,6 +373,8 @@ cli_cmd "bucket-key remove" "Remove a key: it opens nothing from then on" --chan
   --opt "-n --dry-run: Say what would be done; change nothing" \
   "${_tenant[@]}" --arg "bucket: The bucket" --arg "name: The key" "${_site[@]}" \
   --example "ctm bucket-key rm acme acme-uploads app"
+# shellcheck source=/dev/null
+source "$ANFS_CTM_LIB_HOME/sh/dns.sh"
 cli_group image "The images a site offers"
 cli_cmd "image list" "The images a site offers
 
@@ -427,6 +429,7 @@ topic_files() {
           public_addresses: 1,                              # not said: 1
           storage: 10G}                                     # its buckets; not said: 10G
   ssh_keys: ["ssh-ed25519 AAAA... op"]                      # public ones; optional
+  domains: [acme.example.com]    # it may have DNS zones in these (ctm dns-grant); optional
 
   # lab/acme/lab.yml: what it has at the site lab
   networks: {default: {}}     # optional; {dns: [9.9.9.9]} for its resolvers
@@ -499,6 +502,8 @@ refuses every other, with nothing run:
   ctm.security_group.list, create, update, remove
   ctm.bucket.list, show, create, update, remove
   ctm.bucket_key.list, create, remove
+  ctm.dns_zone.list, show, create, remove
+  ctm.dns_record.list, show, create, update, remove
   ctm.image.list
   rpc.discover, anfs.version.show    what a client asks first; ctm's part alone
                                      (discover takes method: one of these)
@@ -934,6 +939,8 @@ cmd_show() {
     # never what is not a public one
     [[ ! "$k" =~ $_KEY ]] || anfs_items ssh_keys "$k"
   done
+  mapfile -t keys < <(yq -p=json -oy -r '.tenant.domains[]' <<< "$REQUEST" 2>/dev/null)
+  anfs_items domains "${keys[@]}"
   k=""
   if [[ -n "$MODEL" ]]; then
     f="$MODEL"
@@ -2353,6 +2360,15 @@ cmd_test() {
     FOUND+=$'\n'"$detail"
     ! cut -f2 <<< "$detail" | grep -qx failed || rc=1
   fi
+  if [[ "$(yq -p=json -oy '.tenant.domains // [] | length' <<< "$REQUEST")" != 0 ]]; then
+    DNS_AT="$(yq -p=json -o=json -I=0 '.dns' <<< "$OFFER")"
+    if [[ "$(yq -p=json -oy '.dns.ok // false' <<< "$OFFER")" != true ]]; then detail="dns"$'\t'"failed"$'\t'"$SITE has no DNS for tenants now"
+    elif ctm_dns test; then detail="$(_dns '.checks[] | @tsv')"
+    else detail="dns"$'\t'"failed"$'\t'"$(_dns .error.why)"
+    fi
+    [[ -z "$detail" ]] || FOUND+=$'\n'"$detail"
+    ! cut -f2 <<< "$detail" | grep -qx failed || rc=1
+  fi
   mapfile -t things < <(cut -f1 <<< "$FOUND")
   anfs_item_width "${things[@]}"
   while IFS=$'\t' read -r thing ok detail; do
@@ -2397,6 +2413,12 @@ cmd_destroy() {
     || anfs_die_next "ctm bucket list $REF" "$REF has buckets at $SITE: remove each first (ctm bucket remove)"
   # only the way in is asked of the offer: a site that offers less than it did still lets go
   ctm_way_in
+  # nor are its names; where its files are gone too, whose they are is the server's to say
+  if [[ "$(yq -p=json -oy '.dns.ok // false' <<< "$OFFER")" == true ]]; then
+    DNS_AT="$(yq -p=json -o=json -I=0 '.dns' <<< "$OFFER")"
+    ctm_dns_zones || anfs_die "whether $REF has DNS zones is not known: $(_dns .error.why)"
+    [[ -z "$REPLY" ]] || anfs_die_next "ctm dns-zone list $REF" "$REF has DNS zones: remove each first (ctm dns-zone remove): $REPLY"
+  fi
   ctm_render "$ANFS_CTM_STATE_HOME"
   ctm_plan -destroy
   made="$(sed -nE 's/.*\tVM ([0-9]+) on .*/\1/p' <<< "$ROWS" | paste -sd, -)"

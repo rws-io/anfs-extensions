@@ -7,7 +7,7 @@ JSON out; it reads no file, no network and no secret. The standard library only.
   model.py build < request.json    check, then the site's offer, then the model the plan is made from
 
 The request (sh/tenant.sh): {ref, site, tenant: <tenant.yml>, sites: {<site>: <site>.yml},
-stored: {<site>: <GiB of its buckets>}, others: [{ref, name, number}], ledger: {<number>: <ref>}, and for build: offer: <cim cluster
+stored: {<site>: <GiB of its buckets>}, others: [{ref, name, number, domains}], ledger: {<number>: <ref>}, and for build: offer: <cim cluster
 offer's>, numbers: {<instance>: nn} (as given before), dns: [..]}.
 
 The answer: {problems: [[file, rule, what]...], sums: [[what, used, quota]...], model: {..}}: sums at
@@ -33,7 +33,8 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-import public  # noqa: E402  (beside this file: -I leaves its directory out)
+import dns  # noqa: E402  (beside this file: -I leaves its directory out)
+import public  # noqa: E402
 
 NAME = re.compile(r"^[a-z]([a-z0-9-]{0,18}[a-z0-9])?$")
 QUOTA = ("instances", "cores", "memory", "disk")
@@ -130,7 +131,7 @@ class Files:
         f, r, t = "tenant.yml", self.r, self.r["tenant"]
         if not isinstance(t, dict):
             return self.no(f, "file", "not a map (name, number, sites, quota, ssh_keys)")
-        self.keys(f, "", t, ("name", "number", "sites", "quota", "ssh_keys"))
+        self.keys(f, "", t, ("name", "number", "sites", "quota", "ssh_keys", "domains"))
         name, number = t.get("name"), t.get("number")
         if not isinstance(name, str) or not NAME.match(name):
             self.no(f, "name", f"name: {json.dumps(name)} is not 1 to 20 lower-case letters, digits and dashes, a letter first")
@@ -166,6 +167,24 @@ class Files:
                 if not isinstance(k, str) or not KEY.match(k):
                     # never quoted: a private key pasted here must not be printed
                     self.no(f, "ssh_keys", f"ssh_keys: entry {keys.index(k) + 1} is not a public key on one line")
+
+        self.domains(f, t.get("domains") or [])
+
+    def domains(self, f, given):
+        """What it may have DNS zones in: what the site gives names of at all is asked when one is used (sh/dns.py)."""
+        if not isinstance(given, list):
+            return self.no(f, "domains", "domains: not a list, e.g. [acme.example.com]")
+        for n, d in enumerate(given):
+            if dns.domain(d) != d:
+                self.no(f, "domains", f"domains: {json.dumps(d)} is not a domain: two labels or more, lower case, e.g. acme.example.com")
+                continue
+            for other in given[:n]:
+                if isinstance(other, str) and dns.meet(d, other):
+                    self.no(f, "domains", f"domains: {d} and {other}: one is enough, the names in it are given with it")
+            for o in self.r["others"]:
+                for other in o.get("domains") or [] if isinstance(o.get("domains") or [], list) else []:
+                    if o["ref"] != self.r["ref"] and isinstance(other, str) and dns.meet(d, other):
+                        self.no(f, "domains", f"domains: {d} meets {other}, which {o['ref']} was given")
 
     def quotas(self, f, q):
         """A quota in plain numbers; None for what is not one."""
