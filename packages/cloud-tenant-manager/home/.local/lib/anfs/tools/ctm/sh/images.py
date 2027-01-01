@@ -76,7 +76,7 @@ def create(r):
     name, offer, tenant = r["name"], r["offer"], r["tenant"]
     mine = own(offer, tenant)
     if mine is None:
-        raise No("site", "unavailable", f"{offer['site']} keeps no images of its tenants' (cim's cluster.yml: tenants: own_images)", 69)
+        raise No("site", "unsupported", f"{offer['site']} keeps no images of its tenants' (cim's cluster.yml: tenants: own_images)", 69)
     if not NAME.fullmatch(name):
         raise No("name", "invalid", "an image's name is 1 to 40 lower-case letters, digits and dashes, a letter first", 64)
     if any(i["name"] == name for i in mine):
@@ -100,7 +100,8 @@ def users(r, i):
 def main(what, r):
     offer = r["offer"]
     if not (offer.get("images") or {}).get("ok"):
-        raise No("site", "unavailable", f"{offer.get('site')} does not offer images: {(offer.get('images') or {}).get('why') or 'no reason said'}")
+        # a site that has none, or one whose storage does not answer now
+        raise No("site", "unsupported" if (offer.get("images") or {}).get("offered") is False else "unavailable", f"{offer.get('site')} does not offer images: {(offer.get('images') or {}).get('why') or 'no reason said'}")
     if what == "list":
         return rows(offer, r.get("tenant"))
     if what == "create":

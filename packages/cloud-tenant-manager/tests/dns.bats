@@ -175,7 +175,14 @@ given() { ok dns-grant create acme acme.example.com; ok dns-zone create acme acm
   go dns-grant remove acme acme.example.com --json; refused 1 "site unavailable"
   [ "$(d '[.zones."acme.example.com.".rrsets[] | select(.type == "A") | .name]')" = '["www.acme.example.com."]' ]
   offer '.dns = {"offered": false, "ok": false, "why": "the site has no DNS for tenants"}'
+  go dns-zone list acme --json; refused 1 "site unsupported"; [[ "$stderr" != *now* ]]
+  go dns-zone create acme x.acme.example.com --json; refused 1 "site unsupported"
+  offer 'del(.dns)'
+  go dns-record create acme acme.example.com w4 A --value 192.0.2.1 --json; refused 1 "site unsupported"
+  # it has one that cannot be used now
+  offer '.dns = {"api": "https://127.0.0.1:1", "ok": false, "why": "no answer from the DNS server"}'
   go dns-zone list acme --json; refused 1 "site unavailable"
+  go dns-record create acme acme.example.com w4 A --value 192.0.2.1 --json; refused 1 "site unavailable"
 }
 
 @test "dns: a tenant with zones is not destroyed, nor its domain taken back; ctm test asks the server" {

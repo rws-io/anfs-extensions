@@ -34,7 +34,7 @@ offer prints the offer, one JSON object. Every item has ok, and why when it is n
   front_door  offered: false until cim has one
 and ok: every item that is offered is ok.
 
-only: buckets or dns, asks that item alone, and the cluster's API nothing. The offer then has only: <it>, and every
+only: images, buckets or dns, asks that item alone: the cluster's API for images, and nothing of it for the others. The offer then has only: <it>, and every
 other item is asked: false, ok: false and why, none of its facts; ok for the whole is false, as it is not known.
 
 test prints a line per item instead; it fails (1) on
@@ -116,11 +116,11 @@ def words(v):
     return sorted(str(x) for x in v or [] if str(x))
 
 
-def part(r):
+def part(r, asked):
     """The offer with one item asked; none of the others is said to be ok, or not to be offered."""
     why = f"not asked: this is the offer's {r['only']} alone (--only {r['only']})"
     return {"site": r["site"], "only": r["only"], **{k: {"asked": False, "ok": False, "why": why} for k in ITEMS},
-            r["only"]: stored(r["buckets"]) if r["only"] == "buckets" else named(r["dns"]), "ok": False, "why": why}
+            r["only"]: asked, "ok": False, "why": why}
 
 
 def stored(b):
@@ -260,6 +260,14 @@ def offer(r):
                 out["own"].append({"owner": m[1], "name": m[2], "volid": v["volid"], "disk": disk, "size": v.get("size"), "created": v.get("ctime")})
         return out
 
+    def images_():
+        if not r["images"]:
+            return {"offered": False, "ok": False, "why": "cluster.yml's tenants names no images storage"}
+        return item(images, storage=r["images"], images=[])
+
+    alone = {"images": images_, "buckets": lambda: stored(r["buckets"]), "dns": lambda: named(r["dns"])}
+    if r.get("only"):
+        return part(r, alone[r["only"]]())
     out = {
         "site": r["site"],
         "api": item(api, endpoint=r["endpoint"], insecure=r["insecure"]),
@@ -268,13 +276,12 @@ def offer(r):
         "range": item(range_, cidr=r["range"]),
         "mtu": item(mtu, bytes=r["mtu"]),
         "cpu": item(cpu, type=r["cpu"]),
-        "images": (item(images, storage=r["images"], images=[]) if r["images"]
-                   else {"offered": False, "ok": False, "why": "cluster.yml's tenants names no images storage"}),
+        "images": images_(),
         "storage": item(lambda: store(r["storage"], "images"), id=r["storage"]),
         "vxlan": {"port": 4789, **r["vxlan"]},
         "front_door": {"offered": False, "ok": False, "why": "cim has no front door yet"},
-        "buckets": stored(r["buckets"]),
-        "dns": named(r["dns"]),
+        "buckets": alone["buckets"](),
+        "dns": alone["dns"](),
     }
     out["ok"] = all(v["ok"] for v in out.values() if isinstance(v, dict) and v.get("offered", True))
     return out
@@ -313,7 +320,7 @@ def test(out):
 
 if __name__ == "__main__":
     request = json.load(sys.stdin)
-    made = part(request) if request.get("only") else offer(request)
+    made = offer(request)
     if sys.argv[1] == "test":
         sys.exit(test(made))
     print(json.dumps(made, indent=2))

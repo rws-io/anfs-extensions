@@ -490,9 +490,9 @@ images, storage, vxlan, front_door, buckets; each with ok, and why when it is no
 what cim does not have yet), and ok for the whole: every item offered is ok. It exits 0 whatever
 they say: the reader decides.
 
---only buckets asks the storage for tenants alone, and --only dns their DNS, which is much quicker: every other item is
-asked: false and not ok, and ok for the whole is false. It is no whole offer. Changes nothing." "${_site[@]}" \
-  --opt "--only ITEM: Ask this item alone: buckets or dns" \
+--only buckets asks the storage for tenants alone, --only dns their DNS, --only images the images, which is much quicker:
+every other item is asked: false and not ok, and ok for the whole is false. It is no whole offer. Changes nothing." "${_site[@]}" \
+  --opt "--only ITEM: Ask this item alone: images, buckets or dns" \
   --example "cim cluster offer" \
   --example "cim cluster offer --only buckets | jq .buckets.ok" \
   --example "cim cluster offer | jq .cpu.type"

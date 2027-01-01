@@ -132,7 +132,7 @@ ctm_fp() {
 
 # What the site offers, one JSON object from cim, into OFFER. All that ctm reads of cim's.
 # Usage: ctm_offer [<seconds to wait for it>] [<the one item to ask>]. Of one item it is no offer of the rest:
-# ctm_stored and the storage pools' list alone ask so
+# ctm_stored, the storage pools' list and ctm_images_had alone ask so
 ctm_offer() {
   local err rc=0
   anfs_require cim "rws/cloud-infrastructure-manager, on the site's host"

@@ -8661,6 +8661,16 @@ PY
   run --separate-stderr "$CIM" cluster offer
   [ "$(o '[.images.images[].name]')" = '["debian-13"]' ]
   [ "$(o .images.own)" = '[{"owner":"demo","name":"base","volid":"nas-images:import/ctm.demo.base.qcow2","disk":5368709120,"size":1000,"created":5}]' ] || { echo "$output"; false; }
+  # asked alone: the same of them, and of the rest that it was not asked
+  local whole; whole="$(o .images)"
+  run --separate-stderr "$CIM" cluster offer --only images
+  [ "$status" -eq 0 ] || { echo "$output $stderr"; false; }
+  [ "$(o .images)" = "$whole" ]
+  [ "$(o '[.only, .ok, .account.asked, .dns.asked]')" = '["images",false,false,false]' ] || { echo "$output"; false; }
+  # the site's images put away: no reason to say that it keeps none
+  sed -i 's/images: nas-images, own_images: true/cpu: x86-64-v3/' "$SITES/sg/cluster.yml"
+  run --separate-stderr "$CIM" cluster offer --only images
+  [ "$(o '[.images.offered, .images.ok]')" = '[false,false]' ] || { echo "$output"; false; }
 }
 
 # image-node.py as a node, by itself (image-node-test.py)
@@ -8779,7 +8789,7 @@ YML
   kill "$FAKE_PID"; wait "$FAKE_PID" 2>/dev/null || true
   run --separate-stderr "$CIM" cluster offer --only buckets
   [ "$output" = "$only" ]
-  run "$CIM" cluster offer --only images
+  run "$CIM" cluster offer --only storage
   [ "$status" -eq 64 ] || { echo "$status $output"; false; }
 }
 

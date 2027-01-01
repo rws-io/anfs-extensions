@@ -132,3 +132,11 @@ cmd_image_remove() {
 ctm_images_count() {
   T="$1" yq -p=json -oy -r '.images | select(.ok == true or .offered == false) | (.own // [] | map(select(.owner == strenv(T))) | length)' <<< "$OFFER" | grep . || echo '?'
 }
+
+# How many images the tenant has at SITE, asked of that alone, into REPLY; "" where the site keeps no tenants'
+# images, or does not say within 5 seconds (or its cim cannot be asked so). Usage: ctm_images_had <tenant's name>
+ctm_images_had() {
+  local OFFER
+  REPLY="$(ctm_offer 5 images 2>/dev/null; jq -r --arg t "$1" \
+    '.images | select(.ok == true and has("own")) | [.own[] | select(.owner == $t)] | length' <<< "$OFFER")" || REPLY=""
+}

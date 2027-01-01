@@ -75,7 +75,8 @@ teardown() { ctm_teardown; }
   [[ "$output" == *"over the quota at sin: cores: 3 asked for by 2 instances, the quota is 2"* && "$output" != *"at lab"* ]]
   run "$CTM" plan acme --site sin; [ "$status" -eq 1 ]
   [[ "$output" == *"over the quota at sin: disk: 23G"* ]]
-  [ ! -s "$T/cim.log" ]
+  # of cim, how many images it has is all that was asked (ctm show)
+  run ! grep -vx 'cluster offer --site [a-z]* --only images' "$T/cim.log"
   run "$CTM" plan acme --site lab; echo "$output"; [ "$status" -eq 0 ]
   # its own, larger there and there alone
   yq -i '.quota = {"instances": 4, "cores": 4, "memory": "4G", "disk": "40G"}' "$d/sin.yml"

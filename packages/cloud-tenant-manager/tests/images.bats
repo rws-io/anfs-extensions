@@ -121,9 +121,14 @@ made() { "$CTM" apply "$1" -y >/dev/null 2>&1; }
   ok instance create acme web2 --image debian-13 --cores 1 --memory 512M --disk 10G --tenant-keys
   go image create acme base --instance web2 --json; refused 1 "instance pending"
   offer 'del(.images.own)'
-  go image create acme base --instance web1 --json; refused 69 "site unavailable"
+  go image create acme base --instance web1 --json; refused 69 "site unsupported"
   ok image list --tenant acme
   ok plan acme
+  # one that has no images at all, and one whose storage does not answer now
+  offer '.images = {"offered": false, "ok": false, "why": "no images storage"}'
+  go image create acme base --instance web1 --json; refused 1 "site unsupported"
+  offer '.images = {"storage": "nas-images", "images": [], "ok": false, "why": "storage nas-images is not active on pve2"}'
+  go image create acme base --instance web1 --json; refused 1 "site unavailable"
 }
 
 @test "images: a tenant that has some is not destroyed" {
@@ -134,4 +139,25 @@ made() { "$CTM" apply "$1" -y >/dev/null 2>&1; }
   ok image remove acme base
   typed acme destroy acme
   [ "$status" -eq 0 ]
+}
+
+@test "images: ctm show has how many of the quota, its own alone; no entry where the site keeps none or cannot say" {
+  local how
+  q() { "$CTM" show acme --json | jq -c '[.quota[] | select(.name == "images") | [.used, .limit]]'; }
+  made acme
+  [ "$(q)" = '[["0","5"]]' ]
+  ok image create acme base --instance web1
+  theirs beta gold
+  ok update acme --images 2
+  [ "$(q)" = '[["1","2"]]' ]
+  ok show acme; [[ "$output" == *"1 of 2"* ]]
+  grep -qx 'cluster offer --site lab --only images' "$T/cim.log"
+  for how in 'del(.images.own)' '.images = {"offered": false, "ok": false, "why": "none"}' '.images = {"storage": "nas-images", "images": [], "own": [], "ok": false, "why": "away"}'; do
+    offer "$how"
+    [ "$(q)" = '[]' ]
+    [ "$("$CTM" show acme --json | yq -p=json '.quota | length')" = 6 ]
+  done
+  # a cim before 0.29.0
+  offer '.images.ok = true | .images.own = []'; touch "$T/cim-old"
+  [ "$(q)" = '[]' ]
 }

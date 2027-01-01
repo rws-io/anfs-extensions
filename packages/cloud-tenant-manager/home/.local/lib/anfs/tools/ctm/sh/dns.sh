@@ -116,8 +116,8 @@ ON THE DOOR (ctm help door). Each acts at once: no plan, no apply
   ctm.dns_record.update {.., value: [..], ttl}        its result has changed: [ttl, values]
   ctm.dns_record.remove {tenant, zone, name, type, site}      Fails: name unknown
 
-Any may fail with field site: unavailable (no DNS there, or it does not answer: nothing is
-changed), unconfirmed (look before trying again), refused, locked (75: ask again).
+Any may fail with field site: unsupported (the site has no DNS for tenants), unavailable (it
+has, and the server does not answer now: nothing is changed), unconfirmed (look before trying again), refused, locked (75: ask again).
 dns-grant is the operator's and not on the door.
 TOPIC
 }
@@ -135,8 +135,13 @@ _dns_site() {
   local OFFER
   ctm_ref_die "$1"; ctm_site
   _dns_offered \
-    || cli_field_err --exit 1 site unavailable "$SITE has no DNS for tenants now: $(yq -p=json -oy -r '.dns.why // "cim does not offer it"' <<< "$OFFER"); nothing is done"
+    || cli_field_err --exit 1 site "$(_dns_none)" "$SITE has no DNS for tenants$(! _dns_had || echo " now"): $(yq -p=json -oy -r '.dns.why // "cim does not offer it"' <<< "$OFFER"); nothing is done"
 }
+
+# Whether SITE has DNS for tenants at all, by OFFER: a server that does not answer now is one. The code of a refusal
+# when it cannot be used: unavailable, or unsupported at a site that has none (or whose cim knows of none)
+_dns_had() { yq -p=json -e '.dns != null and .dns.offered != false' <<< "$OFFER" >/dev/null 2>&1; }
+_dns_none() { if _dns_had; then echo unavailable; else echo unsupported; fi; }
 
 # The DNS server SITE offers, into DNS_AT; 1 when there is none. OFFER: the offer
 _dns_offered() {
@@ -254,14 +259,14 @@ cmd_dns_grant_remove() {
 # dns.py's rows, a line of JSON each, from each of the tenant's sites that has DNS; what two sites with one server
 # both say, once. The end when no site has any, or none knows what is asked. Usage: _dns_each <what> [<request, JSON>]
 _dns_each() {
-  local OFFER rows="" any=false
+  local OFFER rows="" any=false code=unsupported
   DNS_SAID=""
   while IFS= read -r SITE; do
-    _dns_offered || continue
+    _dns_offered || { ! _dns_had || code=unavailable; continue; }
     if ctm_dns "$@"; then any=true rows+="$(_dns '.rows[] | @json')"$'\n'; fi
   done < <(ctm_sites)
   if ! $any; then
-    [[ -n "$DNS_SAID" ]] || cli_field_err --exit 1 site unavailable "$REF is at no site that has DNS for tenants now"
+    [[ -n "$DNS_SAID" ]] || cli_field_err --exit 1 site "$code" "$REF is at no site that has DNS for tenants$([[ "$code" == unsupported ]] || echo " now")"
     _dns_no
   fi
   awk 'NF { k = $0; sub(/"site":"[^"]*"/, "", k); if (!had[k]++) print }' <<< "$rows"

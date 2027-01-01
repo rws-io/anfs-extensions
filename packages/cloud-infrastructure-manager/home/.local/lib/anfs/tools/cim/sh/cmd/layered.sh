@@ -777,7 +777,7 @@ cmd_cluster_test() { cim_noun_test cluster; }
 # last test or apply found it (its record). Of one item, the rest is not looked at.
 cmd_cluster_offer() {
   local ok=true why="" only="${CLI_OPT[only]:-}"
-  [[ "$only" =~ ^(buckets|dns)?$ ]] || cli_usage_err "--only $only: buckets and dns are the items that can be asked alone"
+  [[ "$only" =~ ^(images|buckets|dns)?$ ]] || cli_usage_err "--only $only: images, buckets and dns are the items that can be asked alone"
   cim_require_yq
   cim_site
   cim_cluster_problem

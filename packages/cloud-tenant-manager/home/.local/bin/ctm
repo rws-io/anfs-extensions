@@ -707,7 +707,8 @@ On the door (ctm help door):
 
 A refusal names its field: name taken, unknown, invalid, exhausted (the quota),
 used, refused (why: its words), busy (try again), failed; instance pending,
-required; site unavailable (it keeps none, or not now).
+required; site unsupported (it keeps none), unavailable (not now).
+ctm.tenant.show's quota has an entry images, where the site keeps them and says so.
 TOPIC
 }
 
@@ -1001,6 +1002,12 @@ cmd_show() {
   while IFS=$'\t' read -r name used limit; do
     [[ -z "$name" ]] || anfs_entry quota "$name" "$used of $limit" "used=$used" "limit=$limit"
   done < <(yq -p=json -oy -r '.sums // [] | .[] | .[0] + "\t" + .[1] + "\t" + .[2]' <<< "$ANSWER")
+  # where the site keeps them, and says so now
+  limit="$(_a '.images // ""')"
+  if [[ -n "$limit" ]]; then
+    ctm_images_had "$TENANT"
+    [[ -z "$REPLY" ]] || anfs_entry quota images "$REPLY of $limit" "used=$REPLY" "limit=$limit"
+  fi
   [[ "$(S="$SITE" yq -p=json -oy '.sites[strenv(S)] // {} | has("quota")' <<< "$REQUEST" 2>/dev/null)" != true ]] || own=true
   anfs_field own_quota "$own"
   mapfile -t keys < <(yq -p=json -oy -r '.tenant.ssh_keys[]' <<< "$REQUEST" 2>/dev/null)
