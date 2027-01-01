@@ -330,7 +330,8 @@ apply that is running goes on. `ctm door status` says where it is and whether it
 
 **Whoever can open the socket acts as you, on every tenant**: it does not know its callers. It is
 `$XDG_RUNTIME_DIR/anfs/sockets/ctm.sock`, 0600 in a directory 0700, and listens to no network;
-reach it from another host by ssh (`ctm help door`). The program in front of it says which user may
+reach it from another host by ssh (`ctm help door`; for a program, a key that may only join the door, 0.9.0, and
+[`ctm-doors`](../ctm-doors/README.md) at its end). The program in front of it says which user may
 see which tenant. A new tenant's key is its text there, `ssh_public_key`: `ssh_key`, a
 file of this host's, is refused. An instance's own is `ssh_public_key` too.
 

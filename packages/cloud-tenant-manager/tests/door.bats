@@ -348,6 +348,30 @@ P
   [ "$(yq -p=json .status <<< "$output")" = ok ]
 }
 
+@test "door: join is one connection to it on stdin and stdout, whatever ssh was asked to run" {
+  tenant acme 1
+  local door_py="$PKG/home/.local/lib/anfs/tools/ctm/sh/door.py"
+  # as sshd starts it: no PATH to speak of, and nothing of anfs
+  join() { env -i PATH=/usr/bin:/bin HOME="$HOME" XDG_RUNTIME_DIR="$T/run" SSH_ORIGINAL_COMMAND="sh -c id" python3 -IB "$door_py" join; }
+  run join </dev/null
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"the door is not open here"* ]]
+  door
+  # the caller's end comes first: the answers still do
+  run join <<< '{"jsonrpc":"2.0","id":7,"method":"ctm.tenant.list"}
+{"jsonrpc":"2.0","id":8,"method":"ctm.nothing"}'
+  echo "$output"
+  [ "$status" -eq 0 ]
+  [ "${#lines[@]}" -eq 2 ]
+  [ "$(grep '"id": *7' <<< "$output" | yq -p=json '.result[0].tenant')" = lab/acme ]
+  [ "$(grep '"id": *8' <<< "$output" | yq -p=json .error.code)" = -32002 ]
+  # the door's end is the end, though the caller's stdin is still open
+  sleep 20 3>&- | { join; echo "ended $?" > "$T/ended"; } 3>&- &
+  sleep 2
+  kill "$DOOR_PID"
+  until_ok grep -q 'ended 0' "$T/ended"
+}
+
 @test "door: up writes and starts its service, down takes it away; nothing else opens it" {
   cat > "$T/bin/systemctl" <<S
 #!/usr/bin/env bash

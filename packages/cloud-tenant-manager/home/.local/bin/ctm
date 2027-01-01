@@ -508,6 +508,18 @@ tenant. It is yours alone (0600), and answers no other host. From one of yours:
 
   ssh -N -L /tmp/ctm.sock:/run/user/<uid>/anfs/sockets/ctm.sock <this host>
 
+That needs a key that can do all you can: ssh cannot limit one to a socket
+(permitopen is for ports). A program on another host gets a key of its own that
+opens this door and nothing else, no shell and no other forwarding, by its line
+in ~/.ssh/authorized_keys here:
+
+  restrict,from="<its address>",command="python3 -IB
+  .local/lib/anfs/tools/ctm/sh/door.py join" ssh-ed25519 ...
+
+(one line). Each ssh with that key is then one connection to the door, on stdin and stdout.
+rws/ctm-doors makes a socket of them on the other host. Whoever has the key acts
+as you on every tenant, as at the door itself.
+
 A plan and what follows it, as a program does them:
 
   ctm.tenant.plan {tenant}                 its result has plan, the id

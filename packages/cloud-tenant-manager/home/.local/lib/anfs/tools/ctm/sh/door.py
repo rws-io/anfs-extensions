@@ -4,6 +4,9 @@ anfs rpc. The standard library only.
   door.py open <socket> <ctm>   serve it, until stopped
   door.py ask <socket>    whether a door answers there: exit 0 when it does
   door.py methods         the methods it takes, a line each
+  door.py join [<socket>] one connection to it on stdin and stdout: what an ssh key may be limited to, by its line in
+                          authorized_keys (ctm help door). So it needs no PATH, no anfs and nothing of a login, looks
+                          at nothing that its caller says, and finds the socket where ctm door up puts it
 
 The protocol is anfs rpc's: JSON-RPC 2.0, a request a line. Only a method in ALLOWED is passed on,
 each to an `anfs rpc` of its own under the grant the method needs, so calls run side by side and
@@ -412,6 +415,34 @@ def shut(conn, how):
         pass
 
 
+def join(path):
+    """stdin to the door and the door to stdout, each to its end. The caller's end is passed on and the answers still
+    come; the door's end is the end, whatever the caller does."""
+    with socket.socket(socket.AF_UNIX) as s:
+        try:
+            s.connect(path)
+        except OSError as e:
+            sys.exit(f"ctm: the door is not open here: {e.strerror} (ctm door up)")
+
+        def typed():
+            try:
+                while b := os.read(0, 65536):
+                    s.sendall(b)
+            except OSError:
+                pass
+            shut(s, socket.SHUT_WR)
+
+        threading.Thread(target=typed, daemon=True).start()
+        try:
+            while b := s.recv(65536):
+                while b:
+                    b = b[os.write(1, b):]
+        except OSError:
+            pass  # nobody listens, or the door is gone
+    # at once: the other thread may be in a read that has no end
+    os._exit(0)
+
+
 def answers(path):
     with socket.socket(socket.AF_UNIX) as s:
         s.settimeout(3)
@@ -445,6 +476,9 @@ if __name__ == "__main__":
     if sys.argv[1] == "open":
         CTM = sys.argv[3]
         door(sys.argv[2])
+    elif sys.argv[1] == "join":
+        join(sys.argv[2] if len(sys.argv) > 2 else
+             (os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}") + "/anfs/sockets/ctm.sock")
     elif sys.argv[1] == "ask":
         sys.exit(not answers(sys.argv[2]))
     else:
