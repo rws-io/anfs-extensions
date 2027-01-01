@@ -423,7 +423,8 @@ away. Not among them: snippets (`Datastore.Allocate` on `local`, where cim's own
 (its token's id and file), `zone`, `range`, `mtu`, `cpu`, `images`, `storage`, `vxlan`, `buckets`
 (storage for tenants: its endpoint, region, admin API, token file and limit), `front_door`, each with
 `ok` and, when it is not, `why`; `ok` for the whole. `buckets` is `offered: false` at a site whose NAS
-declares none, the front door until cim has one. `cim cluster test` checks each, trying ctm's token
+declares none, the front door until cim has one. `--only buckets` asks that item alone, and Proxmox nothing:
+it has `only: buckets`, every other item is `asked: false` and not `ok`, and so is the whole. `cim cluster test` checks each, trying ctm's token
 on every guest that is not its own (each must be refused); the images are the NAS's, a service that
 comes after the cluster, so none yet is said and does not fail the cluster.
 

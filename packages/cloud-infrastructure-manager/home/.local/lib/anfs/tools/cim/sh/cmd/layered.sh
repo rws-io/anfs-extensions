@@ -774,15 +774,20 @@ cmd_cluster_apply() { cim_noun_apply cluster; }
 cmd_cluster_test() { cim_noun_test cluster; }
 
 # The offer, on stdout. The nodes' VXLAN rule cannot be seen from the API: it is as the cluster's
-# last test or apply found it (its record).
+# last test or apply found it (its record). Of one item, the rest is not looked at.
 cmd_cluster_offer() {
-  local ok=true why=""
+  local ok=true why="" only="${CLI_OPT[only]:-}"
+  [[ "$only" =~ ^(buckets)?$ ]] || cli_usage_err "--only $only: buckets is the one item that can be asked alone"
   cim_require_yq
   cim_site
   cim_cluster_problem
   [[ -z "$REPLY" ]] || anfs_die_next "$(cim_validate_site_cmd)" "$(anfs_display "$SITE_CLUSTER"): $REPLY"
   cim_tenants_declared \
     || anfs_die "$SITE_NAME offers nothing to tenants: $(anfs_display "$SITE_CLUSTER") declares none (tenants: {images: <storage>})"
+  if [[ -n "$only" ]]; then
+    cim_offer_request false "" "$only" | python3 -B "$ANFS_CIM_LIB_HOME/sh/offer.py" offer
+    return
+  fi
   cim_entry_stage cluster cluster
   if [[ "$STATUS" != ok ]]; then
     ok=false why="the cluster is $STATUS by its record: whether the nodes take VXLAN from each other alone is not known (cim cluster test)"

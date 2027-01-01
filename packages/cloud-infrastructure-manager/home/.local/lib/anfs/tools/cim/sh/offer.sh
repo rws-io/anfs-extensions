@@ -60,12 +60,12 @@ cim_offer_buckets_json() {
   fi
 }
 
-# offer.py's request, as JSON. Usage: cim_offer_request <vxlan ok: true|false> <why not>
+# offer.py's request, as JSON. Usage: cim_offer_request <vxlan ok: true|false> <why not> [<the one item to ask>]
 cim_offer_request() {
   local insecure=true
   [[ "$(yq -r '.proxmox.insecure | tostring' "$SITE_CONF" 2>/dev/null)" == false ]] && insecure=false
   SITE="$SITE_NAME" EP="$(cim_cluster_endpoint)" INSECURE="$insecure" ALL="$SITE_INV/group_vars/all.yml" \
-    TOKEN="$(cim_cluster_token_file)" CTM="$(cim_cluster_ctm_token_file)" BUCKETS="$(cim_offer_buckets_json)" VXOK="$1" VXWHY="$2" \
+    TOKEN="$(cim_cluster_token_file)" CTM="$(cim_cluster_ctm_token_file)" BUCKETS="$(cim_offer_buckets_json)" VXOK="$1" VXWHY="$2" ONLY="${3:-}" \
     yq -o=json -I=0 'load(strenv(ALL)) as $all | {
       "site": strenv(SITE), "endpoint": strenv(EP), "insecure": env(INSECURE),
       "members": .members, "token_file": strenv(TOKEN), "ctm_token_file": strenv(CTM),
@@ -73,7 +73,8 @@ cim_offer_request() {
       "cpu": (.tenants.cpu // "x86-64-v2-AES"), "storage": (.tenants.storage // $all.guest_datastore // "local-zfs"),
       "images": (.tenants.images // ""), "lan": ([$all.lan_cidr, $all.storage_cidr] | map(select(. != null))),
       "buckets": (strenv(BUCKETS) | from_json),
-      "vxlan": ({"ok": env(VXOK), "why": strenv(VXWHY)} | with_entries(select(.value != "")))
+      "vxlan": ({"ok": env(VXOK), "why": strenv(VXWHY)} | with_entries(select(.value != ""))),
+      "only": strenv(ONLY)
     }' "$SITE_CLUSTER"
 }
 

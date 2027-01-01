@@ -486,10 +486,15 @@ cli_cmd "cluster offer" "What the site gives a tenant operator (ctm), as JSON
 
 For a site whose cluster.yml declares tenants. One JSON object, read now from the cluster's API:
 api, account (ctm's token's id and file, never the token; its pool), zone, range, mtu, cpu,
-images, storage, vxlan, front_door, s3; each with ok, and why when it is not (offered: false for
+images, storage, vxlan, front_door, buckets; each with ok, and why when it is not (offered: false for
 what cim does not have yet), and ok for the whole: every item offered is ok. It exits 0 whatever
-they say: the reader decides. Changes nothing." "${_site[@]}" \
+they say: the reader decides.
+
+--only buckets asks the storage for tenants alone, which is much quicker: every other item is
+asked: false and not ok, and ok for the whole is false. It is no whole offer. Changes nothing." "${_site[@]}" \
+  --opt "--only ITEM: Ask this item alone: buckets" \
   --example "cim cluster offer" \
+  --example "cim cluster offer --only buckets | jq .buckets.ok" \
   --example "cim cluster offer | jq .cpu.type"
 
 cli_group network "The network: network.yml's entries, standing on the cluster

@@ -5,7 +5,7 @@ ctm's where the right is ctm's to prove. The standard library only. Changes noth
   offer.py offer|test < request.json
 
 The request (sh/offer.sh): {site, endpoint, insecure, members, token_file, ctm_token_file, zone,
-range, mtu, cpu, storage, images, lan, buckets, vxlan: {ok, why}}. The tokens are read from their files,
+range, mtu, cpu, storage, images, lan, buckets, vxlan: {ok, why}, only}. The tokens are read from their files,
 here, and are never in an argument, the output or an error.
 
 offer prints the offer, one JSON object. Every item has ok, and why when it is not:
@@ -25,7 +25,12 @@ offer prints the offer, one JSON object. Every item has ok, and why when it is n
               one that clients know; own: cim's), limit (bytes, of all buckets together), count (buckets
               there are). offered: false at a site whose NAS declares none
   front_door  offered: false until cim has one
-and ok: every item that is offered is ok. test prints a line per item instead; it fails (1) on
+and ok: every item that is offered is ok.
+
+only: buckets, asks that item alone, and the cluster's API nothing. The offer then has only: buckets, and every
+other item is asked: false, ok: false and why, none of its facts; ok for the whole is false, as it is not known.
+
+test prints a line per item instead; it fails (1) on
 what the cluster layer makes. The images are the NAS's, a service that comes after the cluster:
 said, and its own test's to fail.
 """
@@ -46,6 +51,7 @@ CPUS = {"x86-64-v2": V2, "x86-64-v2-AES": V2_AES, "x86-64-v3": V3, "x86-64-v4": 
 # what the cluster layer makes: cim cluster test fails on these alone
 BUCKETS = ("endpoint", "domain", "region", "address", "port", "admin", "token_file", "admin_certificate", "certificate", "limit")
 CLUSTER = ("api", "account", "zone", "range", "mtu", "cpu", "storage")
+ITEMS = ("api", "account", "zone", "range", "mtu", "cpu", "images", "storage", "vxlan", "front_door", "buckets")
 
 
 class No(Exception):
@@ -96,6 +102,33 @@ def words(v):
     if isinstance(v, str):
         v = v.replace(";", ",").replace(" ", ",").split(",")
     return sorted(str(x) for x in v or [] if str(x))
+
+
+def part(r):
+    """The offer with one item asked; none of the others is said to be ok, or not to be offered."""
+    why = f"not asked: this is the offer's {r['only']} alone (--only {r['only']})"
+    return {"site": r["site"], "only": r["only"], **{k: {"asked": False, "ok": False, "why": why} for k in ITEMS},
+            r["only"]: stored(r["buckets"]), "ok": False, "why": why}
+
+
+def stored(b):
+    """The storage for tenants: b is what its entry published."""
+    def asked():
+        if not b.get("admin"):
+            raise No(f"{b['entry']} declares buckets and is not applied with them (cim service apply {b['entry']})")
+        try:
+            with open(b["token_file"]) as f:
+                token = f.readline().strip()
+            req = urllib.request.Request(b["admin"] + "/v2/ListBuckets", headers={"Authorization": f"Bearer {token}"})
+            with urllib.request.urlopen(req, timeout=10, context=ssl.create_default_context(cafile=b["admin_certificate"])) as a:
+                return {"count": len(json.load(a))}
+        except urllib.error.HTTPError as e:
+            raise No(f"Garage refuses ctm's token at {b['admin']}: {e.code} (cim service apply {b['entry']})") from None
+        except (OSError, ValueError) as e:
+            raise No(f"no answer from the buckets at {b['admin']}: {getattr(e, 'reason', None) or e} (cim service test {b['entry']})") from None
+    if not b:
+        return {"offered": False, "ok": False, "why": "the site's NAS has no buckets (services.yml: the truenas entry's buckets)"}
+    return item(asked, **{k: b.get(k) for k in BUCKETS})
 
 
 def offer(r):
@@ -182,22 +215,6 @@ def offer(r):
             raise No(f"storage {r['images']} holds no image (services.yml: the share's images)")
         return {"images": [{"name": v.rsplit("/", 1)[-1].rsplit(".", 1)[0], "volid": v} for v in have]}
 
-    b = r.get("buckets") or {}
-
-    def buckets():
-        if not b.get("admin"):
-            raise No(f"{b['entry']} declares buckets and is not applied with them (cim service apply {b['entry']})")
-        try:
-            with open(b["token_file"]) as f:
-                token = f.readline().strip()
-            req = urllib.request.Request(b["admin"] + "/v2/ListBuckets", headers={"Authorization": f"Bearer {token}"})
-            with urllib.request.urlopen(req, timeout=10, context=ssl.create_default_context(cafile=b["admin_certificate"])) as a:
-                return {"count": len(json.load(a))}
-        except urllib.error.HTTPError as e:
-            raise No(f"Garage refuses ctm's token at {b['admin']}: {e.code} (cim service apply {b['entry']})") from None
-        except (OSError, ValueError) as e:
-            raise No(f"no answer from the buckets at {b['admin']}: {getattr(e, 'reason', None) or e} (cim service test {b['entry']})") from None
-
     out = {
         "site": r["site"],
         "api": item(api, endpoint=r["endpoint"], insecure=r["insecure"]),
@@ -211,8 +228,7 @@ def offer(r):
         "storage": item(lambda: store(r["storage"], "images"), id=r["storage"]),
         "vxlan": {"port": 4789, **r["vxlan"]},
         "front_door": {"offered": False, "ok": False, "why": "cim has no front door yet"},
-        "buckets": (item(buckets, **{k: b.get(k) for k in BUCKETS}) if b
-                    else {"offered": False, "ok": False, "why": "the site's NAS has no buckets (services.yml: the truenas entry's buckets)"}),
+        "buckets": stored(r["buckets"]),
     }
     out["ok"] = all(v["ok"] for v in out.values() if isinstance(v, dict) and v.get("offered", True))
     return out
@@ -249,7 +265,8 @@ def test(out):
 
 
 if __name__ == "__main__":
-    made = offer(json.load(sys.stdin))
+    request = json.load(sys.stdin)
+    made = part(request) if request.get("only") else offer(request)
     if sys.argv[1] == "test":
         sys.exit(test(made))
     print(json.dumps(made, indent=2))

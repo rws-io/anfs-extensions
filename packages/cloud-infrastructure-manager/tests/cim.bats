@@ -8438,6 +8438,24 @@ YML
   [[ "$(o '.buckets.why')" == *"no answer from the buckets at https://127.0.0.1:1"*"(cim service test nas)"* ]]
   [ "$(o '.buckets.token_file')" = "\"$t\"" ]
   [[ "$output$stderr" != *garagesecret* ]]
+  # asked alone: the same of it, and of the rest that it was not asked, with none of its facts
+  local whole only
+  whole="$(o '.buckets')"
+  run --separate-stderr "$CIM" cluster offer --only buckets
+  [ "$status" -eq 0 ] || { echo "$output $stderr"; false; }
+  only="$output"
+  [ "$(o '.buckets')" = "$whole" ]
+  [ "$(o '[.site, .only, .ok]')" = '["sg","buckets",false]' ]
+  [ "$(o 'del(.site, .only, .ok, .why, .buckets) | keys')" = '["api","account","zone","range","mtu","cpu","images","storage","vxlan","front_door"]' ] || { echo "$output"; false; }
+  [ "$(o '[del(.site, .only, .ok, .why, .buckets) | .[] | keys] | unique')" = '[["asked","ok","why"]]' ]
+  [ "$(o '[del(.site, .only, .ok, .why, .buckets) | .[] | [.asked, .ok]] | unique')" = '[[false,false]]' ]
+  [[ "$(o '.account.why')" == *"not asked"* ]]
+  # and Proxmox is not: with its API away it is the same
+  kill "$FAKE_PID"; wait "$FAKE_PID" 2>/dev/null || true
+  run --separate-stderr "$CIM" cluster offer --only buckets
+  [ "$output" = "$only" ]
+  run "$CIM" cluster offer --only images
+  [ "$status" -eq 64 ] || { echo "$status $output"; false; }
 }
 
 @test "cluster test: each item of the offer; ctm's token reading a VM of cim's fails it, refused passes; the images are the NAS's, said and not failed" {
