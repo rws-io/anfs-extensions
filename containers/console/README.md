@@ -43,6 +43,10 @@ After=podman-user-wait-network-online.service
 puts an address of its own in its place for everyone, and the app then refuses everyone. Inside, 127.0.0.1 is the health check's: it gets `/up`
 and nothing else, so a caller whose address was lost on the way is let in nowhere. No proxy is in front, so no header is believed.
 
+The container has an address of its own (`compose.yml`, `network_mode`), and none of the host's. So the host itself is answered too, whatever
+addresses its card has, and is a caller as any other: by the address it asks from, which has to be in `CONSOLE_LAN`. What it asks from its
+own 127.0.0.1 comes in as the container's gateway's, and is refused.
+
 ## https
 
 `CONSOLE_HTTPS=true`, and `certificate.pem` in `CONSOLE_CERTIFICATE_DIR`: the certificate, its chain and its key in one file, as cim's

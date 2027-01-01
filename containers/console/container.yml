@@ -1,4 +1,4 @@
-version: 0.1.0
+version: 0.1.1
 description: RWS's console, tenants and their VMs over ctm, for one network and without a login
 upstream: docker.io/library/ruby
 url: https://github.com/rws-io

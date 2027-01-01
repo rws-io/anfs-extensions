@@ -6,6 +6,10 @@
 # (CONSOLE_LAN), and looks at each caller's own address. That is why the network is pasta's: it hands the callers' addresses on.
 # A network of compose's own (a bridge) puts one of its own in their place, and the app then refuses everyone.
 #
+# The app has an address of its own in there (-a, -n, -g; one of documentation's, seen nowhere else). pasta gives the container
+# the host's own when nothing is said, and a question from the host itself then looks like the container's own: it is
+# never answered, or not by its own address.
+#
 # Both run as the container's root, which rootless podman makes the account pcm runs as, with none of root's rights: the
 # doors' sockets and the data are that account's own, 0600. restart: always, because podman-restart.service starts only
 # those after a boot.
@@ -27,7 +31,7 @@ services:
     command: ["serve"]
     restart: always
     stop_grace_period: 30s
-    network_mode: pasta
+    network_mode: "pasta:-a,192.0.2.2,-n,24,-g,192.0.2.1"
     cap_drop: [ALL]
     ports:
       - "${CONSOLE_ADDRESS}:${CONSOLE_HTTP_PORT}:8080"
