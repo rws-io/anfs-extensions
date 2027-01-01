@@ -457,7 +457,7 @@ def build(r, files):
         "endpoint": o["api"]["endpoint"], "insecure": bool(o["api"].get("insecure")),
         "pool": f"{o['account']['pool']}/{r['tenant']['name']}",
         "zone": o["zone"]["id"], "vnet": vnet, "vni": vni, "cidr": str(subnet), "gateway": gateway,
-        "mtu": o["mtu"]["bytes"], "dns": files.dns.get(site) or r["dns"],
+        "mtu": o["mtu"]["bytes"], "dns": files.dns.get(site) or ([gateway] if (o.get("dns") or {}).get("resolver") == "gateway" else r["dns"]),
         "cpu": o["cpu"]["type"], "datastore": o["storage"]["id"],
         "ssh_keys": r["tenant"].get("ssh_keys") or [], "instances": made,
         # apart from the rest, so that OpenTofu is told they are secret (sh/tofu.sh)

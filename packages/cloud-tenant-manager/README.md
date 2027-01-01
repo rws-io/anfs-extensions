@@ -52,7 +52,9 @@ the site's name and the numbers, before any site is asked.
 An instance is numbers, not a size's name. `image` is one the site offers, or its name without the
 date: the newest then. A newer image later rebuilds nothing; another name in the file rebuilds the
 instance, and the plan says its disk is lost. `networks: {default: {dns: [..]}}` names other
-resolvers than `ANFS_CTM_DNS`'s (public ones: a tenant does not reach the site's).
+resolvers than `ANFS_CTM_DNS`'s (public ones: a tenant does not reach the site's). At a site whose offer says
+`dns.resolver: gateway`, where the routers know the tenants' domains, it is the network's gateway that a new instance asks. An instance
+keeps the resolvers it was made with, whatever is said later: another is its owner's to put in, inside it.
 
 `ctm instance create` writes an instance into the site's file and nothing in the cluster. Its
 comments and other entries stay; blank lines may go. What `ctm validate` refuses, the quota

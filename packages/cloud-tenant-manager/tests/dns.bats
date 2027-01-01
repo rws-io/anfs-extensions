@@ -214,3 +214,12 @@ given() { ok dns-grant create acme acme.example.com; ok dns-zone create acme acm
   run python3 -IB "$PKG/home/.local/lib/anfs/tools/ctm/sh/door.py" methods
   [[ "$output" == *ctm.dns_record.update* && "$output" != *dns_grant* ]]
 }
+
+@test "dns: where the site's routers answer, a new instance asks its gateway; its file's own resolvers go first" {
+  local m="$XDG_CACHE_HOME/anfs/tools/ctm/sites/lab/lab/acme/tenant.auto.tfvars.json"
+  ok plan acme; [ "$(yq -p=json -o=json -I=0 .tenant.dns "$m")" = '["1.1.1.1","9.9.9.9"]' ]
+  offer '.dns.resolver = "gateway"'
+  ok plan acme; [ "$(yq -p=json -o=json -I=0 '[.tenant.dns[0] == .tenant.gateway, .tenant.dns | length]' "$m")" = '[true,1]' ]
+  yq -i '.networks.default.dns = ["192.0.2.53"]' "$ANFS_CTM_TENANTS_DIR/lab/acme/lab.yml"
+  ok plan acme; [ "$(yq -p=json -o=json -I=0 .tenant.dns "$m")" = '["192.0.2.53"]' ]
+}
