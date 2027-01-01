@@ -17,6 +17,14 @@ ctm_buckets_used() {
   printf '%s\n' "$out"
 }
 
+# The names of a tenant's buckets, at each site. Usage: ctm_buckets_names <tenant>
+ctm_buckets_names() {
+  local f
+  for f in "$ANFS_CTM_STATE_HOME"/sites/*/buckets.json; do
+    [[ ! -s "$f" ]] || O="$1" yq -p=json -oy -r '.buckets | to_entries | .[] | select(.value.owner == strenv(O)) | .key' "$f"
+  done
+}
+
 # How many buckets the tenant has at SITE
 ctm_buckets_count() {
   local f

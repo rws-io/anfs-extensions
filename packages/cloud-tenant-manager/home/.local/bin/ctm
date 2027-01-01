@@ -830,6 +830,12 @@ complete_name() {
 
 complete_instance() { complete_name; }
 
+# The tenant's buckets, from the sites' lists
+complete_bucket() {
+  ctm_ref "${CLI_COMPLETE_ARGS[0]:-}" 2>/dev/null || return 0
+  ctm_buckets_names "$TENANT"
+}
+
 _tenant_rows() {
   local d number instances applied s at fp r
   for d in "$ANFS_CTM_TENANTS_DIR"/*/*/tenant.yml; do
