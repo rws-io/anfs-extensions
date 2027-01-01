@@ -80,7 +80,7 @@ ctm_tofu() {
 # from the run's log, where the secrets are masked
 ctm_why() {
   REPLY="$(awk '/^== tofu [a-z]+: / && !/: exit [0-9]+$/ { t = "" } { t = t $0 "\n" } END { printf "%s", t }' "${_ANFS_RUN_LOG:-/dev/null}" 2>/dev/null \
-    | python3 -IB "$ANFS_CTM_LIB_HOME/sh/rows.py" why)" || REPLY=""
+    | ctm_py rows why)" || REPLY=""
 }
 
 # The plan made and read: ROWS, a line per change (<thing> TAB <change> TAB <detail>), CREATES,
@@ -96,7 +96,7 @@ ctm_plan() {
   ctm_own "$json"
   ctm_kept "$json"
   CHANGES="$(yq -p=json -o=json -I=0 '[.resource_changes // [] | .[] | select((.change.actions | join(",")) != "no-op")]' <<< "$json" | sha256sum | cut -c1-16)"
-  ROWS="$(python3 -IB "$ANFS_CTM_LIB_HOME/sh/rows.py" <<< "$json")" || anfs_die "the plan does not read (rows.py)"
+  ROWS="$(ctm_py rows <<< "$json")" || anfs_die "the plan does not read (rows.py)"
   CREATES="$(awk -F'\t' '$2 == "create" { printf "%s%s", s, $1; s = "," }' <<< "$ROWS")"
 }
 
@@ -111,7 +111,7 @@ ctm_own() {
     anfs_die "$REF at $SITE: refused: number $n is $whose's; nothing is changed"
   fi
   had="$(awk -v r="$REF" '$2 == r { printf "%s%s", s, $1; s = "," }' "$ANFS_CTM_STATE_HOME/numbers" 2>/dev/null || true)"
-  found="$(python3 -IB "$ANFS_CTM_LIB_HOME/sh/own.py" "${REF#*/}" "$(ctm_m .cidr)" "$n" "$had" <<< "$1")" || rc=$?
+  found="$(ctm_py own "${REF#*/}" "$(ctm_m .cidr)" "$n" "$had" <<< "$1")" || rc=$?
   (( rc != 0 )) || return 0
   rm -f "${WD:-/nonexistent}/tfplan"
   # no finding: it did not run to its end, and a plan not checked is not applied
@@ -124,7 +124,7 @@ ctm_own() {
 # refused, and not kept. Usage: ctm_kept <the plan, JSON>
 ctm_kept() {
   local found rc=0 thing why
-  found="$(python3 -IB "$ANFS_CTM_LIB_HOME/sh/rows.py" lost <<< "$1")" || rc=$?
+  found="$(ctm_py rows lost <<< "$1")" || rc=$?
   (( rc != 0 )) || return 0
   rm -f "$WD/tfplan"
   [[ -n "$found" ]] || anfs_die "whether the plan keeps $REF's disks is not known (rows.py)"

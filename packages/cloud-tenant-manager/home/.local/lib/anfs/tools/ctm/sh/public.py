@@ -42,9 +42,12 @@ import ipaddress
 import json
 import os
 import re
-import subprocess
 import sys
 import time
+
+if __name__ == "__main__":
+    # cim is asked; model.py takes the rules from here, and waits for nothing else
+    import subprocess
 
 DYNAMIC = "dynamic-"
 RULE = "write <protocol>:<port>:<network>, e.g. tcp:443:0.0.0.0/0, udp:8000-8100:172.31.3.0/24 or icmp:0.0.0.0/0"

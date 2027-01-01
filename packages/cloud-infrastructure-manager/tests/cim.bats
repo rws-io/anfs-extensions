@@ -8646,6 +8646,21 @@ PY
   [[ "$output" == *"sg offers nothing to tenants"* ]]
 }
 
+@test "cluster offer --only api: the way in alone, with the token's id and file and never the token; a broken tenants: is still said" {
+  offer_site
+  o() { yq -p=json -o=json -I0 "$1" <<< "$output"; }
+  run --separate-stderr "$CIM" cluster offer
+  local whole; whole="$(o '[.api.endpoint, .api.insecure, .account.token_id, .account.token_file]')"
+  run --separate-stderr "$CIM" cluster offer --only api
+  [ "$status" -eq 0 ] || { echo "$output $stderr"; false; }
+  [ "$(o '[.api.endpoint, .api.insecure, .api.token_id, .api.token_file]')" = "$whole" ] || { echo "$output"; false; }
+  [ "$(o '[.only, .ok, .api.ok, .account.asked, .images.asked, .buckets.asked]')" = '["api",false,true,false,false,false]' ] || { echo "$output"; false; }
+  [[ "$output$stderr" != *s3cret* ]]
+  sed -i 's/^tenants: *{/tenants: {own_images: maybe, /' "$SITES/sg/cluster.yml"
+  run "$CIM" cluster offer --only api
+  [ "$status" -ne 0 ]; [[ "$output" == *"tenants.own_images: maybe is not true or false"* ]] || { echo "$output"; false; }
+}
+
 @test "cluster offer: tenants' own images, each with its owner, apart from the site's; none said where the site keeps none" {
   offer_site
   o() { yq -p=json -o=json -I0 "$1" <<< "$output"; }

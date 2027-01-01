@@ -80,7 +80,7 @@ cli_cmd "tenant show" "One tenant: its number, quota, network, instances, router
 What its files say, and, once planned or applied, the network, the VM IDs and addresses it
 was given and the leg its site's router needs. An instance taken out of the file is there, as
 removed, until ctm apply has destroyed it. Asks no cluster." "${_tenant[@]}" "${_site[@]}" \
-  --detail "tenant:Name status number# site dir quota[name,used,limit] own_quota?:- ssh_keys[]:SSH_keys domains[] network cidr gateway instances[name,address,vmid,image,state,public_address]:Instances leg:Router_leg" \
+  --detail "tenant:Name status number# site dir quota[name,used,limit,asked] own_quota?:- ssh_keys[]:SSH_keys domains[] network cidr gateway instances[name,address,vmid,image,state,public_address]:Instances leg:Router_leg" \
   --example "ctm show acme"
 cli_cmd "tenant create" "A new tenant's two files, to fill in
 
@@ -708,7 +708,9 @@ On the door (ctm help door):
 A refusal names its field: name taken, unknown, invalid, exhausted (the quota),
 used, refused (why: its words), busy (try again), failed; instance pending,
 required; site unsupported (it keeps none), unavailable (not now).
-ctm.tenant.show's quota has an entry images, where the site keeps them and says so.
+ctm.tenant.show's quota has an entry images, as it was when the site was last
+asked for its images (asked: when): within the hour, and not once one was
+saved or removed since. Otherwise there is none: ctm.image.list asks.
 TOPIC
 }
 
@@ -970,10 +972,27 @@ _tenant_rows() {
 
 cmd_list() { _tenant_rows | anfs_table; }
 
+# What ctm show says of REQUEST, of ANSWER, of the newest model and of the last apply's, a line each: a word, TAB, what it is of.
+# Usage: _show_said <the newest model, JSON> <the last apply's>
+_show_said() {
+  # shellcheck disable=SC2016 # yq's own
+  R="$REQUEST" A="$ANSWER" P="$1" M="$2" S="$SITE" yq -n -oy -r '(strenv(R) | from_json) as $r | (strenv(A) | from_json) as $a | (strenv(P) | from_json // {}) as $p | (strenv(M) | from_json // {}) as $m
+    | ($r.tenant | select(tag == "!!map") // {}) as $t | ($r.sites[strenv(S)] | select(tag == "!!map") // {}) as $s
+    | (["number\t" + ($t.number // "" | tostring), "own\t" + ($s | has("quota") | tostring), "images\t" + ($a.images // "" | tostring)]
+      + ($p | to_entries | map(select(.key == "vnet" or .key == "cidr" or .key == "gateway" or .key == "leg") | "net\t" + (.key | sub("^vnet$", "network")) + "\t" + (.value | tostring)))
+      + ($a.sums // [] | map("sum\t" + join("\t")))
+      + ($t.ssh_keys | select(tag == "!!seq") // [] | map("key\t" + tostring))
+      + ($t.domains | select(tag == "!!seq") // [] | map("domain\t" + tostring))
+      + ($s.instances | select(tag == "!!map") // {} | to_entries | map("wanted\t" + .key + "\t" + ((.value | select(tag == "!!map") // {}).state // "running")))
+      + ($p.instances // {} | to_entries | map("made\t" + .key + "\t" + (.value.address | sub("/.*", "")) + "\t" + (.value.vm_id | tostring) + "\t" + .value.image_name))
+      + ($m.instances // {} | to_entries | map("made\t" + .key + "\t" + (.value.address | sub("/.*", "")) + "\t" + (.value.vm_id | tostring) + "\t" + .value.image_name)))
+    | .[]'
+}
+
 cmd_show() {
-  local f k used limit name address vmid image status state own=false public
-  local -a keys
-  local -A said=()
+  local f k used limit name address vmid image status state own=false public what rest most made_all="" plan=null
+  local -a keys=() domains=() sums=() net=()
+  local -A said=() wanted=()
   MODEL=""
   ctm_ref_die "$1"
   ctm_site
@@ -985,56 +1004,60 @@ cmd_show() {
   [[ -z "$BAD" ]] || status=invalid
   anfs_field tenant "$REF"
   if [[ "$status" == invalid ]]; then anfs_field status invalid "ctm validate $REF"; else anfs_field status "$status"; fi
-  anfs_field number "$(yq -r '.number // ""' "$DIR/tenant.yml" 2>/dev/null || true)"
-  anfs_field site "$SITE"
-  anfs_field dir "$DIR"
   # the last plan's, or the last apply's: whichever is newer
   for f in "$ANFS_CTM_CACHE_HOME/sites/$SITE/$REF/model.json" "$(ctm_state_dir)/model.json"; do
     [[ ! -f "$f" ]] || [[ -n "${k:-}" && "$k" -nt "$f" ]] || k="$f"
   done
-  [[ -z "${k:-}" ]] || MODEL="$(cat "$k")"
-  if [[ -n "$MODEL" ]]; then
-    anfs_field network "$(ctm_m .vnet)"
-    anfs_field cidr "$(ctm_m .cidr)"
-    anfs_field gateway "$(ctm_m .gateway)"
-    anfs_field leg "$(ctm_m .leg)"
+  if [[ -n "${k:-}" ]]; then plan="$(<"$k")"; ctm_made; fi
+  # all that is said of it, by one reading
+  limit=""
+  while IFS=$'\t' read -r what name rest; do
+    case "$what" in
+      number) anfs_field number "$name" ;;
+      own) own="${name:-false}" ;;
+      images) limit="$name" ;;
+      net) net+=("$name"$'\t'"$rest") ;;
+      sum) sums+=("$name"$'\t'"$rest") ;;
+      key) keys+=("$name") ;;
+      domain) domains+=("$name") ;;
+      wanted) wanted[$name]="$rest" ;;
+      made) made_all+="$name"$'\t'"$rest"$'\n' ;;
+    esac
+  done < <(_show_said "$plan" "${MODEL:-null}")
+  anfs_field site "$SITE"
+  anfs_field dir "$DIR"
+  for k in "${net[@]}"; do anfs_field "${k%%$'\t'*}" "${k#*$'\t'}"; done
+  for k in "${sums[@]}"; do
+    IFS=$'\t' read -r name used most <<< "$k"
+    anfs_entry quota "$name" "$used of $most" "used=$used" "limit=$most"
+  done
+  # by what was kept when the site was last asked for its images: this command asks no site
+  ctm_images_kept "$TENANT"
+  if [[ -n "$limit" && -n "$REPLY" ]]; then
+    read -r used k <<< "$REPLY"
+    anfs_entry quota images "$used of $limit, $(( (EPOCHSECONDS - k) / 60 )) min ago" "used=$used" "limit=$limit" "asked=$(date -u -d "@$k" +%Y-%m-%dT%H:%M:%SZ)"
   fi
-  while IFS=$'\t' read -r name used limit; do
-    [[ -z "$name" ]] || anfs_entry quota "$name" "$used of $limit" "used=$used" "limit=$limit"
-  done < <(yq -p=json -oy -r '.sums // [] | .[] | .[0] + "\t" + .[1] + "\t" + .[2]' <<< "$ANSWER")
-  # where the site keeps them, and says so now
-  limit="$(_a '.images // ""')"
-  if [[ -n "$limit" ]]; then
-    ctm_images_had "$TENANT"
-    [[ -z "$REPLY" ]] || anfs_entry quota images "$REPLY of $limit" "used=$REPLY" "limit=$limit"
-  fi
-  [[ "$(S="$SITE" yq -p=json -oy '.sites[strenv(S)] // {} | has("quota")' <<< "$REQUEST" 2>/dev/null)" != true ]] || own=true
   anfs_field own_quota "$own"
-  mapfile -t keys < <(yq -p=json -oy -r '.tenant.ssh_keys[]' <<< "$REQUEST" 2>/dev/null)
   for k in "${keys[@]}"; do
     # never what is not a public one
     [[ ! "$k" =~ $_KEY ]] || anfs_items ssh_keys "$k"
   done
-  mapfile -t keys < <(yq -p=json -oy -r '.tenant.domains[]' <<< "$REQUEST" 2>/dev/null)
-  anfs_items domains "${keys[@]}"
+  anfs_items domains "${domains[@]}"
   k=""
-  if [[ -n "$MODEL" ]]; then
-    f="$MODEL"
-    ctm_made
+  if [[ "$plan" != null ]]; then
+    ctm_public_all
     # the plan's, then what ctm made and the plan has no more
     while IFS=$'\t' read -r name address vmid image; do
       [[ -n "$name" && -z "${said[$name]:-}" ]] || continue
       said[$name]=1
-      state="$(ctm_wanted "$name")"
+      state="${wanted[$name]:-removed}"
       [[ "$state" != removed || -n "${VM[$name]:-}" ]] || continue
-      ctm_public_of "$name"
-      public="${REPLY%% *}"
+      public="${PUBLIC_OF[$name]:-}"
+      public="${public%% *}"
       anfs_entry instances "$name" "$address, VM $vmid${image:+, $image}$([[ "$state" == running ]] || echo ", $state")${public:+, public $public}" \
         "address=$address" "vmid=$vmid" "image=$image" "state=$state" "public_address=$public"
     done < <(
-      for k in "$f" "$MODEL"; do
-        yq -p=json -oy -r '.instances // {} | to_entries | .[] | .key + "\t" + (.value.address | sub("/.*", "")) + "\t" + (.value.vm_id | tostring) + "\t" + .value.image_name' <<< "$k"
-      done
+      printf '%s' "$made_all"
       for name in "${!VM[@]}"; do printf '%s\t%s\t%s\t\n' "$name" "${ADDRESS[$name]}" "${VM[$name]}"; done
     )
   fi
@@ -1059,7 +1082,7 @@ _KEY='^(ssh-(ed25519|rsa)|ecdsa-sha2-[^ ]+|sk-[^ ]+) [A-Za-z0-9+/=]+( [^"\[:cntr
 # What is wrong with a public key that is given, into REPLY ("": nothing). Usage: _key_problem <text>
 _key_problem() {
   REPLY="is not a public key (the .pub file's one line)"
-  [[ ! "$1" =~ $_KEY ]] || REPLY="$(python3 -IB "$ANFS_CTM_LIB_HOME/sh/model.py" key <<< "$1")"
+  [[ ! "$1" =~ $_KEY ]] || REPLY="$(ctm_py model key <<< "$1")"
 }
 
 cmd_create() {
@@ -1223,8 +1246,8 @@ CTM_CONSOLE_CIM=0.17.5
 # The guests in the tenant's pool now, <VM ID> TAB ok TAB <status> <node> a line, from the last
 # apply's MODEL. Ends the shell it is in when the cluster cannot be asked
 _live() {
-  ctm_way_in 10
-  ctm_pve live
+  ctm_way_to_read 10
+  ctm_pve live "" "" "$WAY_IN"
   printf '%s\n' "$FOUND"
 }
 
@@ -1240,6 +1263,7 @@ _instance_rows() {
       ((.value.security_groups // []) as $has | [$g | to_entries | .[] | select(.key as $k | $has | any_c(. == $k)) | .value // [] | .[] | ([.protocol, .port // ""] | map(tostring) | map(select(. != "")) | join(":")) as $p | .from[] | $p + ":" + .] | unique | join(" "))] | map(tostring) | join(strenv(US))' <<< "$REPLY" 2>/dev/null)" \
     || anfs_die_next "ctm validate $REF" "the instances in $(anfs_display "$DIR/$SITE.yml") do not read"
   ctm_made
+  ctm_public_all
   err="$(mktemp)"
   if [[ "$MODEL" != null ]]; then
     if live="$(_live 2>"$err")"; then
@@ -1274,8 +1298,7 @@ _instance_rows() {
     [[ "$cores" =~ ^[0-9]+$ ]] || cores=""
     # never what is not a public one
     [[ "$key" =~ $_KEY ]] || key=""
-    ctm_public_of "$name"
-    read -r public kind static <<< "$REPLY"
+    read -r public kind static <<< "${PUBLIC_OF[$name]:-}"
     anfs_row "$name" "$status" "$state" "$SITE" "${ADDRESS[$name]:-}" "$image" "$public" "$groups" "$open" "$kind" "$static" "$wants" "$vmid" "$node" "$cores" "$memory" "$disk" "$user" "$key" "$shared"
   done <<< "$doc"
 }
@@ -1675,7 +1698,7 @@ _answers() {
       | {"endpoint": $m.endpoint, "insecure": $m.insecure, "token_file": strenv(T), "pool": $m.pool, "vmid": $i.vm_id,
         "wait": (strenv(W) | to_number), "held": strenv(H) + ($i.vm_id | tostring)}')"
     asked+=("$name")
-    python3 -IB "$ANFS_CTM_LIB_HOME/sh/terminal.py" answers 3<<< "$ask" > "$dir/$name" 2>/dev/null < /dev/null &
+    ctm_py terminal answers 3<<< "$ask" > "$dir/$name" 2>/dev/null < /dev/null &
     pids+=("$!")
   done
   if (( ${#asked[@]} > 0 )); then
@@ -1720,7 +1743,7 @@ cmd_instance_attach() {
   what="the console of $REF's $name at $SITE (VM ${VM[$name]})"
   _anfs_log info "$what: asked for by $by"
   err="$(mktemp)" at="$EPOCHSECONDS"
-  python3 -IB "$ANFS_CTM_LIB_HOME/sh/terminal.py" "$how" 3<<< "$ask" 2> "$err" || rc=$?
+  ctm_py terminal "$how" 3<<< "$ask" 2> "$err" || rc=$?
   said="$(tail -n 1 "$err")"; rm -f "$err"
   read -r code said <<< "$said"
   if (( rc == 0 )); then
@@ -1944,7 +1967,7 @@ cmd_security_group_list() { ctm_ref_die "$1"; _each_site _security_group_rows; }
 
 # --rule's rules as the file has them, into RULES (JSON)
 _rules_read() {
-  RULES="$(python3 -IB "$ANFS_CTM_LIB_HOME/sh/public.py" rules <<< "${CLI_OPT[rule]:-}")" || cli_field_err rule invalid "$(R="$RULES" yq -n -r 'strenv(R) | from_json | .error.why')"
+  RULES="$(ctm_py public rules <<< "${CLI_OPT[rule]:-}")" || cli_field_err rule invalid "$(R="$RULES" yq -n -r 'strenv(R) | from_json | .error.why')"
   export RULES
 }
 

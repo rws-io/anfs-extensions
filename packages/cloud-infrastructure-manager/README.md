@@ -430,7 +430,7 @@ away. Not among them: snippets (`Datastore.Allocate` on `local`, where cim's own
 (storage for tenants: its endpoint, region, admin API, token file and limit), `dns` (a DNS server for their domains: its API, token
 file, certificate, address, and the domains that may be given), `front_door`, each with
 `ok` and, when it is not, `why`; `ok` for the whole. `images.own` is there where tenants may save images. `buckets` is `offered: false` at a site whose NAS
-declares none, `dns` at one with no `tenant-dns` service, the front door until cim has one. `--only buckets` (or `dns`) asks that item alone, and Proxmox nothing; `--only images` asks Proxmox for the images and no more:
+declares none, `dns` at one with no `tenant-dns` service, the front door until cim has one. `--only buckets` (or `dns`) asks that item alone, and Proxmox nothing; `--only images` asks Proxmox for the images and no more, `--only api` whether it answers, and has the token's id and file (the way in, for a read):
 it has `only: buckets`, every other item is `asked: false` and not `ok`, and so is the whole. `cim cluster test` checks each, trying ctm's token
 on every guest that is not its own (each must be refused); the images are the NAS's, a service that
 comes after the cluster, so none yet is said and does not fail the cluster.

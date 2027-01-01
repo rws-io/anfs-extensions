@@ -20,14 +20,13 @@ is read from its file here, and is never in an argument, the output or an error.
 A line per finding on stdout: <thing> TAB ok|failed TAB <detail>. Exit 0 when every one is ok, 1
 when one is not, 2 when the cluster could not be asked.
 """
+import http.client
 import json
 import re
 import ssl
 import sys
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 
 
 class No(Exception):
@@ -40,29 +39,51 @@ class Api:
     def __init__(self, r, wait=20):
         self.wait = wait
         self.base = r["endpoint"].rstrip("/") + "/api2/json"
-        self.ctx = ssl.create_default_context()
-        if r["insecure"]:
-            self.ctx.check_hostname = False
-            self.ctx.verify_mode = ssl.CERT_NONE
+        insecure = r["insecure"]
+        at = urllib.parse.urlsplit(self.base)
+        self.host, self.port, self.path, self.link = at.hostname, at.port, at.path, None
+        self.kind, self.ctx = http.client.HTTPConnection, None
+        if at.scheme == "https":
+            # the host's list of authorities is read only to be used
+            self.kind, self.ctx = http.client.HTTPSConnection, ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT) if insecure else ssl.create_default_context()
+            if insecure:
+                self.ctx.check_hostname = False
+                self.ctx.verify_mode = ssl.CERT_NONE
         try:
             with open(r["token_file"]) as f:
                 self.token = f.readline().strip()
         except OSError as e:
             raise No(f"ctm's token does not read: {r['token_file']}: {e.strerror}") from None
 
+    def ask(self, how, path, body=None, more=None):
+        """The answer's status, its words and its body. What is read is asked on one connection; that one may have been
+        closed meanwhile, so it is asked once more on a new one. What changes something is sent on a new one, and once."""
+        kept = self.link if how == "GET" else None
+        link, self.link = kept or self.kind(self.host, self.port, timeout=self.wait, **({"context": self.ctx} if self.ctx else {})), None
+        try:
+            link.request(how, self.path + path, body=body, headers={"Authorization": f"PVEAPIToken={self.token}", **(more or {})})
+            a = link.getresponse()
+            said = a.status, a.reason, a.read()
+        except (OSError, http.client.HTTPException) as e:
+            link.close()
+            if kept and not isinstance(e, TimeoutError):
+                return self.ask(how, path, body, more)
+            raise
+        self.link = link
+        return said
+
     def get(self, path):
         return self.call("GET", path)
 
     def call(self, how, path, form=None):
-        req = urllib.request.Request(self.base + path, headers={"Authorization": f"PVEAPIToken={self.token}"}, method=how,
-                                     data=None if form is None else urllib.parse.urlencode(form).encode())
         try:
-            with urllib.request.urlopen(req, timeout=self.wait, context=self.ctx) as a:
-                return json.load(a).get("data")
-        except urllib.error.HTTPError as e:
-            raise No(f"{how} {path}: {e.code}" + (f" {words(e.reason)}" if how != "GET" else ""), e.code) from None
-        except (OSError, ValueError) as e:
-            raise No(f"{self.base} does not answer ({getattr(e, 'reason', None) or type(e).__name__})") from None
+            code, reason, said = self.ask(how, path, *(() if form is None else (urllib.parse.urlencode(form).encode(),
+                                                                                {"Content-Type": "application/x-www-form-urlencoded"})))
+            if code >= 300:
+                raise No(f"{how} {path}: {code}" + (f" {words(reason)}" if how != "GET" else ""), code)
+            return json.loads(said).get("data")
+        except (OSError, ValueError, http.client.HTTPException) as e:
+            raise No(f"{self.base} does not answer ({str(e) or type(e).__name__})") from None
 
 
 def words(v):

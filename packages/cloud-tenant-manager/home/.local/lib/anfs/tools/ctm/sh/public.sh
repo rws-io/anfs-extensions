@@ -17,7 +17,7 @@ ctm_public() {
      "file": ((strenv(F) | from_json // {}) | pick(["instances", "public_addresses", "security_groups"])
        | with(select(.instances != null); .instances = (.instances | map_values(. // {} | pick(["public_address", "security_groups", "state"]))))),
      "at": ((strenv(A) | split("\n") | map(select(. != "") | split(" ") | {"key": .[0], "value": .[1]})) | from_entries // {})} * (strenv(M) | from_json)' \
-    | python3 -IB "$ANFS_CTM_LIB_HOME/sh/public.py" "$1")" || rc=$?
+    | ctm_py public "$1")" || rc=$?
   [[ "$PUBLIC" == "{"* ]] || anfs_die "public.py failed (a bug of ctm's)"
   return "$rc"
 }
@@ -47,6 +47,16 @@ ctm_public_of() {
   local f
   f="$(ctm_state_dir)/public.json" REPLY=""
   [[ ! -s "$f" ]] || REPLY="$(I="$1" yq -p=json -oy -r '.instances[strenv(I)] | select(. != null) | .address + " " + .kind + " " + .name' "$f")"
+}
+
+# The same of every instance, by one reading, into PUBLIC_OF: for what lists them. Usage: ctm_public_all
+ctm_public_all() {
+  local f n v
+  declare -gA PUBLIC_OF=()
+  f="$(ctm_state_dir)/public.json"
+  [[ -s "$f" ]] || return 0
+  while IFS=$'\t' read -r n v; do [[ -z "$n" ]] || PUBLIC_OF[$n]="$v"; done \
+    < <(yq -p=json -oy -r '.instances // {} | to_entries | .[] | select(.value != null) | .key + "\t" + .value.address + " " + .value.kind + " " + .value.name' "$f")
 }
 
 # The site's file changed and what it says done at once, REQUEST or DOC checked before. What is closed

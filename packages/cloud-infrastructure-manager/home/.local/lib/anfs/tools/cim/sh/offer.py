@@ -34,21 +34,20 @@ offer prints the offer, one JSON object. Every item has ok, and why when it is n
   front_door  offered: false until cim has one
 and ok: every item that is offered is ok.
 
-only: images, buckets or dns, asks that item alone: the cluster's API for images, and nothing of it for the others. The offer then has only: <it>, and every
+only: api, images, buckets or dns, asks that item alone: the cluster's API for api and images, and nothing of it for the
+others. api alone is the way in, for one who only reads: it has the account's token_id and token_file too. The offer then has only: <it>, and every
 other item is asked: false, ok: false and why, none of its facts; ok for the whole is false, as it is not known.
 
 test prints a line per item instead; it fails (1) on
 what the cluster layer makes. The images are the NAS's, a service that comes after the cluster:
 said, and its own test's to fail.
 """
-import ipaddress
+import http.client
 import json
 import re
 import ssl
 import sys
-import urllib.error
 import urllib.parse
-import urllib.request
 
 POOL = "ctm"
 # a tenant's own image: its file's name, as image-node.py writes it
@@ -77,10 +76,16 @@ class No(Exception):
 class Api:
     def __init__(self, endpoint, insecure, token_file, who):
         self.base = endpoint.rstrip("/") + "/api2/json"
-        self.ctx = ssl.create_default_context()
-        if insecure:
-            self.ctx.check_hostname = False
-            self.ctx.verify_mode = ssl.CERT_NONE
+        self.wait = 10
+        at = urllib.parse.urlsplit(self.base)
+        self.host, self.port, self.path, self.link = at.hostname, at.port, at.path, None
+        self.kind, self.ctx = http.client.HTTPConnection, None
+        if at.scheme == "https":
+            # the host's list of authorities is read only to be used
+            self.kind, self.ctx = http.client.HTTPSConnection, ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT) if insecure else ssl.create_default_context()
+            if insecure:
+                self.ctx.check_hostname = False
+                self.ctx.verify_mode = ssl.CERT_NONE
         self.who = who
         try:
             with open(token_file) as f:
@@ -88,17 +93,33 @@ class Api:
         except OSError:
             self.token = ""
 
+    def ask(self, how, path, body=None, more=None):
+        """The answer's status, its words and its body. What is read is asked on one connection; that one may have been
+        closed meanwhile, so it is asked once more on a new one. What changes something is sent on a new one, and once."""
+        kept = self.link if how == "GET" else None
+        link, self.link = kept or self.kind(self.host, self.port, timeout=self.wait, **({"context": self.ctx} if self.ctx else {})), None
+        try:
+            link.request(how, self.path + path, body=body, headers={"Authorization": f"PVEAPIToken={self.token}", **(more or {})})
+            a = link.getresponse()
+            said = a.status, a.reason, a.read()
+        except (OSError, http.client.HTTPException) as e:
+            link.close()
+            if kept and not isinstance(e, TimeoutError):
+                return self.ask(how, path, body, more)
+            raise
+        self.link = link
+        return said
+
     def get(self, path):
         if not self.token:
             raise No(f"cim keeps no token for {self.who} (cim cluster apply makes it)")
-        req = urllib.request.Request(self.base + path, headers={"Authorization": f"PVEAPIToken={self.token}"})
         try:
-            with urllib.request.urlopen(req, timeout=10, context=self.ctx) as r:
-                return json.load(r).get("data")
-        except urllib.error.HTTPError as e:
-            raise No(f"GET {path} as {self.who}: {e.code}", e.code) from None
-        except (OSError, ValueError) as e:
-            raise No(f"{self.base} does not answer ({getattr(e, 'reason', None) or type(e).__name__})") from None
+            code, _, said = self.ask("GET", path)
+            if code >= 300:
+                raise No(f"GET {path} as {self.who}: {code}", code)
+            return json.loads(said).get("data")
+        except (OSError, ValueError, http.client.HTTPException) as e:
+            raise No(f"{self.base} does not answer ({str(e) or type(e).__name__})") from None
 
 
 def item(check, **facts):
@@ -125,6 +146,7 @@ def part(r, asked):
 
 def stored(b):
     """The storage for tenants: b is what its entry published."""
+    import urllib.request
     def asked():
         if not b.get("admin"):
             raise No(f"{b['entry']} declares buckets and is not applied with them (cim service apply {b['entry']})")
@@ -145,6 +167,7 @@ def stored(b):
 
 def named(d):
     """The DNS server for tenants: d is what its entry published."""
+    import urllib.request
     def asked():
         if not d.get("api"):
             raise No(f"{d['entry']} is not applied (cim service apply {d['entry']})")
@@ -211,6 +234,7 @@ def offer(r):
             raise No(f"zone {zone} is not available on {', '.join(away)}")
 
     def range_():
+        import ipaddress    # the whole offer's alone, as it takes its time to load
         try:
             net = ipaddress.ip_network(r["range"])
         except ValueError:
@@ -265,7 +289,7 @@ def offer(r):
             return {"offered": False, "ok": False, "why": "cluster.yml's tenants names no images storage"}
         return item(images, storage=r["images"], images=[])
 
-    alone = {"images": images_, "buckets": lambda: stored(r["buckets"]), "dns": lambda: named(r["dns"])}
+    alone = {"api": lambda: item(api, endpoint=r["endpoint"], insecure=r["insecure"], token_id="ctm@pve!ctm", token_file=r["ctm_token_file"]), "images": images_, "buckets": lambda: stored(r["buckets"]), "dns": lambda: named(r["dns"])}
     if r.get("only"):
         return part(r, alone[r["only"]]())
     out = {

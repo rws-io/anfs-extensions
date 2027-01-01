@@ -361,6 +361,13 @@ the site's, and another tenant's is not looked at: its name answers as one that 
 what it was made from, so that removing the image changes nothing of it. `ctm destroy` refuses while the tenant
 has images there.
 
+`ctm show` has how many of the quota there are as they were when the site was last asked, and says when: a web
+page waits for it, and the site takes a second or two to answer. ctm keeps that number in its cache
+(`sites/<site>/images`) whenever `ctm image list` or `create` asks; it is not used after an hour, nor from the
+moment ctm begins to save or remove an image, and the entry is left out then. Nothing but `ctm show` reads it: a
+quota is checked, and an image removed, by what cim says at that time. In the same way the lists ask cim for
+what they need alone (`cim cluster offer --only api`, `--only images`), a plan and an apply for the whole.
+
 ## The door
 
 Every command of ctm's is a method of the toolkit API on this host (`anfs rpc`:

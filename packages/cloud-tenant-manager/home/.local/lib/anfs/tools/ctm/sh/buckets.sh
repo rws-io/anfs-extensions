@@ -7,14 +7,18 @@ _buckets_list() { printf '%s/sites/%s/buckets.json\n' "$ANFS_CTM_STATE_HOME" "$S
 
 # What each site's list says a tenant has of storage, in GiB: {<site>: <n>}. Usage: ctm_buckets_used <env>/<tenant>
 ctm_buckets_used() {
-  local f site out="{}"
-  for f in "$ANFS_CTM_STATE_HOME"/sites/*/buckets.json; do
-    [[ -f "$f" ]] || continue
-    site="${f%/buckets.json}" site="${site##*/}"
-    out="$(S="$site" N="$(O="$1" yq -p=json -oy '[.buckets[] | select(.owner == strenv(O)) | .max_size] | .[] as $n ireduce (0; . + $n)' "$f")" \
-      yq -p=json -o=json -I=0 '.[strenv(S)] = (strenv(N) | to_number)' <<< "$out")" || return
-  done
-  printf '%s\n' "$out"
+  local f n out=""
+  local -a files=()
+  for f in "$ANFS_CTM_STATE_HOME"/sites/*/buckets.json; do [[ ! -f "$f" ]] || files+=("$f"); done
+  if (( ${#files[@]} > 0 )); then
+    # in the files' order, a number for each
+    while IFS= read -r n; do
+      f="${files[0]%/buckets.json}"; files=("${files[@]:1}")
+      out+="${out:+, }\"${f##*/}\": $n"
+    done < <(O="$1" yq -p=json -oy '[.buckets[] | select(.owner == strenv(O)) | .max_size] | .[] as $n ireduce (0; . + $n)' "${files[@]}" | grep -v '^---$')
+    (( ${#files[@]} == 0 )) || return
+  fi
+  printf '{%s}\n' "$out"
 }
 
 # The names of a tenant's buckets, at each site. Usage: ctm_buckets_names <env>/<tenant>
@@ -48,7 +52,7 @@ ctm_buckets() {
   local rc=0
   BUCKETS="$(SITE="$SITE" O="$REF" L="$(_buckets_list)" F="${STORED:-null}" M="${2:-"{}"}" yq -n -o=json -I=0 '
     {"site": strenv(SITE), "owner": strenv(O), "list": strenv(L), "offer": (strenv(F) | from_json)} * (strenv(M) | from_json)' \
-    | python3 -IB "$ANFS_CTM_LIB_HOME/sh/buckets.py" "$1")" || rc=$?
+    | ctm_py buckets "$1")" || rc=$?
   [[ "$BUCKETS" == "{"* ]] || anfs_die "buckets.py failed (a bug of ctm's)"
   if [[ "$BUCKETS" != *'"warnings": []}' ]]; then anfs_warn "$(ctm_b '.warnings | join("; ")')"; fi
   return "$rc"

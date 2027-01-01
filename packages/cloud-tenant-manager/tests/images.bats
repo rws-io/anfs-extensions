@@ -141,23 +141,66 @@ made() { "$CTM" apply "$1" -y >/dev/null 2>&1; }
   [ "$status" -eq 0 ]
 }
 
-@test "images: ctm show has how many of the quota, its own alone; no entry where the site keeps none or cannot say" {
-  local how
+@test "images: ctm show has how many of the quota as last asked, and when; it asks no site; not once one was saved or removed" {
+  local how kept="$XDG_CACHE_HOME/anfs/tools/ctm/sites/lab/images" was
   q() { "$CTM" show acme --json | jq -c '[.quota[] | select(.name == "images") | [.used, .limit]]'; }
   made acme
+  # not asked yet
+  [ "$(q)" = '[]' ]
+  ok image list --site lab
   [ "$(q)" = '[["0","5"]]' ]
   ok image create acme base --instance web1
-  theirs beta gold
+  [ "$(q)" = '[["1","5"]]' ]
+  theirs beta gold; ok image list --tenant acme
   ok update acme --images 2
+  : > "$T/cim.log"
   [ "$(q)" = '[["1","2"]]' ]
-  ok show acme; [[ "$output" == *"1 of 2"* ]]
-  grep -qx 'cluster offer --site lab --only images' "$T/cim.log"
+  ok show acme; [[ "$output" == *"1 of 2, 0 min ago"* ]]
+  [[ "$("$CTM" show acme --json | jq -r '.quota[] | select(.name == "images").asked')" =~ ^20[0-9-]+T[0-9:]+Z$ ]]
+  [ ! -s "$T/cim.log" ]
+  # too old, of a time to come, or not ours
+  was="$(<"$kept")"
+  for how in "$(( (EPOCHSECONDS - 3601) * 1000000 ))" "$(( (EPOCHSECONDS + 60) * 1000000 ))" 0798840232236110 "" x; do
+    printf '%s\n' "$how" "${was#*$'\n'}" > "$kept"
+    [ "$(q)" = '[]' ]
+  done
+  # one that was asked before a change, and is written after it
+  printf '%s\n' "$was" > "$kept"; [ "$(q)" = '[["1","2"]]' ]
+  ok image remove acme base
+  printf '%s\n' "$was" > "$kept"; [ "$(q)" = '[]' ]
+  ok image list --site lab; [ "$(q)" = '[["0","2"]]' ]
+  # one that began and never ended: what is asked meanwhile is not used either
+  echo "$(( (EPOCHSECONDS + 3000) * 1000000 ))" > "$kept.changed"
+  ok image list --site lab; [ "$(q)" = '[]' ]
+  rm "$kept.changed"; [ "$(q)" = '[["0","2"]]' ]
+  # the site keeps none, or cannot say
   for how in 'del(.images.own)' '.images = {"offered": false, "ok": false, "why": "none"}' '.images = {"storage": "nas-images", "images": [], "own": [], "ok": false, "why": "away"}'; do
-    offer "$how"
+    offer "$how"; go image list --site lab
     [ "$(q)" = '[]' ]
     [ "$("$CTM" show acme --json | yq -p=json '.quota | length')" = 6 ]
   done
-  # a cim before 0.29.0
-  offer '.images.ok = true | .images.own = []'; touch "$T/cim-old"
-  [ "$(q)" = '[]' ]
+}
+
+@test "lists ask cim for what they need, and a change for the whole; a cim that knows no such item is asked for all" {
+  made acme
+  : > "$T/cim.log"; ok instance list acme --json; was="$output"
+  [[ "$was" == *'"running"'* ]]
+  [ "$(<"$T/cim.log")" = "cluster offer --site lab --only api" ]
+  : > "$T/cim.log"; ok image list --tenant acme --json; images="$output"
+  [ "$(<"$T/cim.log")" = "cluster offer --site lab --only images" ]
+  : > "$T/cim.log"; ok plan acme; ok apply acme -y
+  [ "$(sort -u "$T/cim.log")" = "cluster offer --site lab" ]
+  # its quota and the instance's VM are looked at with the whole offer first
+  : > "$T/cim.log"; ok image create acme base --instance web1
+  [ "$(head -1 "$T/cim.log")" = "cluster offer --site lab" ]
+  ok image remove acme base
+  touch "$T/cim-old"
+  ok instance list acme --json; [ "$output" = "$was" ]
+  ok image list --tenant acme --json; [ "$output" = "$images" ]
+  rm "$T/cim-old"
+  # the way in refused: no list, and why
+  offer '.api.ok = false | .api.why = "GET /version as ctm: 401"'
+  go instance list acme --json
+  [[ "$output$stderr" == *"GET /version as ctm: 401"* ]]
+  no_secret
 }

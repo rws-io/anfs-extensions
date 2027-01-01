@@ -158,7 +158,7 @@ ctm_dns() {
   [[ ! -f "$DIR/tenant.yml" ]] || domains="$(yq -o=json -I=0 '.domains // []' "$DIR/tenant.yml")" || anfs_die_next "ctm validate $REF" "tenant.yml does not read"
   DNS_SAID="$(SITE="$SITE" O="$REF" G="$domains" L="$ANFS_CTM_STATE_HOME/sites/$SITE/dns.lock" F="$DNS_AT" M="${2:-"{}"}" yq -n -o=json -I=0 '
     {"site": strenv(SITE), "owner": strenv(O), "domains": (strenv(G) | from_json), "lock": strenv(L), "offer": (strenv(F) | from_json)} * (strenv(M) | from_json)' \
-    | python3 -IB "$ANFS_CTM_LIB_HOME/sh/dns.py" "$1")" || rc=$?
+    | ctm_py dns "$1")" || rc=$?
   [[ "$DNS_SAID" == "{"* ]] || anfs_die "dns.py failed (a bug of ctm's)"
   return "$rc"
 }

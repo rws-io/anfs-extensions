@@ -777,22 +777,23 @@ cmd_cluster_test() { cim_noun_test cluster; }
 # last test or apply found it (its record). Of one item, the rest is not looked at.
 cmd_cluster_offer() {
   local ok=true why="" only="${CLI_OPT[only]:-}"
-  [[ "$only" =~ ^(images|buckets|dns)?$ ]] || cli_usage_err "--only $only: images, buckets and dns are the items that can be asked alone"
+  [[ "$only" =~ ^(api|images|buckets|dns)?$ ]] || cli_usage_err "--only $only: api, images, buckets and dns are the items that can be asked alone"
   cim_require_yq
   cim_site
-  cim_cluster_problem
+  # of one item, what the file says of tenants is checked, and not the rest of the cluster
+  if [[ -n "$only" ]]; then REPLY=""; ! cim_tenants_declared || cim_cluster_tenants_problem; else cim_cluster_problem; fi
   [[ -z "$REPLY" ]] || anfs_die_next "$(cim_validate_site_cmd)" "$(anfs_display "$SITE_CLUSTER"): $REPLY"
   cim_tenants_declared \
     || anfs_die "$SITE_NAME offers nothing to tenants: $(anfs_display "$SITE_CLUSTER") declares none (tenants: {images: <storage>})"
   if [[ -n "$only" ]]; then
-    cim_offer_request false "" "$only" | python3 -B "$ANFS_CIM_LIB_HOME/sh/offer.py" offer
+    cim_offer_request false "" "$only" | cim_offer_py offer
     return
   fi
   cim_entry_stage cluster cluster
   if [[ "$STATUS" != ok ]]; then
     ok=false why="the cluster is $STATUS by its record: whether the nodes take VXLAN from each other alone is not known (cim cluster test)"
   fi
-  cim_offer_request "$ok" "$why" | python3 -B "$ANFS_CIM_LIB_HOME/sh/offer.py" offer
+  cim_offer_request "$ok" "$why" | cim_offer_py offer
 }
 
 cmd_network_list() { cim_entries_list network; }

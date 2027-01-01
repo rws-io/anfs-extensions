@@ -26,18 +26,21 @@ from what was read of them, never passed on, so nothing in one is the server's t
 """
 import contextlib
 import fcntl
-import http.client
 import ipaddress
 import json
 import os
 import re
-import secrets
-import socket
-import ssl
-import struct
 import sys
 import time
 import urllib.parse
+
+if __name__ == "__main__":
+    # the server's: model.py takes the rules of names from here at each run of ctm, and waits for none of these
+    import http.client
+    import secrets
+    import socket
+    import ssl
+    import struct
 
 LABEL = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
 # a record's own labels: _acme-challenge, _sip._tcp; * alone, and first
