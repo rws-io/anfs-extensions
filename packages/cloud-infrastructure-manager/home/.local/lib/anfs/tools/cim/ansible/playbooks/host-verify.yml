@@ -9,7 +9,8 @@
 # to the site's VictoriaLogs); each Debian host's NFS mounts are mounted and writable, and nothing
 # listens on port 111; the host a nested lab's public block comes in by passes it to the routers, and
 # the backplane's timer gives the routers their public addresses;
-# the lab a backplane carries came back at its last boot. The NAS's checks are to come: until then its configuration alone makes it online.
+# the backplane's further addresses (further_ips) are on its interface and saved, and it still goes
+# out as its target_ip; the lab a backplane carries came back at its last boot. The NAS's checks are to come: until then its configuration alone makes it online.
 # Tagged by what they check (node, media): cim media verify runs the media's alone.
 - name: Each node, what it runs; a Proxmox node's services and API
   hosts: node
@@ -143,6 +144,20 @@
         name: public_sync
         tasks_from: verify
       when: public_block | default('', true) != '' and not ansible_check_mode
+
+- name: The backplane's further addresses
+  hosts: backplane
+  become: true
+  gather_facts: false
+  tags: [address]
+  tasks:
+    - name: Each on its interface and saved, and it goes out as its target_ip
+      ansible.builtin.include_role:
+        name: address
+        tasks_from: verify
+      # a plan's check run has put none there: said as a change; nor has an apply that moves the host
+      # yet (a few seconds after the play)
+      when: further_ips is defined and not ansible_check_mode and not address_moving | default(false)
 
 - name: The lab on this host, at boot and at shutdown
   hosts: backplane

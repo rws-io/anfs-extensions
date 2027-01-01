@@ -26,6 +26,12 @@
           {{ inventory_hostname }} declares role {{ role | default('none') }}, os {{ os | default('none') }}:
           a node's os is debian or proxmox (hosts.yml)
 
+    - name: It has no further addresses (cim does not set them on a node)
+      ansible.builtin.assert:
+        that: false
+        fail_msg: "{{ inventory_hostname }}: further_ips (hosts.yml) is for a raspios backplane so far, not a node"
+      when: further_ips is defined
+
     - name: Gather facts
       ansible.builtin.setup:
         gather_subset: [min]

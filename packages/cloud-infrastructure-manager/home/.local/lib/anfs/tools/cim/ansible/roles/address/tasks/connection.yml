@@ -1,0 +1,70 @@
+# The LAN connection (NetworkManager): its static address and the host's further ones.
+# A new static address, gateway or DNS is taken by `nmcli connection up`, a few seconds after the
+# play. When only further addresses come or go, `nmcli device reapply`: the static one stays up.
+- name: Look at the connection as it is saved
+  ansible.builtin.command:
+    argv:
+      - nmcli
+      - -g
+      - connection.interface-name,connection.autoconnect,ipv4.method,ipv4.gateway,ipv4.dns,ipv4.dns-search,ipv4.addresses
+      - connection
+      - show
+      - "{{ address_nm.stdout }}"
+  register: address_nm_saved
+  changed_when: false
+  check_mode: false
+
+- name: Look at the interface's addresses
+  ansible.builtin.command:
+    argv: [nmcli, -g, IP4.ADDRESS, device, show, "{{ ansible_facts['default_ipv4']['interface'] }}"]
+  register: address_nm_live
+  changed_when: false
+  check_mode: false
+
+- name: Configure the LAN connection with the static address
+  community.general.nmcli:
+    conn_name: "{{ address_nm.stdout }}"
+    type: ethernet
+    ifname: "{{ ansible_facts['default_ipv4']['interface'] }}"
+    method4: manual
+    ip4: "{{ [address_static] + address_further }}"
+    gw4: "{{ lan_gateway }}"
+    dns4: "{{ lan_dns }}"
+    dns4_search: ["{{ site_domain }}"]
+    autoconnect: true
+    state: present
+  register: address_nm_config
+
+# Saved, and not on the interface: taken off by hand, say
+- name: Say that a further address is missing from the interface
+  ansible.builtin.debug:
+    msg: "{{ inventory_hostname }} does not have {{ address_missing | join(', ') }} now: put back"
+  changed_when: true
+  when: ansible_check_mode and address_nm_config is not changed and address_missing | length > 0
+
+- name: Put the further addresses as declared, the static one staying up
+  ansible.builtin.command:
+    argv: [nmcli, device, reapply, "{{ ansible_facts['default_ipv4']['interface'] }}"]
+  changed_when: true
+  when: not address_moves and (address_nm_config is changed or address_missing | length > 0)
+
+# Applied a few seconds after the play, so the play and cim's log finish first
+- name: Switch to the new address in {{ address_apply_delay }} seconds
+  ansible.builtin.command: >-
+    systemd-run --on-active={{ address_apply_delay }} --collect
+    --description="cim: apply {{ inventory_hostname }}'s network config"
+    nmcli connection up "{{ address_nm.stdout }}"
+  when: address_moves
+
+- name: Note that it moves (its checks would come before the switch)
+  ansible.builtin.set_fact:
+    address_moving: true
+  when: address_moves
+
+- name: Tell the operator where to reconnect
+  ansible.builtin.debug:
+    msg: >-
+      {{ inventory_hostname }} moves from {{ address_current }} to {{ target_ip }} in
+      {{ address_apply_delay }} seconds; sessions to the old address drop: reconnect to
+      {{ target_ip }} ({{ address_fqdn }})
+  when: address_current != target_ip

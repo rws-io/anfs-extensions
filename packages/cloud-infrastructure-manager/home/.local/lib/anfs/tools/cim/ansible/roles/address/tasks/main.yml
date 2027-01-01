@@ -25,5 +25,9 @@
          | selectattr('ansible_host', 'equalto', target_ip)
          | map(attribute='inventory_hostname') | list }}
 
+- name: The host's further addresses
+  ansible.builtin.include_tasks: further.yml
+  when: further_ips is defined
+
 - name: The {{ os }} way
   ansible.builtin.include_tasks: "{{ os }}.yml"

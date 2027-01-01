@@ -135,6 +135,8 @@ cim_validate_target() {
   while IFS="$ANFS_US" read -r other _ _ _ otarget; do
     [[ "$other" == "$name" || "$otarget" != "$ip" ]] || anfs_fail 73 "$ip is already the target of $other"
   done < <(cim_declared_rows)
+  other="$(IP="$ip" cim_yq '[.all.hosts | to_entries | .[] | select([.value.further_ips // [] | .[] | sub("/.*"; "")] | contains([strenv(IP)])) | .key] | .[0]' "$SITE_INV/hosts.yml")"
+  [[ -z "$other" ]] || anfs_fail 73 "$ip is a further address of $other (further_ips)"
   while IFS="$ANFS_US" read -r dname _ _ dip _; do
     [[ "$dip" == "$ip" && "$dname" != "$name" && "$dname" != "$device" ]] || continue
     ADD_WARNINGS+=("$ip is in use now by $dname")

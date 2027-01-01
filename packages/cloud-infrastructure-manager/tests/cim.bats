@@ -8916,3 +8916,240 @@ T
   grep -q '^OnUnitInactiveSec=60$' "$r/templates/timer.j2"
   [ "$(yq '.[] | select(.name | test("to the routers every minute")) | [.hosts, .become] | join(" ")' "$CIM_LIB/ansible/playbooks/site.yml")" = "backplane true" ]
 }
+
+# The address role's own tasks for a raspios host's connection, run for real (become off) against a
+# stand-in nmcli: the connection as saved is $T/conn (<key>:<value>), the interface's addresses
+# $T/live; every change it is asked for is in $T/calls, and systemd-run's too. AV the host's own variables
+further_play() {
+  local venv cols ans
+  test_venv
+  venv="$REPLY" cols="$TEST_COLLECTIONS"
+  [[ -x "$venv/bin/ansible-playbook" ]] || skip "no cim venv at $venv (cim setup, or CIM_TEST_VENV)"
+  ans="$CIM_LIB/ansible"
+  T="$BATS_TEST_TMPDIR" AV="$BATS_TEST_TMPDIR/host_vars/bpx.json"
+  mkdir -p "$T/bin" "$T/host_vars"
+  cat > "$T/conn" <<'C'
+connection.type:802-3-ethernet
+connection.interface-name:eth0
+connection.autoconnect:yes
+802-3-ethernet.mtu:auto
+ipv4.method:manual
+ipv4.dns:172.31.1.1
+ipv4.dns-search:lab.internal
+ipv4.addresses:172.31.1.11/24
+ipv4.gateway:172.31.1.1
+ipv4.ignore-auto-routes:no
+ipv4.ignore-auto-dns:no
+ipv4.never-default:no
+ipv4.may-fail:yes
+ipv6.method:auto
+ipv6.ignore-auto-routes:no
+ipv6.ignore-auto-dns:no
+C
+  echo 172.31.1.11/24 > "$T/live"
+  : > "$T/calls"
+  cat > "$T/bin/nmcli" <<SH
+#!/usr/bin/env bash
+T="$T"
+SH
+  cat >> "$T/bin/nmcli" <<'SH'
+saved() { sed -n "s|^$1:||p" "$T/conn"; }
+case "$*" in
+  "--fields name --terse --escape no con show") echo "Wired connection 1" ;;
+  "--terse --escape no --fields GENERAL.STATE con show "*) echo "GENERAL.STATE:activated" ;;
+  "--show-secrets con show "*) sed 's/:/:   /; s/:   $/:   --/' "$T/conn" ;;
+  "con modify "*)
+    echo "$*" >> "$T/calls"
+    shift 3
+    while (( $# > 1 )); do
+      if grep -q "^$1:" "$T/conn"; then
+        v="$(sed 's/, */, /g' <<< "$2")"
+        [[ "$1 $2" != "802-3-ethernet.mtu 0" ]] || v=auto   # as nmcli shows it
+        K="$1" V="$v" awk -F: '$1 == ENVIRON["K"] { print $1 ":" ENVIRON["V"]; next } { print }' "$T/conn" > "$T/conn.new"
+        mv "$T/conn.new" "$T/conn"
+      fi
+      shift 2
+    done ;;
+  "-g GENERAL.CONNECTION,IP4.ADDRESS device show eth0") echo "Wired connection 1"; paste -sd'|' "$T/live" | sed 's/|/ | /g' ;;
+  "-g IP4.ADDRESS device show eth0") paste -sd'|' "$T/live" | sed 's/|/ | /g' ;;
+  "-g "*" connection show Wired connection 1") for k in ${2//,/ }; do saved "$k"; done ;;
+  "device reapply eth0") echo "$*" >> "$T/calls"; saved ipv4.addresses | tr -d ' ' | tr , '\n' > "$T/live" ;;
+  *) echo "nmcli stand-in: $*" >&2; exit 2 ;;
+esac
+SH
+  printf '#!/bin/sh\necho "systemd-run $*" >> "%s/calls"\n' "$T" > "$T/bin/systemd-run"
+  printf '#!/bin/sh\necho "[{\\"dst\\":\\"172.31.1.1\\",\\"dev\\":\\"eth0\\",\\"prefsrc\\":\\"$(cat "%s/src")\\"}]"\n' "$T" > "$T/bin/ip"
+  echo 172.31.1.11 > "$T/src"
+  chmod +x "$T"/bin/*
+  cat > "$T/hosts.yml" <<'Y'
+all:
+  vars: {site_domain: lab.internal, lan_cidr: 172.31.1.0/24, lan_gateway: 172.31.1.1, lan_dns: [172.31.1.1], lan_dhcp_pool: 172.31.1.200-172.31.1.250}
+  hosts:
+    bpx: {ansible_connection: local, ansible_host: 172.31.1.11, target_ip: 172.31.1.11, mac_address: "52:54:00:AA:BB:01", role: backplane, os: raspios}
+    nodex: {target_ip: 172.31.1.101, ansible_host: 172.31.1.44, discovered_mac: "52:54:00:AA:BB:02", role: node, os: debian}
+Y
+  cat > "$T/p.yml" <<'Y'
+- hosts: bpx
+  gather_facts: false
+  tasks:
+    - ansible.builtin.set_fact: {cacheable: true, default_ipv4: {interface: eth0}, address_current: "{{ ansible_host }}"}
+    - ansible.builtin.command: nmcli -g GENERAL.CONNECTION,IP4.ADDRESS device show eth0
+      register: address_nm_both
+      changed_when: false
+      check_mode: false
+    - ansible.builtin.set_fact: {address_nm: {stdout: "{{ address_nm_both.stdout_lines[0] }}"}}
+    - ansible.builtin.include_role: {name: address, tasks_from: further}
+      when: further_ips is defined
+    - ansible.builtin.include_role: {name: address, tasks_from: connection}
+Y
+  printf -- '- hosts: bpx\n  gather_facts: false\n  tasks:\n    - ansible.builtin.include_role: {name: address, tasks_from: verify}\n' > "$T/v.yml"
+  export ANSIBLE_CONFIG="$ans/ansible.cfg" ANSIBLE_COLLECTIONS_PATH="$cols" ANSIBLE_ROLES_PATH="$ans/roles" PYTHONDONTWRITEBYTECODE=1 PYTHONWARNINGS=ignore
+  export PATH="$T/bin:$PATH"
+  echo '{}' > "$AV"
+  PLAY=("$venv/bin/ansible-playbook" -i "$T/hosts.yml" -e "ansible_python_interpreter=$venv/bin/python")
+}
+
+@test "address: further_ips go beside the static address and off again by reapply, never by connection up; a plan changes nothing" {
+  further_play
+  fplay() { run "${PLAY[@]}" "$@" "$T/p.yml" </dev/null; [ "$status" -eq 0 ] || { echo "$output"; false; }; }
+  # none declared, as it was: nothing to change, nothing asked
+  fplay --check --diff
+  [[ "$output" == *"changed=0"* ]] || { echo "$output"; false; }
+  # declared: the plan says it, and does nothing
+  echo '{"further_ips": ["172.31.1.13", "172.31.1.14/32"]}' > "$AV"
+  fplay --check --diff
+  [[ "$output" == *"changed=1"* && "$output" == *"172.31.1.13/32"* ]] || { echo "$output"; false; }
+  [ ! -s "$T/calls" ]
+  fplay
+  grep -qx 'ipv4.addresses:172.31.1.11/24, 172.31.1.13/32, 172.31.1.14/32' "$T/conn"
+  [ "$(paste -sd' ' "$T/live")" = "172.31.1.11/24 172.31.1.13/32 172.31.1.14/32" ]
+  grep -qx 'device reapply eth0' "$T/calls"
+  ! grep -q 'systemd-run\|connection up\|con up\|con down' "$T/calls"
+  # again: nothing
+  : > "$T/calls"
+  fplay
+  [[ "$output" == *"changed=0"* ]] || { echo "$output"; false; }
+  [ ! -s "$T/calls" ]
+  # saved, and taken off the interface by hand: the plan says so, apply puts it back
+  echo 172.31.1.11/24 > "$T/live"
+  fplay --check --diff
+  [[ "$output" == *"changed=1"* && "$output" == *"does not have 172.31.1.13/32, 172.31.1.14/32 now"* ]] || { echo "$output"; false; }
+  [ ! -s "$T/calls" ]
+  fplay
+  [ "$(cat "$T/calls")" = "device reapply eth0" ]
+  # one no longer declared, in the plan as any difference; then gone, the static address as it was
+  : > "$T/calls"
+  echo '{"further_ips": ["172.31.1.13"]}' > "$AV"
+  fplay --check --diff
+  [[ "$output" == *"changed=1"* && "$output" == *"172.31.1.14/32"* ]] || { echo "$output"; false; }
+  fplay
+  [ "$(paste -sd' ' "$T/live")" = "172.31.1.11/24 172.31.1.13/32" ]
+  echo '{}' > "$AV"
+  fplay
+  [ "$(cat "$T/live")" = "172.31.1.11/24" ]
+  ! grep -q 'systemd-run' "$T/calls"
+}
+
+@test "address: a new static address, gateway or DNS is still taken by connection up, the further ones with it" {
+  further_play
+  echo '{"further_ips": ["172.31.1.13"]}' > "$AV"
+  fplay() { : > "$T/calls"; run "${PLAY[@]}" "$@" "$T/p.yml" </dev/null; [ "$status" -eq 0 ] || { echo "$output"; false; }; }
+  sed -i 's/^ipv4.dns:.*/ipv4.dns:9.9.9.9/' "$T/conn"
+  fplay
+  grep -q 'systemd-run .*nmcli connection up Wired connection 1' "$T/calls"
+  ! grep -q reapply "$T/calls"
+  # from DHCP
+  sed -i 's/^ipv4.method:.*/ipv4.method:auto/; s/^ipv4.addresses:.*/ipv4.addresses:/; s/^ipv4.gateway:.*/ipv4.gateway:/' "$T/conn"
+  fplay
+  grep -q 'systemd-run' "$T/calls"
+  # an address of another prefix in the static one's place
+  sed -i 's|^ipv4.addresses:.*|ipv4.addresses:172.31.1.12/24, 172.31.1.13/32|' "$T/conn"
+  fplay
+  grep -q 'systemd-run' "$T/calls"
+  grep -qx 'ipv4.addresses:172.31.1.11/24, 172.31.1.13/32' "$T/conn"
+}
+
+@test "address: further_ips that are not the host's to have are refused, each said, before anything changes" {
+  further_play
+  no() { echo "{\"further_ips\": $1}" > "$AV"; run "${PLAY[@]}" "$T/p.yml" </dev/null; flat
+    [ "$status" -ne 0 ] && [[ "$FLAT" == *"$2"* ]] || { echo "$1: $output"; false; }; [ ! -s "$T/calls" ]; }
+  flat() { FLAT="$(tr -s ' \n' ' ' <<< "$output")"; }
+  no '"172.31.1.13"' "it is a list"
+  no '["fd00::13"]' "fd00::13 is not an IPv4 address"
+  no '["172.31.1.300"]' "172.31.1.300 is not an IPv4 address"
+  no '["172.31.2.13"]' "172.31.2.13 is no address for a host in the LAN 172.31.1.0/24"
+  no '["172.31.1.255"]' "172.31.1.255 is no address for a host"
+  no '["172.31.1.13/16"]' "its prefix is from the LAN's, /24, to /32"
+  no '["172.31.1.11"]' "172.31.1.11 is its target_ip"
+  no '["172.31.1.1"]' "172.31.1.1 is the gateway"
+  no '["172.31.1.210"]' "172.31.1.210 is in the DHCP pool"
+  no '["172.31.1.13", "172.31.1.13/32"]' "172.31.1.13 is there twice"
+  no '["172.31.1.101"]' "172.31.1.101 is nodex's (hosts.yml)"
+  no '["172.31.1.44"]' "172.31.1.44 is in use by nodex"
+  # all of them at once
+  no '["172.31.1.1", "172.31.2.13"]' "172.31.1.1 is the gateway; 172.31.2.13 is no address"
+  # an os whose network cim does not set
+  yq -i '.all.hosts.bpx.os = "debian"' "$T/hosts.yml"
+  no '["172.31.1.13"]' "further_ips (hosts.yml) is for raspios so far, not debian"
+  # what the discovery saw of the host itself, by its MAC or without one on the machine that scans, is no other
+  yq -i '.all.hosts.bpx.os = "raspios" | .all.hosts.bpx.discovered_local = true
+    | .all.children.unknown.hosts.host_a = {"ansible_host": "172.31.1.13", "discovered_mac": ""}
+    | .all.children.unknown.hosts.host_b = {"ansible_host": "172.31.1.14", "discovered_mac": "52:54:00:aa:bb:01"}' "$T/hosts.yml"
+  echo '{"further_ips": ["172.31.1.13", "172.31.1.14"]}' > "$AV"
+  run "${PLAY[@]}" --check "$T/p.yml" </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  # a node's are refused by the first play, a host test has the backplane's
+  [ "$(yq '.[0].tasks[] | select(.when == "further_ips is defined") | .["ansible.builtin.assert"].that' "$CIM_LIB/ansible/playbooks/site.yml")" = false ]
+  [ "$(yq '.[] | select(.name == "The backplane'"'"'s further addresses") | .tasks[0]["ansible.builtin.include_role"].tasks_from' "$CIM_LIB/ansible/playbooks/host-verify.yml")" = verify ]
+}
+
+@test "address: the host test: each further address on the interface, saved, and the host goes out as its target_ip" {
+  further_play
+  echo '{"further_ips": ["172.31.1.13"]}' > "$AV"
+  check() { run "${PLAY[@]}" "$T/v.yml" </dev/null; FLAT="$(tr -s ' \n' ' ' <<< "$output")"; }
+  check
+  [ "$status" -ne 0 ]
+  [[ "$FLAT" == *"172.31.1.13/32 is not on eth0; 172.31.1.13/32 is not saved: gone at the next boot"* ]] || { echo "$output"; false; }
+  printf '172.31.1.13/32\n172.31.1.11/24\n' > "$T/live"
+  check
+  [ "$status" -ne 0 ]
+  [[ "$FLAT" == *"is not saved"* && "$FLAT" != *"is not on eth0"* ]] || { echo "$output"; false; }
+  sed -i 's|^ipv4.addresses:.*|ipv4.addresses:172.31.1.11/24, 172.31.1.13/32|' "$T/conn"
+  check
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  echo 172.31.1.13 > "$T/src"
+  check
+  [ "$status" -ne 0 ]
+  [[ "$FLAT" == *"it goes out as 172.31.1.13, not 172.31.1.11"* ]] || { echo "$output"; false; }
+}
+
+@test "device discover: a host's further addresses are neither where it is nor a device; define refuses one as a target" {
+  sg_site
+  net_stubs
+  local f="$XDG_STATE_HOME/anfs/tools/cim/sites/sg/discovered.yml" hosts="$SITES/sg/inventory/hosts.yml"
+  # this machine has both, the further one listed first
+  sed -i 's|^  "-4 -o addr show").*|  "-4 -o addr show") echo "2: br0    inet 172.31.1.6/32 scope global br0"; echo "2: br0    inet 172.31.1.5/24 scope global br0" ;;|' "$BATS_TEST_TMPDIR/netbin/ip"
+  yq -i '.all.hosts.bp9 = {"mac_address": "52:54:00:AA:BB:01", "target_ip": "172.31.1.5", "further_ips": ["172.31.1.6/32"], "role": "backplane", "os": "raspios"}' "$hosts"
+  { sed '/^Nmap done/d' "$BATS_TEST_DIRNAME/fixtures/nmap-sg.txt"
+    printf 'Nmap scan report for 172.31.1.5\nHost is up.\nNmap scan report for 172.31.1.6\nHost is up.\nNmap done: 256 IP addresses (9 hosts up) scanned in 2 seconds\n'
+  } > "$BATS_TEST_TMPDIR/scan.txt"
+  STUB_NMAP_OUT="$BATS_TEST_TMPDIR/scan.txt" run "$CIM" device discover --site sg
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [ "$(yq '.all.hosts.bp9.ansible_host' "$f")" = 172.31.1.5 ]
+  [ "$(yq '.all.hosts.bp9.discovered_local' "$f")" = true ]
+  [ "$(yq '.all.children.unknown.hosts.host_172_31_1_6 // "none"' "$f")" = none ]
+  # seen from another machine: both with its MAC
+  sed -i 's|^Host is up\.$|&\nMAC Address: 52:54:00:AA:BB:01 (Unknown)|' "$BATS_TEST_TMPDIR/scan.txt"
+  sed -i 's/inet 172.31.1.[56]/inet 10.9.9.9/g' "$BATS_TEST_TMPDIR/netbin/ip"
+  run "$CIM" device discover --site sg --from "$BATS_TEST_TMPDIR/scan.txt"
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [ "$(yq '.all.hosts.bp9.ansible_host' "$f")" = 172.31.1.5 ]
+  # the same address with another device's MAC is that device
+  yq -i '.all.hosts.bp9.mac_address = "52:54:00:AA:BB:09"' "$hosts"
+  run "$CIM" device discover --site sg --from "$BATS_TEST_TMPDIR/scan.txt"
+  [ "$(yq '.all.children.unknown.hosts.host_172_31_1_6.ansible_host' "$f")" = 172.31.1.6 ]
+  # and it is no other device's target
+  run "$CIM" device define 172.31.1.47 --role node --target-ip 172.31.1.6 -y
+  [ "$status" -eq 73 ] || { echo "$output"; false; }
+  [[ "$output" == *"172.31.1.6 is a further address of bp9"* ]]
+}

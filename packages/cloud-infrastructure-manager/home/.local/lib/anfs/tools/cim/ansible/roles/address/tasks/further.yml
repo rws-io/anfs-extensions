@@ -1,0 +1,24 @@
+# The host's further addresses (hosts.yml's further_ips), read and checked (filter_plugins/further.py):
+# address_further, ["172.31.1.13/32", ...]
+- name: Further addresses are for an os whose network cim sets
+  ansible.builtin.assert:
+    that: os in address_further_os
+    fail_msg: "{{ inventory_hostname }}: further_ips (hosts.yml) is for {{ address_further_os | join(', ') }} so far, not {{ os }}"
+    quiet: true
+
+- name: Read the host's further addresses
+  ansible.builtin.set_fact:
+    address_further_read: >-
+      {{ further_ips | address_further(hostvars[inventory_hostname],
+           groups['all'] | difference([inventory_hostname]) | map('extract', hostvars) | list, lan_cidr,
+           {'the gateway': lan_gateway}, lan_dhcp_pool | default('')) }}
+
+- name: Each is free, and in the host's LAN
+  ansible.builtin.assert:
+    that: address_further_read.problems | length == 0
+    fail_msg: "{{ inventory_hostname }}: further_ips (hosts.yml): {{ address_further_read.problems | join('; ') }}"
+    quiet: true
+
+- name: Note them
+  ansible.builtin.set_fact:
+    address_further: "{{ address_further_read.addresses }}"

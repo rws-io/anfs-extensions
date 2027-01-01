@@ -438,7 +438,23 @@ delete ctm@pve`, the pool, and on each node `cim-vxlan.service` and `nft delete 
 configured here (`ansible_connection: local`, sudo when it needs it), never by ssh. A Raspberry
 Pi is `os: raspios` (cim sets its address); a machine set up by hand, such as the lab's node2 (the
 gateway, `.1`, of the `mgmt` bridge pmm made), is `os: debian`, and cim leaves its network as it
-is: its target is where it is. Discovery adds it (ARP never reports this machine's own MAC: its
+is: its target is where it is.
+
+A raspios backplane has more addresses than its `target_ip` when `hosts.yml` lists them, e.g. one a
+service has to itself:
+
+```yaml
+bp1: {mac_address: "…", target_ip: 172.31.1.11, further_ips: [172.31.1.13], role: backplane, os: raspios}
+```
+
+Each is /32 unless it says its prefix (so the host goes on sending as its `target_ip`), in the LAN,
+outside the DHCP pool, and nobody else's: anything else is refused before a change. `cim host apply`
+puts them on its connection, and takes off what the list does not have: the plan says each, in the
+run's log. That is done with `nmcli device reapply`: `target_ip` stays up, and no session drops. The
+host test checks that each is there and saved, and that the host goes out as its `target_ip`. The
+discovery counts them as the host's own. On any other os `further_ips` is refused.
+
+Discovery adds the backplane (ARP never reports this machine's own MAC: its
 interface's, marked `discovered_local`), and `cim device list` offers it: `cim device define
 10.40.0.1 node2 --role backplane --os debian --target-ip 10.40.0.1`, then `cim device enroll
 node2`. A backplane whose boot media is declared and not set up yet says `media_deferred: true` beside

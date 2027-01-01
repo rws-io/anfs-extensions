@@ -1,0 +1,41 @@
+# The checks of a host's further addresses, read-only: each on the interface that has its target_ip,
+# each saved in its connection (there after a boot), and the host still goes out as its target_ip
+- name: The further addresses, read
+  ansible.builtin.include_tasks: further.yml
+
+- name: The way to the gateway
+  ansible.builtin.command:
+    argv: [ip, -j, -4, route, get, "{{ lan_gateway }}"]
+  register: address_v_route
+  changed_when: false
+  check_mode: false
+
+- name: The interface's addresses
+  ansible.builtin.command:
+    argv: [nmcli, -g, "GENERAL.CONNECTION,IP4.ADDRESS", device, show, "{{ address_v_out.dev }}"]
+  register: address_v_live
+  changed_when: false
+  check_mode: false
+  vars: &out
+    address_v_out: "{{ (address_v_route.stdout | from_json)[0] }}"
+
+- name: The connection's
+  ansible.builtin.command:
+    argv: [nmcli, -g, ipv4.addresses, connection, show, "{{ address_v_live.stdout_lines[0] }}"]
+  register: address_v_saved
+  changed_when: false
+  check_mode: false
+
+- name: Each is there, and there after a boot
+  ansible.builtin.assert:
+    that: address_v_problems | length == 0
+    fail_msg: "{{ inventory_hostname }}: {{ address_v_problems | join('; ') }} (cim host plan {{ inventory_hostname }})"
+    success_msg: "{{ inventory_hostname }} has {{ address_further | join(', ') }} beside {{ target_ip }}, and goes out as {{ target_ip }}"
+  vars:
+    <<: *out
+    address_v_on: "{{ (address_v_live.stdout_lines[1] | default('')).split('|') | map('trim') | list }}"
+    address_v_kept: "{{ address_v_saved.stdout.split(',') | map('trim') | list }}"
+    address_v_problems: >-
+      {{ (address_further | reject('in', address_v_on) | map('regex_replace', '$', ' is not on ' ~ address_v_out.dev) | list)
+         + (address_further | reject('in', address_v_kept) | map('regex_replace', '$', ' is not saved: gone at the next boot') | list)
+         + ([] if address_v_out.prefsrc | default('') == target_ip else ['it goes out as ' ~ address_v_out.prefsrc | default('-') ~ ', not ' ~ target_ip]) }}

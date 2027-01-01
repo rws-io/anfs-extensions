@@ -1,5 +1,6 @@
 # address: a host's identity and its static address on the compute LAN. Its interface: these
-# defaults, and the site's group_vars (target_ip, lan_cidr, lan_gateway, lan_dns, site_domain).
+# defaults, the site's group_vars (target_ip, lan_cidr, lan_gateway, lan_dns, site_domain), and
+# hosts.yml's further_ips, the addresses a host has beside its target_ip.
 
 # The OSes this role knows; any other os is refused before anything changes
 address_supported_os: [raspios, pikvm, truenas, debian]
@@ -11,3 +12,21 @@ address_fqdn: "{{ inventory_hostname }}.{{ site_domain }}"
 # Seconds between the play's end and the switch to the new address (the session to the old
 # one drops then)
 address_apply_delay: 5
+
+# The OSes further_ips works on: those whose addresses cim sets with NetworkManager
+address_further_os: [raspios]
+# further_ips as tasks/further.yml read them: [<address>/<prefix>, ...]
+address_further: []
+# tasks/connection.yml's: the static address as NetworkManager has it
+address_static: "{{ target_ip }}/{{ lan_cidr | ansible.utils.ipaddr('prefix') }}"
+# What the connection has beside its addresses, and has to have
+address_nm_rest: "{{ address_nm_saved.stdout_lines[:6] | map('replace', ' ', '') | list }}"
+address_nm_rest_wanted: >-
+  {{ [ansible_facts['default_ipv4']['interface'], 'yes', 'manual', lan_gateway, [lan_dns] | flatten | join(','), site_domain] }}
+# It changes more than further addresses: nmcli connection up, which the host's sessions feel
+address_moves: >-
+  {{ address_current != target_ip or (address_nm_config is changed
+     and (address_nm_rest != address_nm_rest_wanted
+          or (address_nm_saved.stdout_lines[6] | default('')).split(',') | map('trim') | first != address_static)) }}
+# Further addresses the interface does not have now
+address_missing: "{{ address_further | reject('in', address_nm_live.stdout.split('|') | map('trim') | list) | list }}"

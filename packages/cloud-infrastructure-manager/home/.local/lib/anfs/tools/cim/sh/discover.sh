@@ -20,7 +20,7 @@ cim_discover_hosts() (
   local hosts="$1" output="$2" network="$3" from="${4:-}"
   local iface="" current_ip="" local_mac="" tmp scan name mac dev cidr line nmap="" rc
   local ip="" hint="" vendor="" found=0 unknown=0 local_seen=false
-  local -A name_by_mac=()
+  local -A name_by_mac=() further=() own=()
 
   [[ -r "$hosts" ]] || anfs_die "cannot read $(anfs_display "$hosts")"
   [[ -z "$from" || -r "$from" ]] || anfs_die "cannot read $(anfs_display "$from")"
@@ -37,10 +37,26 @@ cim_discover_hosts() (
   done < <(yq -r '.. | select(tag == "!!map" and has("mac_address") and .mac_address != "")
                  | (path | .[-1]) + " " + (.mac_address | upcase)' "$hosts")
 
+  # A host's further addresses (further_ips) are not where it is, nor a device of their own
+  while read -r name ip; do
+    [[ -z "$ip" ]] || further[${ip%%/*}]="$name"
+  done < <(yq -r '.all.hosts // {} | to_entries | .[] | .key as $k | .value.further_ips // [] | select(tag == "!!seq")
+                 | .[] | $k + " " + .' "$hosts")
+  ip=""
+
   # 2. This machine on the site's LAN (ARP does not report its own MAC): a live scan needs it;
   #    saved output uses it when it is there
   while read -r _ dev _ cidr _; do
-    if cim_cidr_contains "${cidr%/*}" "$network"; then iface="$dev" current_ip="${cidr%/*}"; break; fi
+    cim_cidr_contains "${cidr%/*}" "$network" || continue
+    own[${cidr%/*}]=1
+    # its first, not one of its further ones
+    [[ -z "$iface" ]] || continue
+    name="${further[${cidr%/*}]:-}"
+    if [[ -n "$name" ]]; then
+      mac="$(cim_iface_mac "$dev")"
+      [[ -z "$mac" || "${name_by_mac[$mac]:-}" != "$name" ]] || continue
+    fi
+    iface="$dev" current_ip="${cidr%/*}"
   done < <(ip -4 -o addr show 2>/dev/null || true)
   if [[ -n "$iface" ]]; then
     local_mac="$(cim_iface_mac "$iface")"
@@ -61,6 +77,12 @@ cim_discover_hosts() (
   # One device: <ip> <name hint> <mac> <vendor>
   _cim_discover_add() {
     local ip="$1" hint="$2" mac="${3^^}" vendor="$4" name="" group=".all.hosts" here=false
+    if [[ -n "${further[$ip]:-}" ]]; then
+      name="$mac"
+      [[ -n "$name" || -z "${own[$ip]:-}" ]] || name="$local_mac"   # this machine's answers have no MAC
+      [[ -z "$name" || "${name_by_mac[$name]:-}" != "${further[$ip]}" ]] || return 0
+      name=""
+    fi
     if [[ -n "$current_ip" && "$ip" == "$current_ip" ]]; then
       local_seen=true here=true
       [[ -n "$mac" ]] || mac="$local_mac"
