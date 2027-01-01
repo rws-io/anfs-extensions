@@ -110,8 +110,7 @@ run "storage" {
     entry = merge(run.base.entry, { storage = { address = "172.31.9.164", to = cidrhost(run.base.site.lan.cidr, 20) } })
   }
   assert {
-    condition = alltrue([for w in ["ip daddr 172.31.9.164 tcp dport 443 dnat to ${cidrhost(run.base.site.lan.cidr, 20)}:8443", "ct original ip daddr 172.31.9.164 snat to ",
-    "ct status dnat ct original ip daddr 172.31.9.164 ct original protocol tcp ct original proto-dst 443 accept"] : strcontains(output.files.router1["/etc/nftables.conf"], w)])
+    condition     = strcontains(output.files.router1["/etc/nftables.conf"], "ip daddr 172.31.9.164 tcp dport 443 dnat to ${cidrhost(run.base.site.lan.cidr, 20)}:8443") && strcontains(output.files.router1["/etc/nftables.conf"], "ct original ip daddr 172.31.9.164 snat to ") && strcontains(output.files.router1["/etc/nftables.conf"], "ct status dnat ct original ip daddr 172.31.9.164 ct original protocol tcp ct original proto-dst 443 accept")
     error_message = "https alone, to the one port, by the shared address"
   }
 }

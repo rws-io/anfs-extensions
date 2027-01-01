@@ -176,8 +176,10 @@ ACME='{"addresses": {"api": {"to": "10.43.2.11", "open": [
   expect nothing c 172.31.1.161 443
   ! pings c 172.31.1.162
   # all of the eight: what is declared, nothing else, not a refusal
-  for a in 160 163 164 165 166 167; do [ -z "$(N c python3 "$WIRE" scan "172.31.1.$a" 1 1100)" ]; done
+  # (.167 is the tenants' storage: 443 alone)
+  for a in 160 163 164 165 166; do [ -z "$(N c python3 "$WIRE" scan "172.31.1.$a" 1 1100)" ]; done
   [ "$(N c python3 "$WIRE" scan 172.31.1.161 1 10000)" = 8080 ]
+  [ "$(N c python3 "$WIRE" scan 172.31.1.167 1 10000)" = 443 ]
   # the open range's: where the VM listens on none, the refusal is the VM's
   [ "$(N c python3 "$WIRE" scan 172.31.1.162 1 10000)" = "$(seq -s ' ' 8000 8100) 9000" ]
   # nobody's is not the router's ssh, nor the host's
@@ -286,7 +288,7 @@ ACME='{"addresses": {"api": {"to": "10.43.2.11", "open": [
   for who in c n a1 b1; do
     for x in 22 2049 8443 8444; do expect nothing "$who" 172.31.1.167 "$x"; done
     for x in 443 2049 8443 8444; do expect nothing "$who" 10.40.101.20 "$x"; done
-    ! pings "$who" 172.31.1.167
+    if pings "$who" 172.31.1.167; then false; fi
   done
   # a VM with a public address of its own is not seen by it there
   expect 10.40.101.40 a1 172.31.1.167 443
