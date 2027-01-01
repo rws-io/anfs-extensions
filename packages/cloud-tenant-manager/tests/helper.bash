@@ -54,7 +54,11 @@ J
 echo "$*" >> "${FAKE_OFFER%/*}/cim.log"
 [[ "$*" != "network address "* ]] || exec python3 "$FAKE_CIM_PY" "${@:3}"
 [[ "$*" == "cluster offer --site "* ]] || { echo "cim: not asked by ctm: $*" >&2; exit 64; }
-cat "$FAKE_OFFER"
+if [[ "$*" == *" --only buckets" ]]; then
+  # as cim: the others are not asked, and nothing is ok but this
+  yq -p=json -o=json 'with_entries(select(.key != "site" and .key != "buckets") |= (.value = {"asked": false, "ok": false, "why": "not asked"})) | .only = "buckets" | .ok = false' "$FAKE_OFFER"
+else cat "$FAKE_OFFER"
+fi
 S
   export FAKE_CIM_PY="$PKG/tests/fake-cim.py" FAKE_CIM_DIR="$T/cim" FAKE_ORDER="$T/order"
   mkdir -p "$FAKE_CIM_DIR"; : > "$FAKE_ORDER"

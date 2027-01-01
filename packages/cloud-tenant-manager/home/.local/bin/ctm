@@ -1980,7 +1980,7 @@ cmd_storage_pool_list() {
   SITE="${CLI_OPT[site]:-}"
   [[ -n "$SITE" ]] || cli_field_err site required "say the site: --site SITE"
   [[ "$SITE" =~ ^[a-z][a-z0-9-]*$ ]] || cli_field_err site invalid "$SITE is not a site's name"
-  ctm_offer
+  ctm_offer "" buckets
   if [[ "$(yq -p=json -oy '.buckets.ok // false' <<< "$OFFER")" == true ]]; then
     REF=-/- STORED="$(yq -p=json -o=json -I=0 '.buckets' <<< "$OFFER")"
     ctm_buckets pool || ctm_buckets_no

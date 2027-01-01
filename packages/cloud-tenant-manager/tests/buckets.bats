@@ -53,6 +53,12 @@ g() { yq -p=json -o=json -I=0 "$1" "$GARAGE"; }
   go __complete bucket-key create acme ""; [[ "$output" == *acme-uploads* ]]
   go __complete bucket-key create beta ""; [[ "$output" != *acme-uploads* ]]
   [ ! -s "$FAKE_TOFU_LOG" ]
+  # the storage alone is asked of cim, but for a tenant's test
+  : > "$T/cim.log"
+  ok bucket list acme; ok bucket show acme acme-uploads; ok storage-pool list --site lab
+  [ "$(sort "$T/cim.log" | uniq -c | xargs)" = "3 cluster offer --site lab --only buckets" ]
+  : > "$T/cim.log"
+  go test acme; grep -qx 'cluster offer --site lab' "$T/cim.log"; run ! grep -- --only "$T/cim.log"
   # opened behind ctm's back: said, and put back
   yq -i -p=json -o=json '.buckets[0].websiteAccess = true' "$GARAGE"
   go test acme; [ "$status" -eq 1 ]; [[ "$output" == *"it is public"* ]]; run ! fine acme-uploads

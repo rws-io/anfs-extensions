@@ -35,7 +35,8 @@ ctm_buckets_count() {
 
 # What the site offers of storage, into STORED; the end when it has none. Usage: ctm_stored
 ctm_stored() {
-  ctm_offer
+  local OFFER
+  ctm_offer "" buckets
   [[ "$(yq -p=json -oy '.buckets.ok // false' <<< "$OFFER")" == true ]] \
     || cli_field_err --exit 1 site unavailable "$SITE has no storage now: $(yq -p=json -oy -r '.buckets.why // "cim does not offer it"' <<< "$OFFER"); nothing is done"
   STORED="$(yq -p=json -o=json -I=0 '.buckets' <<< "$OFFER")"
