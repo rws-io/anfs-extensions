@@ -1,4 +1,4 @@
-version: 0.1.0
+version: 0.1.1
 description: PowerDNS Authoritative for zones made by programs, its API behind a proxy that gives each client its own zones
 upstream: docker.io/powerdns/pdns-auth-51
 license: GPL-2.0-only

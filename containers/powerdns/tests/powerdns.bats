@@ -67,6 +67,23 @@ code() { dig +time=2 +tries=1 "$@" @127.0.0.1 -p 15300 | grep -oE 'status: [A-Z]
   is 204 ask $EAST PATCH acme.example.com. "{\"rrsets\": [{\"name\": \"t.acme.example.com.\", \"type\": \"TXT\", \"ttl\": 300, \"changetype\": \"REPLACE\", \"records\": [${long%,}]}]}"
 }
 
+@test "a zone is answered as soon as it is made, and gone as soon as it is not, also for who asked before" {
+  # one of its own, and one in another of the same client's. Nothing is put in them after: a change of records is another way
+  local z
+  is 201 ask $EAST POST "" "$(zone soon.example.com. east/acme)"
+  for z in late.example.com in.soon.example.com; do
+    [ "$(code $z SOA)" != "status: NOERROR" ]; [ "$(code www.$z)" != "status: NOERROR" ]; [ "$(name $z NS)" = "" ]
+    is 201 ask $EAST POST "" "$(zone $z. east/acme)"
+    [[ "$(name $z SOA)" == "ns.example.com. hostmaster.$z. "* ]]
+    [ "$(name $z NS)" = ns.example.com. ]
+    dig +time=2 +tries=1 www.$z @127.0.0.1 -p 15300 | grep -q "^$z\..*SOA"
+    is 204 ask $EAST DELETE $z.
+    [ "$(name $z SOA)" = "" ]; [ "$(name $z NS)" = "" ]
+  done
+  [ "$(code in.soon.example.com SOA)" = "status: NXDOMAIN" ]
+  is 204 ask $EAST DELETE soon.example.com.
+}
+
 @test "without a client's token, or for anything but the zones, nothing is answered" {
   is 401 ask "" GET
   is 401 ask nobody GET

@@ -60,6 +60,16 @@ cim's `pcm-powerdns` kind does all of it, on a site's host.
 - **Restoring one**: `pcm down rws/powerdns`; the copy in `data/pdns.sqlite3`'s place, without the `-wal` and `-shm` beside it; `pcm up`.
 - **`state/api-key`** is made anew when it is gone; the clients notice nothing.
 
+## At a boot, beside another name server
+
+`podman-restart.service` starts it, with every container that is `restart: always`. Nothing of pcm runs then, so none of pcm's checks do.
+
+- **Another server of port 53 on the host** is no matter, in either order, as long as it has an address of its own: dnsmasq
+  with `bind-interfaces` and `listen-address`, in the host's network or published. One on every address (`0.0.0.0`) clashes
+  with it.
+- **Its own address has to be on the host** before the service starts: put it in the network's lasting settings. Where it is
+  not there, podman says `Cannot assign requested address`, starts the others, and does not try this one again: `pcm up rws/powerdns`.
+
 ## Another version
 
 The images are by digest, an index with amd64 and arm64. A new minor of PowerDNS may want its tables changed: its upgrade notes say so, and a copy is made first.

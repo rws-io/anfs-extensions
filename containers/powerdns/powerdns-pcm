@@ -35,13 +35,16 @@ def write(path, text):
 
 def settings(key, nameserver):
     """pdns.conf. No transfers, no name of its version, nothing asked of PowerDNS's makers; an answer that a name is not there is
-    kept for a minute (the SOA's last number), so that a name made after it was asked for is soon found."""
+    kept for a minute (the SOA's last number), so that a name made after it was asked for is soon found. Whole answers are not
+    kept here (cache-ttl): PowerDNS drops those of a zone when its records change, not when the zone is made, so a name asked
+    for before its zone was there was REFUSED, or the outer zone's NXDOMAIN, for 20 s after."""
     return f"""launch=gsqlite3
 gsqlite3-database={DB}
 gsqlite3-pragma-journal-mode=WAL
 local-address=0.0.0.0
 local-port=5300
 socket-dir={RUN}
+cache-ttl=0
 api=yes
 api-key={key}
 webserver=yes
