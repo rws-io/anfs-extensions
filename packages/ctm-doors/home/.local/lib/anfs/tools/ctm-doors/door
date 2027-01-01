@@ -6,9 +6,10 @@
 # <conf> is an ssh_config with one host in it, "door". Its key can do one thing there, join ctm's door, so nothing is asked
 # for here: no command, no shell, no forwarding. What the file says of these options is not taken.
 #
-# The connections share one ssh connection while it lives (ControlMaster), so a new one costs a round trip, not a
-# login. sshd takes ten in one; the next makes a login of its own. A connection that says nothing for half a minute is
-# given up, and the one after it starts anew.
+# The connections share ssh connections that are kept, so a new one costs a round trip, not a login: eight on each (sshd
+# takes ten), six at most, each made when those before it are full. One login at a time for each: sshd drops some of many
+# at once (MaxStartups), and a call with them. An ssh connection that says nothing for half a minute is given up, and
+# the next call makes it anew.
 set -euo pipefail
 what="${1:-}" conf="${2:?}"
 [[ -r "$conf" ]] || { echo "ctm-doors: no $conf" >&2; exit 78; }
@@ -27,10 +28,26 @@ case "$what" in
   ssh)
     run="${XDG_RUNTIME_DIR:-/run/user/$UID}/ctm-doors"
     mkdir -p -m 0700 "$run"
-    exec ssh -T -a -x -F "$conf" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no \
-      -o ClearAllForwardings=yes -o PermitLocalCommand=no -o EscapeChar=none -o RequestTTY=no -o LogLevel=ERROR \
-      -o ConnectTimeout=10 -o ServerAliveInterval=10 -o ServerAliveCountMax=3 \
-      -o ControlMaster=auto -o ControlPersist=yes -o ControlPath="$run/%C" door
+    opts=(-F "$conf" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no
+      -o ClearAllForwardings=yes -o PermitLocalCommand=no -o EscapeChar=none -o RequestTTY=no -o LogLevel=ERROR
+      -o ConnectTimeout=10 -o ServerAliveInterval=10 -o ServerAliveCountMax=3)
+    name="${conf##*/}" name="${name%.conf}"
+    # a place on one of them, held (the lock) as long as this connection lives
+    for n in {0..47}; do
+      exec {place}> "$run/$name.place.$n"
+      if flock -n "$place"; then break; fi
+      exec {place}>&-
+      (( n < 47 )) || { echo "ctm-doors: $name: 48 connections already" >&2; exit 75; }
+    done
+    opts+=(-o "ControlPath=$run/%C.$(( n / 8 ))")
+    up() { ssh "${opts[@]}" -O check door 2>/dev/null; }
+    if ! up; then
+      exec {login}> "$run/$name.login.$(( n / 8 ))"
+      flock "$login"
+      up || ssh -a -x -f -N "${opts[@]}" -o ControlMaster=auto door </dev/null >/dev/null {place}>&- {login}>&- || exit
+      exec {login}>&-
+    fi
+    exec ssh -T -a -x "${opts[@]}" -o ControlMaster=no door
     ;;
   *) echo "door: listen or ssh" >&2; exit 64 ;;
 esac

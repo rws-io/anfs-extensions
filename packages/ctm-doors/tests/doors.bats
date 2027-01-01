@@ -41,7 +41,7 @@ setup() {
 
 teardown() {
   [[ -n "${T:-}" ]] || return 0
-  ssh -F "$T/one.conf" -o ControlPath="$T/run/ctm-doors/%C" -O exit door 2>/dev/null || true
+  for m in {0..5}; do ssh -F "$T/one.conf" -o ControlPath="$T/run/ctm-doors/%C.$m" -O exit door 2>/dev/null || true; done
   kill "${PIDS[@]}" 2>/dev/null || true
   rm -rf "$T"
 }
@@ -55,16 +55,17 @@ with_key() { timeout 10 ssh -F "$T/one.conf" -o BatchMode=yes -o LogLevel=ERROR 
   [ "$(stat -c %a "$T/doors/one.sock")" = 600 ]
 }
 
-@test "more at once than sshd takes in one connection" {
+@test "40 at once with no ssh connection there yet: each is answered, over five" {
   local i
-  for i in {1..15}; do { (echo "$i"; sleep 3) | say >> "$T/said"; } 3>&- & done
-  sleep 8
-  [ "$(sort -u "$T/said" | grep -c '^door:')" -eq 15 ]
+  for i in {1..40}; do { (echo "$i"; sleep 8) | say >> "$T/said.$i"; } 3>&- & done
+  for _ in {1..70}; do [ "$(cat "$T"/said.* | grep -c '^door:')" -lt 40 ] || break; sleep 0.1; done
+  [ "$(cat "$T"/said.* | sort -u | grep -c '^door:')" -eq 40 ]
+  [ "$(grep -c 'Accepted publickey' "$T/sshd.log")" -eq 5 ]
 }
 
 @test "the connection cut: the next makes its own" {
   [ "$(say <<< a)" = door:a ]
-  ssh -F "$T/one.conf" -o ControlPath="$T/run/ctm-doors/%C" -O exit door
+  ssh -F "$T/one.conf" -o ControlPath="$T/run/ctm-doors/%C.0" -O exit door
   [ "$(say <<< b)" = door:b ]
 }
 

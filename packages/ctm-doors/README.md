@@ -9,7 +9,7 @@ a program here -> ~/.local/state/anfs/tools/ctm-doors/doors/<door>.sock -> ssh, 
 ```
 
 A user service for each door (`ctm-doors-<door>.service`), there after a boot with nobody logged in, and started again
-when it fails. Each connection to the socket is an ssh session of its own, inside one ssh connection that is kept, so calls run side by
+when it fails. Each connection to the socket is an ssh session of its own, inside ssh connections that are kept (eight on each, 48 in all), so calls run side by
 side and a terminal's stream lasts as long as it likes. An ssh connection that says nothing for half a minute is given
 up and the next one made.
 
