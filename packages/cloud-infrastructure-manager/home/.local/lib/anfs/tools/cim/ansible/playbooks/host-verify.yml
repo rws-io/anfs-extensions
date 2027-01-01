@@ -1,7 +1,8 @@
 # cim host verify / media verify, and the end of cim host apply: each host's checks for its role,
 # read-only; a host that passes them is online. Every check is reported; the run fails if one
 # is wrong. So far: each node runs the os hosts.yml declares, and a Proxmox node's services are
-# active and its API answers; the boot media (the media role's verify task files): the backplane
+# active, its API answers, and one cim made from Debian has its network, kernel and VMs' storage;
+# the boot media (the media role's verify task files): the backplane
 # exports it and the image holds what media apply put there; each PiKVM has it mounted and kvmd
 # lists it; each Debian host resolves through the site's DNS (a lookup of deb.debian.org works);
 # each Debian host's telemetry agents run (node_exporter answers, journal-upload sends
@@ -18,6 +19,7 @@
   vars:
     # pmxcfs (/etc/pve), the API's two daemons, the status daemon the UI and pvecm read
     node_pve_services: [pve-cluster, pvedaemon, pveproxy, pvestatd]
+    node_v_planned: "{{ ansible_check_mode and os == 'proxmox' and not node_v_pve.stat.exists }}"
   tasks:
     - name: Gather facts
       ansible.builtin.setup:
@@ -38,6 +40,8 @@
         success_msg: "{{ inventory_hostname }} runs {{ os }}, as declared"
       vars:
         node_v_os: "{{ 'proxmox' if node_v_pve.stat.exists else (ansible_facts['distribution'] | lower) }}"
+      # a plan's check run has not made its Debian Proxmox: that is said as a change (roles/proxmox)
+      when: not node_v_planned
 
     - name: Proxmox's services
       ansible.builtin.command:
@@ -46,7 +50,7 @@
       changed_when: false
       failed_when: false
       check_mode: false
-      when: os == 'proxmox'
+      when: os == 'proxmox' and not node_v_planned
 
     - name: The API, here (a 401 without a ticket is an answer)
       ansible.builtin.uri:
@@ -57,7 +61,7 @@
       register: node_v_api
       failed_when: false
       check_mode: false
-      when: os == 'proxmox'
+      when: os == 'proxmox' and not node_v_planned
 
     - name: Proxmox's services are active and its API answers
       ansible.builtin.assert:
@@ -73,7 +77,14 @@
         node_v_down: >-
           {{ node_pve_services | zip(node_v_services.stdout_lines | default([]) + [''] * node_pve_services | length)
              | rejectattr('1', 'equalto', 'active') | map(attribute='0') | list }}
-      when: os == 'proxmox'
+      when: os == 'proxmox' and not node_v_planned
+
+    - name: Its network, kernel and the VMs' storage, as hosts.yml says
+      ansible.builtin.include_role:
+        name: proxmox
+        tasks_from: verify
+      # a plan's check run says what is not so as a change (the role's main)
+      when: os == 'proxmox' and not ansible_check_mode
 
 - name: Each Debian host's resolvers are the site's, and a name resolves
   hosts: debian:proxmox

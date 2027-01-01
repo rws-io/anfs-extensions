@@ -6,7 +6,9 @@
       {{ 'the site declares no lan_dns (group_vars/all.yml)' if resolvers_dns | length == 0
          else ('its network is its own (the backplane)' if role | default('') == 'backplane'
          else ('it is one of the site\'s resolvers (' ~ target_ip ~ ')' if target_ip | default('') in resolvers_dns
-         else '')) }}
+         else ('it is Debian until its apply: then they are Proxmox\'s setting'
+               if ansible_check_mode and os == 'proxmox' and running_os | default(os) != os
+         else ''))) }}
 
 - name: The site's resolvers are ones cim can set
   ansible.builtin.assert:

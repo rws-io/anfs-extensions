@@ -268,7 +268,32 @@ node is armed for one install (its MAC alone is answered), boots from the networ
 and is disarmed as its install starts, so a reboot goes to its disk; `--reboot` does that network
 boot from here, once, on a node that answers ssh, and `--disarm` calls it off
 (`kinds/pcm-netboot/README.md`). Without one, its preseed goes to the boot media, which the PiKVM
-presents (Ventoy). The preseed is the same one either way (`roles/media/tasks/preseed.yml`).
+presents (Ventoy). The preseed is the same one either way (`roles/media/tasks/preseed.yml`),
+but for a line of PXE's: an install that has not ended after 30 minutes reboots, as nobody is there.
+
+**Proxmox over a node's Debian** (0.21.0, roles/proxmox): a node declared `os: proxmox` that cim installed
+as Debian 13 becomes Proxmox VE in place, by `cim host apply`: Proxmox's repository without a
+subscription, its kernel, a reboot, its packages, Debian's kernel removed; then its network, a
+reboot; then the VMs' disk. `cim host plan <node>` names the steps, and its log what exactly. What it
+follows, in `hosts.yml`:
+
+| Key | |
+| --- | --- |
+| `mac_address`, `target_ip` | `vmbr0` over the card with that MAC, the MAC pinned on the bridge, at that address |
+| `storage_mac` | with the site's `storage_cidr` (`storage_mtu`): that card at `storage_ip`, no gateway. Without it the node has one link. A card declared and not there is refused |
+| `guest_disk` | a second disk by `/dev/disk/by-id/`, **erased, all of it**: the ZFS pool `guests`, and on it Proxmox's storage `guest_datastore` (`local-zfs`). In use (mounted, LVM, an imported pool), or the `install_disk`: refused. Left out: neither |
+| `disposable: true` | nothing is changed on a node without it, nor on one in a cluster, whatever differs. With nothing to do, neither matters: a member's apply passes |
+
+- **The network comes back by itself.** Nobody is at the node, so `cim-network-guard.service` puts the
+  old network back, and reboots, when cim does not reach the node on the new one within 5 minutes
+  (`proxmox_net_wait`): once live, and once more at the reboot after it. The apply then fails and says so; what was
+  tried is in `/etc/network/interfaces.cim-refused`. The first reboot, into Proxmox's kernel on the old
+  network, has no such way back.
+- **Again changes nothing**; one that stopped half way goes on where it was. What Proxmox adds to
+  `/etc/network/interfaces` beside cim's stays.
+- **A Proxmox made another way** (pmm's image, its own installer) is left as it is: cim marks what it
+  made (`/etc/cim/proxmox`).
+- The storage link's card can come later only before the node is in a cluster.
 
 **Adopting a node installed already** (by hand, by pmm, a cluster that runs already): `cim
 device adopt <node>…` takes it as it is. Nothing is erased or reinstalled and it needs no

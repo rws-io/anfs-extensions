@@ -2544,7 +2544,7 @@ EOF
   [ "$(yq -o json -I0 '.[0].tags' "$p")" = '["node"]' ]
   [ "$(yq -o json -I0 '.[0].vars.node_pve_services' "$p")" = '["pve-cluster","pvedaemon","pveproxy","pvestatd"]' ]
   [ "$(yq '.[0].tasks[] | select(has("ansible.builtin.uri")) | .["ansible.builtin.uri"].url' "$p")" = "https://127.0.0.1:8006/api2/json/version" ]
-  [ "$(yq '[.[0].tasks[] | select(.when == "os == '"'"'proxmox'"'"'")] | length' "$p")" -eq 3 ]
+  [ "$(yq '[.[0].tasks[] | select(.when == "os == '"'"'proxmox'"'"' and not node_v_planned")] | length' "$p")" -eq 3 ]
   [ "$(yq '[.[] | select(.tags[0] == "media")] | length' "$p")" -eq 2 ]
 }
 
@@ -2569,6 +2569,9 @@ EOF
   run "${argv[@]}"
   [ "$status" -ne 0 ]
   [[ "$output" == *"node2 runs $os, and hosts.yml declares proxmox"* ]]
+  # a plan's check run says that as a change (roles/proxmox): it does not fail here
+  run "${argv[@]}" --check
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
 }
 
 @test "media list, add, rm: the site's media list in group_vars/backplane.yml, and whether it is on the image" {
@@ -5398,6 +5401,18 @@ SH
   ! grep -rn -A3 'apt-get update' "$r"/telemetry_agents "$r"/bootstrap | grep -q 'failed_when: false'
 }
 
+@test "site.yml: Proxmox over a node's Debian, before the resolvers, which a plan leaves until it is Proxmox" {
+  local s="$CIM_LIB/ansible/playbooks/site.yml"
+  [ "$(yq '.[] | select(.name == "Proxmox VE") | [.hosts, .become, .roles[0], .tags[0]] | join(" ")' "$s")" = "node:&proxmox true proxmox proxmox" ]
+  [ "$(yq '[.[].name] | join(",")' "$s" | grep -o 'Address,Proxmox VE,Resolvers')" = "Address,Proxmox VE,Resolvers" ]
+  resolvers_play
+  resolvers_vars proxmox node 10.40.0.11 ""
+  rm "$T/bin/pvesh"
+  run "${PLAY[@]}" -e tf=main -e running_os=debian --check </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [[ "$output" == *"it is Debian until its apply"* && "$output" == *"changed=0"* ]]
+}
+
 @test "a check run's plan line names the tasks that would change (cim_changed_tasks)" {
   cat > "$BATS_TEST_TMPDIR/log" <<'LOG'
 TASK [resolvers : The site's resolvers, through Proxmox (would set)] ***********
@@ -6476,6 +6491,199 @@ YML
   [ -s "$r/closed" ] && [ ! -e "$r/calls" ] && (( SECONDS - t0 <= 1 ))
   for _ in $(seq 50); do [ ! -s "$r/sysrq" ] || break; sleep 0.1; done
   [ "$(cat "$r/calls")" = 'reboot -f' ] && [ "$(cat "$r/sysrq")" = b ]
+}
+
+# A node for roles/proxmox's look.py: its files under $N, what its commands say in $N/say
+px_node() {
+  N="$BATS_TEST_TMPDIR/node"
+  rm -rf "$N"
+  mkdir -p "$N"/{bin,say,usr/bin,etc/network,etc/cim,etc/pve,etc/corosync,dev/disk/by-id,sys/class/net/enp2s0/device,sys/class/net/enx1/device,sys/class/net/lo}
+  echo 02:00:00:00:00:01 > "$N/sys/class/net/enp2s0/address"
+  echo 02:00:00:00:00:02 > "$N/sys/class/net/enx1/address"
+  printf 'ID=debian\nVERSION_CODENAME=trixie\n' > "$N/etc/os-release"
+  echo pve1 > "$N/etc/hostname"
+  printf '127.0.0.1 localhost\n127.0.1.1 pve1.lab.internal pve1\n' > "$N/etc/hosts"
+  printf 'auto lo\niface lo inet loopback\nallow-hotplug enp2s0\niface enp2s0 inet static\n address 10.40.0.11/24\n' > "$N/etc/network/interfaces"
+  touch "$N/dev/nvme0n1" "$N/dev/nvme1n1"
+  ln -s ../../nvme0n1 "$N/dev/disk/by-id/nvme-SYS"; ln -s ../../nvme1n1 "$N/dev/disk/by-id/nvme-VMS"
+  echo '{"blockdevices": [{"name": "nvme1n1", "type": "disk", "size": "931.5G", "fstype": null, "mountpoints": [null], "children": [{"name": "nvme1n1p1", "type": "part", "fstype": "ntfs", "mountpoints": [null]}]}]}' > "$N/say/lsblk"
+  px_addr enp2s0 02:00:00:00:00:01
+  printf 'installed linux-image-6.12.48-amd64\ninstalled sudo\n' > "$N/say/dpkg-query"
+  cat > "$N/bin/say" <<SH
+#!/bin/sh
+c="\${0##*/}"
+case "\$c \$*" in
+  "ip -j link"*) cat "$N/say/ip-link" ;; "ip "*) cat "$N/say/ip-addr" ;;
+  "uname -m") echo x86_64 ;; "uname "*) cat "$N/say/uname" 2>/dev/null || echo 6.12.48+deb13-amd64 ;;
+  "zpool "*) cat "$N/say/zpool-\$1" 2>/dev/null || exit 1 ;;
+  *) cat "$N/say/\$c" 2>/dev/null || exit 1 ;;
+esac
+SH
+  chmod +x "$N/bin/say"
+  local c; for c in ip lsblk zpool dpkg-query uname pvesm; do ln -s say "$N/bin/$c"; done
+  WANT='{"node": "pve1", "address": "10.40.0.11/24", "gateway": "10.40.0.1", "mac": "02:00:00:00:00:01", "storage": null, "disk": "/dev/disk/by-id/nvme-VMS", "install_disk": "/dev/disk/by-id/nvme-SYS", "pool": "guests", "store": "local-zfs", "disposable": true}'
+}
+# <interface> <mac> [<storage address>]: where its address is
+px_addr() {
+  printf '[{"ifname": "%s", "addr_info": [{"local": "10.40.0.11", "prefixlen": 24}]}, {"ifname": "enx1", "addr_info": [%s]}]\n' "$1" "${3:+{\"local\": \"$3\", \"prefixlen\": 24\}}" > "$N/say/ip-addr"
+  printf '[{"ifname": "%s", "address": "%s"}, {"ifname": "enx1", "address": "02:00:00:00:00:02"}]\n' "$1" "$2" > "$N/say/ip-link"
+}
+# what it says, with WANT changed by a yq expression: "todo: <keys>", then the problems, then the notes
+px_look() {
+  _CIM_ROOT="$N" PATH="$N/bin:$PATH" python3 -B "$CIM_LIB/ansible/roles/proxmox/files/look.py" "$(yq -p=json -o=json -I0 "${1:-.}" <<< "$WANT")" > "$N/out" || return
+  yq -p=json -r '"todo: " + ([.todo[][0]] | join(" ")), .problems[], .notes[]' "$N/out"
+}
+# the node as an apply leaves it
+px_done() {
+  px_look '.storage = {"mac": "02:00:00:00:00:02", "address": "10.41.0.11/24", "mtu": "1500"}' > /dev/null
+  yq -p=json -r .interfaces "$N/out" > "$N/etc/network/interfaces"
+  px_addr vmbr0 02:00:00:00:00:01 10.41.0.11
+  mkdir -p "$N/sys/class/net/vmbr0/brif/enp2s0"
+  touch "$N/usr/bin/pveversion" "$N/etc/cim/proxmox"
+  printf '127.0.0.1 localhost\n10.40.0.11 pve1.lab.internal pve1\n' > "$N/etc/hosts"
+  printf 'installed proxmox-ve\nconfig-files linux-image-6.12.48-amd64\ninstalled proxmox-kernel-7.0\n' > "$N/say/dpkg-query"
+  echo 7.0.2-1-pve > "$N/say/uname"
+  printf 'guests\tONLINE\n' > "$N/say/zpool-list"
+  printf '  pool: guests\n\t  %s  ONLINE\n' "$N/dev/nvme1n1p1" > "$N/say/zpool-status"
+  printf 'dir: local\n\tpath /var/lib/vz\n\nzfspool: local-zfs\n\tpool guests\n\tcontent images,rootdir\n' > "$N/etc/pve/storage.cfg"
+  WANT="$(yq -p=json -o=json -I0 '.storage = {"mac": "02:00:00:00:00:02", "address": "10.41.0.11/24", "mtu": "1500"}' <<< "$WANT")"
+}
+
+@test "Proxmox over Debian: what there is to do, one link or two; the network's file; refused for what cim must not touch" {
+  px_node
+  [ "$(px_look)" = 'todo: packages network disk store' ] || { px_look; false; }
+  [[ "$(yq -p=json -r '.todo[2][1]' "$N/out")" == "/dev/disk/by-id/nvme-VMS IS ERASED, ALL OF IT (931.5G, ntfs): the pool guests"* ]]
+  yq -p=json -r .interfaces "$N/out" > "$N/one"
+  grep -qx $'\thwaddress 02:00:00:00:00:01' "$N/one" && grep -qx $'\tbridge-ports enp2s0' "$N/one" && grep -qx $'\taddress 10.40.0.11/24' "$N/one"
+  grep -qx 'source /etc/network/interfaces.d/\*' "$N/one" && ! grep -q enx1 "$N/one"
+  local two='.storage = {"mac": "02:00:00:00:00:02", "address": "10.41.0.11/24", "mtu": "9000"}'
+  [ "$(px_look "$two")" = 'todo: packages network disk store' ]
+  [[ "$(yq -p=json -r .interfaces "$N/out")" == *$'auto enx1\niface enx1 inet static\n\taddress 10.41.0.11/24\n\tmtu 9000'* ]]
+  [ "$(px_look '.disk = ""')" = 'todo: packages network' ]
+  # refused
+  [[ "$(px_look '.disposable = false')" == *"not marked disposable: true"* ]]
+  [[ "$(px_look '.mac = "02:00:00:00:00:09"')" == *"no card with its mac_address 02:00:00:00:00:09"* ]]
+  [[ "$(px_look '.storage = {"mac": "02:00:00:00:00:09", "address": "10.41.0.11/24", "mtu": "9000"}')" == *"no card with its storage_mac 02:00:00:00:00:09"* ]]
+  [[ "$(px_look '.address = "10.40.0.12/24"')" == *"10.40.0.12/24 is not on its card enp2s0"* ]]
+  [[ "$(px_look '.node = "pve2"')" == *"its name is pve1"* ]]
+  [[ "$(px_look '.disk = "/dev/nvme1n1"')" == *"named by /dev/disk/by-id/"* ]]
+  [[ "$(px_look '.disk = .install_disk')" == *"is its install_disk"* ]]
+  [[ "$(px_look '.disk = "/dev/disk/by-id/nvme-NONE"')" == *"no disk /dev/disk/by-id/nvme-NONE"* ]]
+  sed -i 's/"mountpoints": \[null\]}\]/"mountpoints": ["\/srv"]}]/' "$N/say/lsblk"
+  [[ "$(px_look)" == *"is in use: nvme1n1p1 is at /srv"* ]]
+  sed -i 's/"part"/"lvm"/; s/"\/srv"/null/' "$N/say/lsblk"
+  [[ "$(px_look)" == *"is in use: nvme1n1p1 (lvm) is on it"* ]]
+  sed -i 's/VERSION_CODENAME=.*/VERSION_CODENAME=bookworm/' "$N/etc/os-release"
+  [[ "$(px_look '.disk = ""')" == *"only Debian 13"* ]]
+  echo 'cluster_name: x' > "$N/etc/corosync/corosync.conf"
+  [[ "$(px_look)" == *"it is in a cluster"* ]]
+}
+
+@test "Proxmox over Debian, done: nothing to do, in a cluster and no longer disposable too; what differs is said, and refused there; a Proxmox cim did not make is left" {
+  px_node
+  px_done
+  echo 'cluster_name: x' > "$N/etc/pve/corosync.conf"
+  [ "$(px_look '.disposable = false')" = 'todo: ' ] || { px_look; false; }
+  # a bridge added in Proxmox stays, and an option of its own beside cim's
+  printf '\nauto vmbr1\niface vmbr1 inet manual\n\tbridge-ports none\n' >> "$N/etc/network/interfaces"
+  sed -i 's/^\tbridge-fd 0/\tbridge-fd 0\n\tbridge-vlan-aware yes/' "$N/etc/network/interfaces"
+  [ "$(px_look)" = 'todo: ' ]
+  # the network another: said, and not touched in a cluster
+  [ "$(px_look '.gateway = "10.40.0.2"')" = $'todo: network\nit is in a cluster: a member is not changed' ]
+  rm "$N/etc/pve/corosync.conf"
+  [ "$(px_look '.gateway = "10.40.0.2"')" = 'todo: network' ]
+  # a change not settled; a card that lost its bridge's MAC; Debian's kernel back; the pool on another disk
+  touch "$N/etc/network/interfaces.cim-old"; [ "$(px_look)" = 'todo: network' ]; rm "$N/etc/network/interfaces.cim-old"
+  rmdir "$N/sys/class/net/vmbr0/brif/enp2s0"; [ "$(px_look)" = 'todo: network' ]; mkdir "$N/sys/class/net/vmbr0/brif/enp2s0"
+  px_addr vmbr0 02:00:00:00:00:55 10.41.0.11; [ "$(px_look)" = 'todo: network' ]; px_addr vmbr0 02:00:00:00:00:01 10.41.0.11
+  echo 'installed linux-image-amd64' >> "$N/say/dpkg-query"; [ "$(px_look)" = 'todo: packages' ]; sed -i '$d' "$N/say/dpkg-query"
+  rm "$N/etc/pve/storage.cfg"; [ "$(px_look)" = 'todo: store' ]
+  sed -i 's/nvme1n1p1/nvme0n1p9/' "$N/say/zpool-status"
+  [[ "$(px_look)" == *"its pool guests is on nvme0n1p9, not on its guest_disk"* ]]
+  # one an image made: cim's lab
+  px_node
+  touch "$N/usr/bin/pveversion"
+  [[ "$(px_look '.disposable = false')" == $'todo: \nits Proxmox is not one cim made'* ]]
+}
+
+# The proxmox role on this machine as the node of px_node: <tasks_from> [ansible-playbook args]
+px_play() {
+  local venv ans="$CIM_LIB/ansible" tf="$1"
+  shift
+  test_venv
+  venv="$REPLY"
+  [[ -x "$venv/bin/ansible-playbook" ]] || skip "no cim venv at $venv (cim setup, or CIM_TEST_VENV)"
+  mkdir -p "$BATS_TEST_TMPDIR/inv/group_vars"
+  cp "$CIM_LIB/skel/site/inventory/zz-groups.yml" "$BATS_TEST_TMPDIR/inv/"
+  cp "$CIM_LIB/skel/site/inventory/group_vars/storage_network.yml" "$BATS_TEST_TMPDIR/inv/group_vars/"
+  printf 'lan_cidr: 10.40.0.0/24\nlan_gateway: 10.40.0.1\nsite_domain: lab.internal\nstorage_cidr: 10.41.0.0/24\n' > "$BATS_TEST_TMPDIR/inv/group_vars/all.yml"
+  printf 'all:\n  hosts:\n    pve1: {ansible_connection: local, role: node, os: proxmox, target_ip: 10.40.0.11, mac_address: "02:00:00:00:00:01", storage_mac: "02:00:00:00:00:02", guest_disk: /dev/disk/by-id/nvme-VMS, install_disk: /dev/disk/by-id/nvme-SYS, disposable: %s}\n' "${PX_DISPOSABLE:-true}" > "$BATS_TEST_TMPDIR/inv/hosts.yml"
+  printf -- '- hosts: pve1\n  gather_facts: false\n  tasks:\n    - ansible.builtin.include_role: {name: proxmox, tasks_from: %s}\n' "$tf" > "$BATS_TEST_TMPDIR/px.yml"
+  ANSIBLE_CONFIG="$ans/ansible.cfg" ANSIBLE_COLLECTIONS_PATH="$TEST_COLLECTIONS" ANSIBLE_ROLES_PATH="$ans/roles" PYTHONWARNINGS=ignore \
+    _CIM_ROOT="$N" PATH="$N/bin:$PATH" run "$venv/bin/ansible-playbook" -i "$BATS_TEST_TMPDIR/inv" -e "ansible_python_interpreter=$venv/bin/python" "$BATS_TEST_TMPDIR/px.yml" "$@" </dev/null
+}
+
+@test "the proxmox role's plan says each step and changes nothing; a node not disposable, or in a cluster, is refused before anything; done, an apply changes nothing" {
+  px_node
+  px_play main --check
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [[ "$output" == *"changed=4"* ]]
+  printf '%s\n' "$output" > "$BATS_TEST_TMPDIR/log"
+  lib "cim_changed_tasks '$BATS_TEST_TMPDIR/log' pve1"
+  [ "$output" = "proxmox : Debian becomes Proxmox VE, with reboots (would), proxmox : Its address on vmbr0, back by itself if cim does not reach it (would), proxmox : Its guest_disk ERASED for the VMs (would), proxmox : The VMs' storage in Proxmox (would)" ] || { echo "$output"; false; }
+  PX_DISPOSABLE=false px_play main
+  [ "$status" -ne 0 ]
+  flat
+  [[ "$FLAT" == *"pve1 is not changed: it is not marked disposable: true in hosts.yml"* && "$output" == *"changed=0"* ]]
+  echo 'cluster_name: x' > "$N/etc/corosync/corosync.conf"
+  px_play main
+  [ "$status" -ne 0 ]
+  flat
+  [[ "$FLAT" == *"pve1 is not changed: it is in a cluster: a member is not changed"* && "$output" == *"changed=0"* ]]
+  # done, in its cluster
+  px_node
+  px_done
+  echo 'cluster_name: x' > "$N/etc/pve/corosync.conf"
+  PX_DISPOSABLE=false px_play main
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [[ "$output" == *"pve1: as hosts.yml says"* && "$output" == *"changed=0"* ]]
+  printf 'Name Type Status Total\nlocal-zfs zfspool active 1\n' > "$N/say/pvesm"
+  px_play verify
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  printf 'guests\tDEGRADED\n' > "$N/say/zpool-list"
+  px_play verify
+  [ "$status" -ne 0 ]
+  flat
+  [[ "$FLAT" == *"the pool guests is DEGRADED"* ]]
+}
+
+@test "a node's new network: the guard makes it, keeps it once cim reached the node, and puts the old one back with a reboot when nobody did, at a boot too" {
+  local g="$CIM_LIB/ansible/roles/proxmox/files/network-guard.sh" d="$BATS_TEST_TMPDIR/net" bin="$BATS_TEST_TMPDIR/gbin"
+  mkdir -p "$d" "$bin"
+  printf '#!/bin/sh\necho "${0##*/} $*" >> "%s/calls"\n' "$d" | tee "$bin/ifreload" > "$bin/systemctl"
+  printf '#!/bin/sh\n[ "$1" != 1 ] || echo tick >> "%s/ticks"\n' "$d" > "$bin/sleep"
+  chmod +x "$bin"/*
+  guard() { PATH="$bin:$PATH" CIM_INTERFACES="$d/interfaces" CIM_NETWORK_OK="$d/ok" run sh "$g" 5; }
+  # reached
+  # interfaces.new: Proxmox's, the network of before, which its next boot would move over cim's
+  echo old > "$d/interfaces"; echo new > "$d/interfaces.cim-new"; touch "$d/ok" "$d/interfaces.new"
+  guard
+  [ ! -e "$d/interfaces.new" ]
+  [ "$status" -eq 0 ] && [ "$(cat "$d/interfaces" "$d/interfaces.cim-old")" = $'new\nold' ] && [ "$(cat "$d/calls")" = 'ifreload -a' ]
+  # the reboot after it, nobody there: the old one, and a reboot
+  rm "$d/ok" "$d/calls"
+  guard
+  [ "$(cat "$d/interfaces")" = old ] && [ ! -e "$d/interfaces.cim-old" ] && [ "$(cat "$d/interfaces.cim-refused")" = new ]
+  [ "$(wc -l < "$d/ticks")" -eq 5 ]
+  [ "$(head -n2 "$d/calls")" = $'systemctl disable cim-network-guard.service\nsystemctl reboot' ] && ! grep -q ifreload "$d/calls"
+  # live, nobody there
+  rm "$d/calls"; echo new2 > "$d/interfaces.cim-new"
+  guard
+  [ "$(cat "$d/interfaces")" = old ] && [ "$(head -n1 "$d/calls")" = 'ifreload -a' ] && grep -qx 'systemctl reboot' "$d/calls"
+  # nothing under way: nothing is done; settled while it waits: it ends
+  rm "$d/calls"
+  guard
+  [ "$status" -eq 0 ] && [ ! -e "$d/calls" ]
 }
 
 @test "device prepare over PXE: armed once its name is typed; --reboot checked first; --disarm; refused with no service, or one not applied" {

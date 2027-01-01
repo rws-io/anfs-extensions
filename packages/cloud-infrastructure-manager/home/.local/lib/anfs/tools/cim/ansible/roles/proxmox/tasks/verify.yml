@@ -1,0 +1,24 @@
+# A Proxmox node cim made: as hosts.yml says, its new network settled, the VMs' storage active
+- name: What it is
+  ansible.builtin.include_tasks: look.yml
+
+- name: The VMs' storage
+  ansible.builtin.command: pvesm status --storage {{ proxmox_store }}
+  register: proxmox_v_store
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: proxmox_is.managed and guest_disk | default('', true) != ''
+
+- name: It is as hosts.yml says
+  ansible.builtin.assert:
+    that:
+      - proxmox_todo | length == 0
+      - proxmox_is.notes | length == 0 or not proxmox_is.managed
+      - proxmox_v_store is skipped or proxmox_v_store.stdout is search('(?m)^' ~ (proxmox_store | regex_escape) ~ '\s+zfspool\s+active\s')
+    fail_msg: >-
+      {{ inventory_hostname }}: {{ (proxmox_is.todo | map('last') | list + proxmox_is.notes) | join('; ')
+      or ('the storage ' ~ proxmox_store ~ ' is not active: ' ~ (proxmox_v_store.stderr | default('') or proxmox_v_store.stdout | default(''))) }}
+    success_msg: >-
+      {{ inventory_hostname }}: {{ 'its Proxmox is not one cim made: not checked further' if not proxmox_is.managed
+      else 'vmbr0 at ' ~ target_ip ~ ' with its card\'s MAC, Proxmox\'s kernel' ~ (', ' ~ proxmox_store ~ ' active' if proxmox_v_store is not skipped else '') }}

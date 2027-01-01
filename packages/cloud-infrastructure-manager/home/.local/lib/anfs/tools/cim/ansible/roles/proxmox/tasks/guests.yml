@@ -1,0 +1,29 @@
+# The VMs' disk: whatever is on it goes, a pool of its own takes it whole. Looked at again just
+# before: a disk something uses is refused (files/look.py)
+- name: The disk, now
+  ansible.builtin.include_tasks: look.yml
+
+- name: It may be erased
+  ansible.builtin.assert:
+    that: proxmox_is.problems | length == 0
+    fail_msg: "{{ inventory_hostname }} is not changed: {{ proxmox_is.problems | join('; ') }}"
+    quiet: true
+
+- name: The disk erased, the pool made
+  ansible.builtin.shell: |
+    set -eu
+    disk="$(readlink -f '{{ guest_disk }}')"
+    for p in $(lsblk -nrpo NAME,TYPE "$disk" | awk '$2 == "part" { print $1 }'); do
+      zpool labelclear -f "$p" 2>/dev/null || true
+      wipefs -qa "$p"
+    done
+    wipefs -qa "$disk"
+    udevadm settle
+    zpool create -f -o ashift=12 -O compression=on -O mountpoint=/{{ proxmox_pool }} {{ proxmox_pool }} '{{ guest_disk }}'
+  args: {executable: /bin/sh}
+  when: "'disk' in proxmox_todo"
+
+- name: Proxmox's storage on it
+  ansible.builtin.command:
+    argv: [pvesm, add, zfspool, "{{ proxmox_store }}", --pool, "{{ proxmox_pool }}", --content, "images,rootdir", --sparse, "1"]
+  when: "'store' in proxmox_todo"

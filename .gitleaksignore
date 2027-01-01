@@ -1,3 +1,6 @@
 # gitleaks: findings checked and allowed (talc, anfs-xd0jk, 2026-12-30). cim's test double's TLS
 # key (tests/fake-openbao.py serves it), made for the tests, no real secret.
 fac65fdd64845e34a772632059c6950d5240bc9c:packages/cloud-infrastructure-manager/tests/fixtures/openbao-tls/server-key.pem:private-key:1
+# The SHA-256 of Proxmox's public package-signing key, no secret (the person, 2027-01-01); as printed at
+# https://pve.proxmox.com/wiki/Install_Proxmox_VE_on_Debian_13_Trixie, "Add Proxmox VE Repository".
+packages/cloud-infrastructure-manager/home/.local/lib/anfs/tools/cim/ansible/roles/proxmox/defaults/main.yml:generic-api-key:19

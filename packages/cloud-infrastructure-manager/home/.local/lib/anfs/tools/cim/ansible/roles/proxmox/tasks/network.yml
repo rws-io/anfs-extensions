@@ -1,0 +1,77 @@
+# The bridge, the address on it, the storage card. Nobody is at the node: files/network-guard.sh
+# puts the old network back, and reboots, when cim does not reach it on the new one in time, live
+# and once more after a reboot.
+- name: The guard
+  ansible.builtin.copy:
+    src: network-guard.sh
+    dest: /usr/local/sbin/cim-network-guard
+    mode: "0755"
+
+- name: Its unit
+  ansible.builtin.template:
+    src: cim-network-guard.service.j2
+    dest: /etc/systemd/system/cim-network-guard.service
+    mode: "0644"
+
+# at boot too, before the network is touched: a power cut in the middle is covered
+- name: It runs at boot
+  ansible.builtin.systemd_service: {name: cim-network-guard.service, enabled: true, daemon_reload: true}
+
+- name: Not reached yet
+  ansible.builtin.file: {path: /run/cim-network-ok, state: absent}
+
+- name: The new network, beside the old
+  ansible.builtin.copy:
+    dest: /etc/network/interfaces.cim-new
+    content: "{{ proxmox_is.interfaces }}"
+    mode: "0644"
+
+- name: Reached on it, live and after a reboot
+  block:
+    - name: The change, watched by the guard
+      ansible.builtin.systemd_service: {name: cim-network-guard.service, state: restarted, no_block: true}
+
+    - name: The old connection is over
+      ansible.builtin.meta: reset_connection
+
+    - name: Reached
+      ansible.builtin.wait_for_connection: {delay: 10, connect_timeout: 5, timeout: "{{ proxmox_net_try }}"}
+
+    # its address may still be on the card itself, so reached is not enough: the card is the bridge's
+    - name: On vmbr0
+      ansible.builtin.shell: test -e /sys/class/net/vmbr0/brif/{{ proxmox_is.card }} && ip -br -4 addr show dev vmbr0
+      register: proxmox_br
+      changed_when: false
+      until: (' ' ~ target_ip ~ '/') in proxmox_br.stdout
+      retries: 10
+      delay: 2
+
+    - name: The guard knows it
+      ansible.builtin.file: {path: /run/cim-network-ok, state: touch, mode: "0644"}
+
+    - name: A reboot on it
+      ansible.builtin.reboot:
+        reboot_timeout: "{{ proxmox_reboot_timeout }}"
+        msg: "cim: on vmbr0"
+
+    - name: What it came back on
+      ansible.builtin.shell: test -e /etc/network/interfaces.cim-old && test -e /sys/class/net/vmbr0/brif/{{ proxmox_is.card }} && ip -br -4 addr show dev vmbr0
+      register: proxmox_br
+      changed_when: false
+      failed_when: (' ' ~ target_ip ~ '/') not in proxmox_br.stdout
+  rescue:
+    - name: The node, once its old network is back
+      ansible.builtin.wait_for_connection: {timeout: "{{ proxmox_net_wait + proxmox_reboot_timeout }}"}
+
+    - name: Say so
+      ansible.builtin.fail:
+        msg: >-
+          {{ inventory_hostname }} did not come up on vmbr0: its old network is back, or is within {{ proxmox_net_wait }}
+          seconds, with a reboot. What was tried is in /etc/network/interfaces.cim-refused; journalctl -b -1 -u networking says why
+
+- name: Settled
+  ansible.builtin.file: {path: "{{ item }}", state: absent}
+  loop: [/etc/network/interfaces.cim-old, /etc/network/interfaces.cim-refused]
+
+- name: The guard is not needed any more
+  ansible.builtin.systemd_service: {name: cim-network-guard.service, enabled: false, state: stopped}

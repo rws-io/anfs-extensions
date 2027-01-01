@@ -1,0 +1,28 @@
+# What the node is, against hosts.yml (files/look.py): leaves proxmox_is. Read-only
+- name: Against hosts.yml
+  ansible.builtin.command:
+    argv: [env, LC_ALL=C, python3, "-", "{{ proxmox_want | to_json }}"]
+    stdin: "{{ lookup('ansible.builtin.file', role_path ~ '/files/look.py') }}"
+  register: proxmox_look
+  changed_when: false
+  check_mode: false
+  vars:
+    proxmox_two: "{{ storage_mac | default('', true) != '' and storage_cidr | default('', true) != '' }}"
+    proxmox_want:
+      node: "{{ inventory_hostname }}"
+      address: "{{ target_ip }}/{{ lan_cidr | ansible.utils.ipaddr('prefix') }}"
+      gateway: "{{ lan_gateway }}"
+      mac: "{{ mac_address | lower }}"
+      storage: >-
+        {{ {'mac': storage_mac | lower, 'address': storage_ip ~ '/' ~ (storage_cidr | ansible.utils.ipaddr('prefix')),
+            'mtu': storage_mtu | default(1500) | string} if proxmox_two | bool else none }}
+      disk: "{{ guest_disk | default('', true) }}"
+      install_disk: "{{ install_disk | default('', true) }}"
+      pool: "{{ proxmox_pool }}"
+      store: "{{ proxmox_store }}"
+      disposable: "{{ disposable | default(false) | bool }}"
+
+- name: Note it
+  ansible.builtin.set_fact:
+    proxmox_is: "{{ proxmox_look.stdout | from_json }}"
+    proxmox_todo: "{{ (proxmox_look.stdout | from_json).todo | map('first') | list }}"

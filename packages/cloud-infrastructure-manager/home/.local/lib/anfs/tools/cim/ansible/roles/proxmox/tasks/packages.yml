@@ -1,0 +1,108 @@
+# Debian 13 to Proxmox VE, as Proxmox's own page has it (defaults/main.yml): the kernel and a
+# reboot into it first (some packages ask it for what Debian's lacks), then the rest
+- name: cim's directory
+  ansible.builtin.file: {path: /etc/cim, state: directory, mode: "0755"}
+
+- name: The mark, first (this Proxmox is one cim made)
+  ansible.builtin.copy:
+    dest: /etc/cim/proxmox
+    content: "# cim (roles/proxmox) made this node's Proxmox VE from its Debian: hosts.yml is what it follows\n"
+    mode: "0644"
+
+# Proxmox asks its own name for its address, and 127.0.1.1 is no answer
+- name: Its name is its address
+  ansible.builtin.lineinfile:
+    path: /etc/hosts
+    regexp: '^{{ target_ip | regex_escape }}\s'
+    line: "{{ target_ip }} {{ inventory_hostname }}.{{ site_domain }} {{ inventory_hostname }}"
+
+- name: Not the loopback's
+  ansible.builtin.lineinfile:
+    path: /etc/hosts
+    regexp: '^127\.0\.1\.1\s'
+    state: absent
+
+- name: What is installed
+  ansible.builtin.package_facts: {manager: apt}
+
+- name: Proxmox's key, by its sha256 (its package keeps it from then on)
+  ansible.builtin.get_url:
+    url: "{{ proxmox_key_url }}"
+    dest: "{{ proxmox_key }}"
+    checksum: "sha256:{{ proxmox_key_sha256 }}"
+    mode: "0644"
+  when: "'proxmox-archive-keyring' not in ansible_facts.packages"
+
+- name: Its repository without a subscription
+  ansible.builtin.copy:
+    dest: /etc/apt/sources.list.d/proxmox.sources
+    content: |
+      # cim (roles/proxmox)
+      Types: deb
+      URIs: {{ proxmox_repo }}
+      Suites: {{ proxmox_release }}
+      Components: pve-no-subscription
+      Signed-By: {{ proxmox_key }}
+    mode: "0644"
+
+- name: Refresh package lists
+  ansible.builtin.include_role:
+    name: apt_refresh
+
+- name: What is installed, up to date
+  ansible.builtin.apt: {upgrade: full}
+
+- name: Proxmox's kernel
+  ansible.builtin.apt: {name: proxmox-default-kernel}
+
+- name: The kernel that runs
+  ansible.builtin.command: uname -r
+  register: proxmox_kernel
+  changed_when: false
+
+- name: A reboot into it
+  ansible.builtin.reboot:
+    reboot_timeout: "{{ proxmox_reboot_timeout }}"
+    msg: "cim: into Proxmox's kernel"
+  when: not proxmox_kernel.stdout is search('-pve$')
+
+- name: It runs
+  ansible.builtin.command: uname -r
+  register: proxmox_kernel
+  changed_when: false
+  failed_when: not proxmox_kernel.stdout is search('-pve$')
+
+# postfix asks; mail stays on the node
+- name: Postfix's answers
+  ansible.builtin.debconf: {name: postfix, question: "{{ item.q }}", vtype: "{{ item.t }}", value: "{{ item.v }}"}
+  loop:
+    - {q: postfix/main_mailer_type, t: select, v: Local only}
+    - {q: postfix/mailname, t: string, v: "{{ inventory_hostname }}.{{ site_domain }}"}
+  loop_control: {label: "{{ item.q }}"}
+
+- name: Proxmox VE
+  ansible.builtin.apt:
+    name: [proxmox-ve, postfix, open-iscsi, chrony, ifupdown2, zfsutils-linux]
+
+- name: The repositories that want a subscription
+  ansible.builtin.stat:
+    path: /etc/apt/sources.list.d/{{ item }}.sources
+  loop: [pve-enterprise, ceph]
+  register: proxmox_paid
+
+- name: They are off
+  ansible.builtin.lineinfile:
+    path: "{{ item.stat.path }}"
+    regexp: '^Enabled:'
+    line: "Enabled: no"
+  loop: "{{ proxmox_paid.results | selectattr('stat.exists') | list }}"
+  loop_control: {label: "{{ item.item }}"}
+
+- name: Debian's kernel, and os-prober (it would offer the VMs' disks at boot), removed
+  ansible.builtin.apt:
+    name: [linux-image-amd64, "linux-image-6.12*", os-prober]
+    state: absent
+
+- name: GRUB's menu
+  ansible.builtin.command: update-grub
+  changed_when: true

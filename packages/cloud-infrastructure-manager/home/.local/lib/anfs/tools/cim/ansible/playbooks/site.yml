@@ -3,9 +3,9 @@
 # converges to its declaration in hosts.yml (role, os); running it again changes nothing that is
 # right. The address plays are enroll's too: here they follow a change of target_ip.
 #
-# Plays so far: the declaration check, the backplane, address (PiKVMs, the TrueNAS), the Debian
-# hosts' resolvers, their telemetry agents, their NFS mounts, the public block, its timer, the lab the backplane carries, the checks.
-# To come, in this order: kvm, nas, baseline, proxmox (Debian -> Proxmox), cluster, storage, api
+# Plays so far: the declaration check, the backplane, address (PiKVMs, the TrueNAS), Proxmox over
+# a node's Debian, the Debian hosts' resolvers, their telemetry agents, their NFS mounts, the public block, its timer, the lab the backplane carries, the checks.
+# To come, in this order: kvm, nas, baseline, cluster, storage, api
 # (backplane/docs/cim-hosts.md §4).
 
 # A play cim and a person running this by hand both get: before anything changes, each host's
@@ -75,6 +75,18 @@
   tags: [address]
   roles:
     - address
+
+# A node declared os: proxmox that cim installed as Debian becomes Proxmox VE in place: its kernel and
+# packages, vmbr0, its second disk for the VMs (hosts.yml's guest_disk, storage_mac). Only a node
+# marked disposable, never a cluster's member; a Proxmox made another way is left as it is. Before
+# the resolvers, which are Proxmox's own setting there.
+- name: Proxmox VE
+  hosts: node:&proxmox
+  become: true
+  gather_facts: false
+  tags: [proxmox]
+  roles:
+    - proxmox
 
 # Each Debian host's resolvers: the site's (lan_dns, site_domain), set the way its network expects
 # (Proxmox's setting, systemd-resolved, dhcpcd, the file), before anything that needs a name

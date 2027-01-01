@@ -1,0 +1,27 @@
+# proxmox: a node cim installed as Debian becomes Proxmox VE in place (os: proxmox in hosts.yml).
+# Its interface: these defaults, and the host's own keys in hosts.yml:
+#   mac_address, target_ip   its card on the LAN and its address: vmbr0's, the card's MAC pinned
+#   storage_mac              its card on the storage network, when the site has one (storage_cidr,
+#                            storage_mtu): storage_ip on it, no gateway. Without it: one link
+#   guest_disk               a second disk, /dev/disk/by-id/...: ALL OF IT for the VMs, a ZFS pool,
+#                            Proxmox's storage guest_datastore (group_vars/all.yml; local-zfs)
+#   disposable: true         nothing is changed without it, nor on a node that is in a cluster
+
+# The VMs' pool: the same on every node, as replication needs
+proxmox_pool: guests
+proxmox_store: "{{ guest_datastore | default('', true) | default('local-zfs', true) }}"
+
+# Proxmox's repository without a subscription, and its key, by sha256 (pve.proxmox.com/wiki/
+# Install_Proxmox_VE_on_Debian_13_Trixie). Once installed, the key is the package proxmox-archive-keyring's
+proxmox_release: trixie
+proxmox_repo: http://download.proxmox.com/debian/pve
+proxmox_key_url: "https://enterprise.proxmox.com/debian/proxmox-archive-keyring-{{ proxmox_release }}.gpg"
+proxmox_key_sha256: 136673be77aba35dcce385b28737689ad64fd785a797e57897589aed08db6e45
+proxmox_key: /usr/share/keyrings/proxmox-archive-keyring.gpg
+
+# How long the node waits for cim to reach it on its new network before it takes the old one back
+# (it reboots for that), and how long cim tries: less, so that a node cim reached is never undone
+proxmox_net_wait: 300
+proxmox_net_try: 150
+# A boot, its firmware's part included
+proxmox_reboot_timeout: 900

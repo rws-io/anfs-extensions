@@ -1,0 +1,9 @@
+# cim (roles/proxmox): the new network taken back when nobody reaches the node on it
+[Unit]
+Description=cim: the old network back, when nobody reaches this node on the new one
+
+[Service]
+ExecStart=/usr/local/sbin/cim-network-guard {{ proxmox_net_wait }}
+
+[Install]
+WantedBy=multi-user.target

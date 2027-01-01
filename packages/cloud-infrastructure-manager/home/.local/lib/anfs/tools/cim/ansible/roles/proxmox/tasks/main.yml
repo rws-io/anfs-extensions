@@ -1,0 +1,68 @@
+# proxmox: a node declared os: proxmox that cim installed as Debian 13 becomes Proxmox VE in place,
+# with vmbr0 over its card, its storage card when it has one, and its second disk for the VMs.
+# files/look.py says what there is to do, and why it may not be done; each step looks again, so an
+# apply that stopped half way goes on where it was. Nothing to do: nothing is touched.
+#   packages.yml  Proxmox's kernel, a reboot, its packages, Debian's kernel removed
+#   network.yml   the bridge; the node takes its old network back when cim does not reach it; a reboot
+#   guests.yml    the VMs' disk, ERASED: a ZFS pool, Proxmox's storage
+# Refused: a node without disposable: true, or in a cluster. Left alone: a Proxmox cim did not make.
+- name: What there is to do
+  ansible.builtin.include_tasks: look.yml
+
+- name: Say it
+  ansible.builtin.debug:
+    msg: >-
+      {{ [inventory_hostname ~ ': ' ~ ('its Proxmox is not one cim made: left as it is' if not proxmox_is.managed
+          else ('to do' if proxmox_todo else 'as hosts.yml says'))]
+         + proxmox_is.todo | map('last') | list + proxmox_is.notes }}
+
+- name: It may be changed
+  ansible.builtin.assert:
+    that: proxmox_is.problems | length == 0
+    fail_msg: "{{ inventory_hostname }} is not changed: {{ proxmox_is.problems | join('; ') }}"
+    quiet: true
+
+# a check run says each step by its task's name (cim host plan's line); what exactly is said above
+- name: Debian becomes Proxmox VE, with reboots (would)
+  ansible.builtin.debug: {msg: "{{ proxmox_is.todo | selectattr('0', 'equalto', 'packages') | map('last') | first }}"}
+  changed_when: true
+  when: ansible_check_mode and 'packages' in proxmox_todo
+
+- name: Its address on vmbr0, back by itself if cim does not reach it (would)
+  ansible.builtin.debug: {msg: "{{ proxmox_is.todo | selectattr('0', 'equalto', 'network') | map('last') | first }}"}
+  changed_when: true
+  when: ansible_check_mode and 'network' in proxmox_todo
+
+- name: Its guest_disk ERASED for the VMs (would)
+  ansible.builtin.debug: {msg: "{{ proxmox_is.todo | selectattr('0', 'equalto', 'disk') | map('last') | first }}"}
+  changed_when: true
+  when: ansible_check_mode and 'disk' in proxmox_todo
+
+- name: The VMs' storage in Proxmox (would)
+  ansible.builtin.debug: {msg: "{{ proxmox_is.todo | selectattr('0', 'equalto', 'store') | map('last') | first }}"}
+  changed_when: true
+  when: ansible_check_mode and 'store' in proxmox_todo
+
+- name: The packages
+  ansible.builtin.include_tasks: packages.yml
+  when: not ansible_check_mode and 'packages' in proxmox_todo
+
+- name: The network
+  ansible.builtin.include_tasks: network.yml
+  when: not ansible_check_mode and 'network' in proxmox_todo
+
+- name: The VMs' disk and storage
+  ansible.builtin.include_tasks: guests.yml
+  when: not ansible_check_mode and ('disk' in proxmox_todo or 'store' in proxmox_todo)
+
+- name: It is as hosts.yml says
+  when: not ansible_check_mode and proxmox_todo | length > 0
+  block:
+    - name: Looked at again
+      ansible.builtin.include_tasks: look.yml
+
+    - name: Nothing is left to do
+      ansible.builtin.assert:
+        that: proxmox_todo | length == 0
+        fail_msg: "{{ inventory_hostname }}: still to do: {{ proxmox_is.todo | map('last') | join('; ') }}"
+        quiet: true
