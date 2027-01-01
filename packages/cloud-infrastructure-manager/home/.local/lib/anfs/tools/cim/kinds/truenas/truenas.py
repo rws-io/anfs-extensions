@@ -614,6 +614,24 @@ class Run:
 
         self.todo("+", f"pool {d['pool']}: {layout.lower()} of {', '.join(d['disks'])} (what is on them is lost)", make)
 
+    def sysdataset(self):
+        """TrueNAS's system dataset (statistics, copies of its settings, Samba's and NFS's state) on the
+        pool: not on the disk it boots from, which may be an eMMC. Making the pool may have moved it."""
+        pool = self.d["pool"]
+
+        def where():
+            return (self.rpc.call("systemdataset.config") or {}).get("pool") or ""
+
+        def move():
+            if where() != pool:
+                self.rpc.job("systemdataset.update", {"pool": pool})
+            if where() != pool:
+                raise Fail(f"the system dataset is on {where() or 'no pool'} after its move to {pool}")
+
+        now = where()
+        if now != pool:
+            self.todo("~", f"system dataset: on {pool} (was {now or 'no pool'}); services that use it restart", move)
+
     # 4. the datasets and the shares (a share's writer first: its group and user, mapall)
     def writer(self, m):
         """The group and the user a mapall share writes as: made when missing; one of that name
@@ -764,6 +782,7 @@ class Run:
         version = self.rpc.call("system.version")
         self.interfaces()
         self.pool()
+        self.sysdataset()
         self.shares()
         self.nfs()
         self.reporting()

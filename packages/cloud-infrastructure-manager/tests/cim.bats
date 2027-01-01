@@ -4423,13 +4423,14 @@ truenas_run() {
   truenas_run plan
   [ "$status" -eq 0 ] || { echo "$output $stderr"; kill "$FAKE_PID"; false; }
   [ "$(yq -p=json '.changed' <<< "$output")" -eq 0 ]
-  [ "$(yq -p=json -r '.lines[] | .[0] + " " + .[1]' <<< "$output" | cut -c1-40 | paste -sd'|')" = "+ api key cim-lab-nas for truenas_admin,|~ port enp0s4 (52:54:00:00:00:02): 10.41|+ pool tank: mirror of tank1, tank2 (wha|+ dataset tank/backups|+ nfs share /mnt/tank/backups for 10.41.|+ dataset tank/iso|+ nfs share /mnt/tank/iso for 10.41.0.0/|~ nfs service: bound to 10.41.0.20 (was |~ nfs service: started at boot|~ nfs service: running" ]
+  [ "$(yq -p=json -r '.lines[] | .[0] + " " + .[1]' <<< "$output" | cut -c1-40 | paste -sd'|')" = "+ api key cim-lab-nas for truenas_admin,|~ port enp0s4 (52:54:00:00:00:02): 10.41|+ pool tank: mirror of tank1, tank2 (wha|~ system dataset: on tank (was boot-pool|+ dataset tank/backups|+ nfs share /mnt/tank/backups for 10.41.|+ dataset tank/iso|+ nfs share /mnt/tank/iso for 10.41.0.0/|~ nfs service: bound to 10.41.0.20 (was |~ nfs service: started at boot|~ nfs service: running" ]
   [ ! -e "$SECRETS/api-key" ]
   ! grep -q 'pool.create\|sharing.nfs.create\|api_key.create' "$FAKE/calls"
   # apply: every step; the key and the certificate's pin kept 0600 in a 0700 directory
   truenas_run apply
   [ "$status" -eq 0 ] || { echo "$output $stderr"; kill "$FAKE_PID"; false; }
-  [ "$(yq -p=json '.changed' <<< "$output")" -eq 10 ]
+  [ "$(yq -p=json '.changed' <<< "$output")" -eq 11 ]
+  [ "$(yq -p=json -r '.sysdataset' "$FAKE/state.json")" = tank ]
   [ "$(stat -c %a "$SECRETS")" = 700 ] && [ "$(stat -c %a "$SECRETS/api-key")" = 600 ] && [ "$(stat -c %a "$SECRETS/cert-sha256")" = 600 ]
   [ "$(yq -p=json -o=json -I0 '.shares | map({"path": .path, "networks": .networks, "maproot_user": .maproot_user})' "$FAKE/state.json")" = '[{"path":"/mnt/tank/backups","networks":["10.41.0.0/24"],"maproot_user":"root"},{"path":"/mnt/tank/iso","networks":["10.41.0.0/24"],"maproot_user":"root"}]' ]
   [ "$(yq -p=json -o=json -I0 '[.pools[0].topology.data[0].children[].disk, .nfs.bindip[0], .service.enable, .service.state, (.interfaces[1].aliases[0].address)]' "$FAKE/state.json")" = '["vdb","vdc","10.41.0.20",true,"RUNNING","10.41.0.20"]' ]
@@ -4473,6 +4474,23 @@ nas_net_lines() {
   truenas_run verify
   kill "$FAKE_PID"
   [ "$status" -eq 0 ] || { echo "$output $stderr"; false; }
+}
+
+@test "the truenas kind: the system dataset moves to the pool, off the boot disk; there already, nothing to do" {
+  fake_nas
+  truenas_run apply
+  [ "$status" -eq 0 ] || { echo "$output $stderr"; kill "$FAKE_PID"; false; }
+  yq -i -p=json -o=json '.sysdataset = "boot-pool"' "$FAKE/state.json"
+  truenas_run plan
+  [ "$(yq -p=json -r '.lines[] | .[0] + " " + .[1]' <<< "$output")" = "~ system dataset: on tank (was boot-pool); services that use it restart" ] || { echo "$output $stderr"; kill "$FAKE_PID"; false; }
+  ! grep -q '^systemdataset.update' <(tail -n 15 "$FAKE/calls")
+  truenas_run verify
+  [[ "$output" == *"system dataset: on tank"* ]] || { echo "$output $stderr"; kill "$FAKE_PID"; false; }
+  truenas_run apply
+  [ "$status" -eq 0 ] && [ "$(yq -p=json '.changed' <<< "$output")" -eq 1 ] && [ "$(yq -p=json -r '.sysdataset' "$FAKE/state.json")" = tank ] || { echo "$output $stderr"; kill "$FAKE_PID"; false; }
+  truenas_run plan
+  kill "$FAKE_PID"
+  [ "$(yq -p=json '.lines | length' <<< "$output")" -eq 0 ]
 }
 
 @test "the truenas kind's interfaces (anfs-pj692): by MAC; the lab's (mgmt DHCP at its address, storage static) no change; mgmt static, storage static alias, route and DNS; commit, checkin; idempotent" {
@@ -4581,7 +4599,7 @@ nas_net_lines() {
   yq -i -p=json -o=json '.shares = {"backups": {"content": ["backup"]}, "snapshots": {"storage": false, "networks": ["10.41.0.1/32"], "mapall": {"uid": 1000, "gid": 1000, "name": "node2-snap"}}}' "$ENTRY/entry.json"
   truenas_run plan
   [ "$status" -eq 0 ] || { echo "$output $stderr"; kill "$FAKE_PID"; false; }
-  [ "$(yq -p=json -r '.lines[] | .[0] + " " + .[1]' <<< "$output" | grep -v 'api key\|port enp0s4\|pool tank\|backups\|nfs service' | paste -sd'|')" = "+ group node2-snap (gid 1000)|+ user node2-snap (uid 1000, group node2-snap; no password, nologin)|+ dataset tank/snapshots|~ dataset tank/snapshots: owner 1000:1000, mode 750|+ nfs share /mnt/tank/snapshots for 10.41.0.1/32, every user mapped to node2-snap" ]
+  [ "$(yq -p=json -r '.lines[] | .[0] + " " + .[1]' <<< "$output" | grep -v 'api key\|port enp0s4\|pool tank\|system dataset\|backups\|nfs service' | paste -sd'|')" = "+ group node2-snap (gid 1000)|+ user node2-snap (uid 1000, group node2-snap; no password, nologin)|+ dataset tank/snapshots|~ dataset tank/snapshots: owner 1000:1000, mode 750|+ nfs share /mnt/tank/snapshots for 10.41.0.1/32, every user mapped to node2-snap" ]
   ! grep -q 'group.create\|user.create\|filesystem.setperm' "$FAKE/calls"
   truenas_run apply
   [ "$status" -eq 0 ] || { echo "$output $stderr"; kill "$FAKE_PID"; false; }

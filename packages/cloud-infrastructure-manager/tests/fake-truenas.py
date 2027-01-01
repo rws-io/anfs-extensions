@@ -28,7 +28,7 @@ DEFAULT = {
     ],
     "pending": False,
     "disks": [{"name": "vda", "serial": ""}, {"name": "vdb", "serial": "tank1"}, {"name": "vdc", "serial": "tank2"}],
-    "boot": ["vda"], "pools": [], "datasets": [], "shares": [], "next_share": 1,
+    "boot": ["vda"], "sysdataset": "boot-pool", "pools": [], "datasets": [], "shares": [], "next_share": 1,
     "nfs": {"bindip": []}, "service": {"id": 7, "service": "nfs", "enable": False, "state": "STOPPED"},
     "jobs": {}, "next_job": 1,
     "exporters": [], "next_exporter": 1,
@@ -142,6 +142,13 @@ def call(session, method, params):
         s["pools"].append(pool)
         s["datasets"].append({"id": p[0]["name"]})
         r = job(s, pool)
+    elif method == "systemdataset.config":
+        r = {"id": 1, "pool": s["sysdataset"], "basename": s["sysdataset"] + "/.system"}
+    elif method == "systemdataset.update":
+        if not any(x["name"] == p[0]["pool"] for x in s["pools"]):
+            raise Err("[EINVAL] sysdataset_update.pool: The system dataset cannot be placed on this pool.")
+        s["sysdataset"] = p[0]["pool"]
+        r = job(s, {"id": 1, "pool": s["sysdataset"]})
     elif method == "core.get_jobs":
         r = [s["jobs"][str(f[2])] for f in p[0] or [] if str(f[2]) in s["jobs"]]
     elif method == "pool.dataset.query":
