@@ -1,0 +1,151 @@
+# tenant-dns: a site's use of a DNS server for its tenants' domains (a pcm-powerdns entry, of this site or of another)
+#
+# A kind that is a playbook (cim's play.sh), run by cim service plan (--check), apply and verify (cim_verify=true), on the
+# machine cim runs on. What it publishes is the offer's dns (cim cluster offer), which ctm goes by. The entry, in services.yml:
+#
+#   tenant-dns:
+#     kind: tenant-dns
+#     server: 192.0.2.14           # where names are answered
+#     port: 53                     # the default
+#     api: https://192.0.2.14:8443 # the default: the server's, port 8443
+#     nameservers: [ns.sin.rws.example.com]
+#     parents: [rws.example.com]   # what tenants' domains are under
+#     reserved: [sin.rws.example.com]   # never a tenant's, nor what is in it, nor what it is in
+#     certificate: |               # the server's (its entry's outputs: cim service show <entry> --json); no secret
+#       -----BEGIN CERTIFICATE-----
+#
+# In the entry's secrets ($SITE_STATE/secrets/services/<entry>, 0700): token, this site's alone, made here (0600) and never sent: the
+# server is told its sha256 (digest, in the outputs and in the plan's notes), one line of its entry's clients.
+# verify: the server takes the token, by TLS with that certificate, and answers a question.
+
+- name: The tenants' DNS
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    tdn_entry: "{{ lookup('ansible.builtin.file', entry_dir ~ '/entry.json') | from_json }}"
+    tdn_mode: "{{ 'verify' if (cim_verify | default(false) | bool) else ('plan' if ansible_check_mode else 'apply') }}"
+    tdn_name: '^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$'
+    tdn_server: "{{ tdn_entry.server | default('', true) | string }}"
+    tdn_port: "{{ tdn_entry.port | default(53, true) | int }}"
+    tdn_api: "{{ tdn_entry.api | default('https://' ~ tdn_server ~ ':8443', true) | string }}"
+    tdn_pem: "{{ tdn_entry.certificate | default('', true) | string }}"
+    tdn_state: "{{ entry_state | default(entry_dir, true) }}"
+  tasks:
+    - name: Each is what it has to be
+      ansible.builtin.assert:
+        that:
+          - tdn_entry.keys() | difference(['name', 'kind', 'server', 'port', 'api', 'nameservers', 'parents', 'reserved', 'certificate', 'catalog']) | length == 0
+          - tdn_server is match('^([0-9]{1,3}\.){3}[0-9]{1,3}$')
+          - tdn_api is match('^https://[A-Za-z0-9.-]+(:[0-9]+)?$')
+          - tdn_entry.parents | default([], true) | length > 0
+          - tdn_entry.parents is not string and tdn_entry.reserved | default([], true) is not string and tdn_entry.nameservers | default([], true) is not string
+          - (tdn_entry.parents + (tdn_entry.reserved | default([], true)) + (tdn_entry.nameservers | default([], true))) | reject('match', tdn_name) | list | length == 0
+          - tdn_pem == '' or ('-----BEGIN CERTIFICATE-----' in tdn_pem and 'PRIVATE KEY' not in tdn_pem)
+        fail_msg: >-
+          {{ tdn_entry.name }}: server: an IPv4 address; api: https://<address>:<port>; parents: a list of at least one domain;
+          reserved and nameservers: lists of domain names; certificate: the server's own, and no key
+        quiet: true
+
+    - name: The token there is
+      ansible.builtin.stat:
+        path: "{{ secrets_dir }}/token"
+        get_checksum: false
+      register: tdn_token
+
+    - name: This site's token
+      ansible.builtin.shell: |
+        set -eu
+        umask 077
+        od -An -N32 -tx1 /dev/urandom | tr -d ' \n' > "$D/token.new"
+        mv "$D/token.new" "$D/token"
+      environment: {D: "{{ secrets_dir }}"}
+      no_log: true
+      when: tdn_mode == 'apply' and (not tdn_token.stat.exists or tdn_token.stat.size == 0)
+
+    - name: Its digest
+      ansible.builtin.shell: tr -d '\n' < "$D/token" | sha256sum | cut -c1-64
+      environment: {D: "{{ secrets_dir }}"}
+      register: tdn_digest
+      changed_when: false
+      check_mode: false
+      when: tdn_token.stat.exists or tdn_mode == 'apply'
+
+    - name: The server's certificate
+      ansible.builtin.copy:
+        dest: "{{ tdn_state }}/server.pem"
+        content: "{{ tdn_pem }}"
+        mode: "0644"
+      register: tdn_pem_set
+      check_mode: "{{ tdn_mode != 'apply' }}"
+
+    - name: Whether the server takes the token
+      ansible.builtin.command:
+        argv: [python3, -IB, "{{ playbook_dir }}/taken.py", "{{ tdn_api }}", "{{ secrets_dir }}/token", "{{ tdn_state }}/server.pem"]
+      register: tdn_taken
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: tdn_mode != 'plan'
+
+    - name: A question is answered
+      ansible.builtin.command:
+        argv: [python3, -IB, "{{ playbook_dir }}/../pcm-powerdns/asked.py", "{{ tdn_server }}", "{{ tdn_port }}"]
+      register: tdn_asked
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: tdn_mode == 'verify'
+
+    - name: What it found
+      ansible.builtin.set_fact:
+        tdn_lines: >-
+          {%- set l = [] -%}
+          {%- if not tdn_token.stat.exists or tdn_token.stat.size == 0 -%}
+          {%- set _ = l.append(['+', "a token of this site's own, kept here (0600)"]) -%}
+          {%- endif -%}
+          {%- if tdn_pem_set is changed and tdn_pem -%}
+          {%- set _ = l.append(['~', "the server's certificate"]) -%}
+          {%- endif -%}
+          {{- l -}}
+        tdn_told: >-
+          {{ '' if tdn_digest.stdout is not defined else "the server has to know this site: one line of its pcm-powerdns entry's clients: <the tenants' environment here>: "
+             ~ tdn_digest.stdout }}
+
+    - name: The server takes this site's token
+      ansible.builtin.assert:
+        that:
+          - tdn_lines | length == 0
+          - tdn_taken.rc == 0
+          - tdn_asked.rc == 0
+        fail_msg: "{{ ((tdn_lines | map(attribute=1) | list) + [tdn_taken.stderr | default('') | trim, tdn_asked.stderr | default('') | trim]) | select | join('; ') }}{{ '; ' ~ tdn_told if tdn_taken.rc != 0 else '' }}"
+        success_msg: "{{ tdn_taken.stdout | trim }}; names are answered at {{ tdn_server }} port {{ tdn_port }}"
+      when: tdn_mode == 'verify'
+
+    - name: The plan (plan.json)
+      ansible.builtin.copy:
+        dest: "{{ entry_dir }}/plan.json"
+        content: >-
+          {{ {'lines': tdn_lines, 'notes': ([tdn_told] if tdn_told else [])
+              + (["no certificate: the server's, from its entry (cim service show <it> --json)"] if not tdn_pem else [])} | to_nice_json }}
+        mode: "0644"
+      check_mode: false
+      changed_when: false
+      when: tdn_mode == 'plan'
+
+    - name: What it publishes (outputs.json)
+      ansible.builtin.copy:
+        dest: "{{ entry_dir }}/outputs.json"
+        content: >-
+          {{ {'dns': {'api': tdn_api, 'token_file': secrets_dir ~ '/token', 'certificate': tdn_state ~ '/server.pem', 'server': tdn_server, 'port': tdn_port,
+                      'nameservers': tdn_entry.nameservers | default([], true), 'catalog': tdn_entry.catalog | default('', true),
+                      'parents': tdn_entry.parents, 'reserved': tdn_entry.reserved | default([], true)},
+              'digest': tdn_digest.stdout} | to_nice_json }}
+        mode: "0644"
+      changed_when: false
+      when: tdn_mode == 'apply'
+
+    - name: What is next
+      ansible.builtin.debug:
+        msg: "{{ tdn_told }}"
+      when: tdn_mode == 'apply' and tdn_taken.rc != 0

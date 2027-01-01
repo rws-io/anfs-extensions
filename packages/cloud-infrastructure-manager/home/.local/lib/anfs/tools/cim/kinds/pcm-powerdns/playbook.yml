@@ -1,0 +1,474 @@
+# pcm-powerdns: pcm's PowerDNS on a host of the site, the DNS server of the tenants' own domains, for one site or several
+#
+# A kind that is a playbook (cim's play.sh), run by cim service plan (--check), apply and verify (cim_verify=true) with
+# entry_dir (entry.json, site.json). The entry, in services.yml:
+#
+#   tenant-names:
+#     kind: pcm-powerdns
+#     host: bp1                    # a host in hosts.yml that runs pcm
+#     listen: 192.0.2.14           # required: an address of the host's that nothing else serves DNS on (further_ips)
+#     port: 53                     # the default
+#     api_port: 8443               # the default
+#     nameserver: ns.sin.rws.example.com   # the name this server goes by in the zones
+#     clients: {sin: <sha256>, roc: <sha256>}   # who may change zones: each site's tenant-dns entry says its digest
+#     copies: /mnt/nas/snapshots/dns       # on the host's NFS mount of a NAS; none: the host's own disk, and a warning
+#
+# On the host, as the account cim reaches it as, with that account's pcm and its source rws/extensions (powerdns 0.1.0 or later):
+#   1. lingering on, podman-restart.service enabled, and a port below 1024 allowed (roles/unprivileged_ports)
+#   2. listen is one of the host's addresses, and nobody else's port there
+#   3. the copies' directory, made on the NFS mount (0700) when it is missing
+#   4. the certificate: the container's data, certificate/certificate.pem (0600), its own for ten years, for listen; made
+#      when there is none, or it is for another address, or has less than 90 days. Its public half is published (outputs.json)
+#   5. ~/.config/anfs/tools/pcm/containers/powerdns/local.env (0600); a line of the person's is kept
+#   6. pcm up powerdns, when one of these changed or a service is not running
+#   7. the API answers by TLS with that certificate, and a question by UDP is answered
+# verify: the same looked at, and the newest copy whole, looked at within the last day, and on the NFS mount when copies:
+# says one. Without copies: they are on the host's own disk, a warning and no failure.
+# The clients' tokens are never here: their digests are, which are no secret.
+
+- name: The entry
+  hosts: localhost
+  gather_facts: false
+  vars:
+    pdn_entry: "{{ lookup('ansible.builtin.file', entry_dir ~ '/entry.json') | from_json }}"
+    pdn_mode: "{{ 'verify' if (cim_verify | default(false) | bool) else ('plan' if ansible_check_mode else 'apply') }}"
+  tasks:
+    - name: Its keys are the kind's, its host one of the site's Debian ones
+      ansible.builtin.assert:
+        that:
+          - pdn_entry.keys() | difference(['name', 'kind', 'host', 'listen', 'port', 'api_port', 'nameserver', 'clients', 'copies']) | length == 0
+          - pdn_entry.host | default('', true) | length > 0
+          - pdn_entry.host in groups['all']
+          - hostvars[pdn_entry.host].os | default('') in ['debian', 'raspios']
+        fail_msg: >-
+          {{ pdn_entry.name }}: host: {{ pdn_entry.host | default('(none)', true) }} must be a host in hosts.yml with os debian or raspios; keys: host,
+          listen, port, api_port, nameserver, clients, copies
+        quiet: true
+
+    - name: Note it
+      ansible.builtin.set_fact:
+        pdn: >-
+          {{ {'entry': pdn_entry, 'mode': pdn_mode, 'listen': pdn_entry.listen | default('', true) | string,
+              'port': pdn_entry.port | default(53, true) | int, 'api_port': pdn_entry.api_port | default(8443, true) | int,
+              'nameserver': pdn_entry.nameserver | default('', true) | string, 'clients': pdn_entry.clients | default({}, true),
+              'copies': pdn_entry.copies | default('', true) | string} }}
+
+    - name: Each is what it has to be
+      ansible.builtin.assert:
+        that:
+          - pdn.listen is match('^([0-9]{1,3}\.){3}[0-9]{1,3}$') and pdn.listen != '0.0.0.0'
+          - pdn.port > 0 and pdn.port < 65536 and pdn.api_port > 0 and pdn.api_port < 65536 and pdn.port != pdn.api_port
+          - pdn.nameserver is match('^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$')
+          - pdn.clients is mapping
+          - pdn.clients.keys() | reject('match', '^[a-z0-9][a-z0-9-]*$') | list | length == 0
+          - pdn.clients.values() | map('string') | reject('match', '^[0-9a-f]{64}$') | list | length == 0
+          - pdn.copies == '' or (pdn.copies is match('^/[^,\s]*$') and '..' not in pdn.copies)
+        fail_msg: >-
+          {{ pdn_entry.name }}: listen: {{ pdn.listen or '(none)' }} must be an address of the host's (never 0.0.0.0); port and api_port
+          1-65535, not the same; nameserver: a domain name; clients: {<environment>: <the sha256 of its token, which its
+          tenant-dns entry says>}; copies: an absolute path
+        quiet: true
+
+    - name: The host
+      ansible.builtin.add_host:
+        name: "{{ pdn_entry.host }}"
+        groups: cim_powerdns_host
+      changed_when: false
+
+- name: pcm's PowerDNS on the host
+  hosts: cim_powerdns_host
+  gather_facts: false
+  vars:
+    pdn: "{{ hostvars['localhost'].pdn }}"
+    pdn_home: "{{ ansible_facts.env.HOME }}"
+    pdn_config: "{{ ansible_facts.env.XDG_CONFIG_HOME | default(pdn_home ~ '/.config', true) }}/anfs/tools/pcm/containers/powerdns"
+    pdn_data: "{{ (pdn_show.stdout | from_json).data }}"
+    pdn_pem: "{{ pdn_data }}/certificate/certificate.pem"
+    pdn_services: [server, proxy, copies]
+    pdn_look: "{{ pdn.mode != 'apply' }}"
+    pdn_env:
+      - {key: POWERDNS_ADDRESS, value: "{{ pdn.listen }}"}
+      - {key: POWERDNS_PORT, value: "{{ pdn.port }}"}
+      - {key: POWERDNS_API_PORT, value: "{{ pdn.api_port }}"}
+      - {key: POWERDNS_NAMESERVER, value: "{{ pdn.nameserver }}"}
+      - {key: POWERDNS_CLIENTS, value: "{{ pdn.clients | dictsort | map('join', '=') | join(',') }}"}
+      - {key: POWERDNS_COPIES_DIR, value: "{{ pdn.copies or (pdn_data ~ '/copies') }}"}
+  tasks:
+    - name: Its account and paths
+      ansible.builtin.setup:
+        gather_subset: [min]
+
+    - name: Its anfs commands
+      ansible.builtin.include_role: {name: anfs_commands}
+
+    - name: The powerdns resource (pcm path rws/powerdns, as its source is reached by its full name)
+      ansible.builtin.command:
+        argv: ["{{ anfs_pcm }}", path, rws/powerdns]
+      environment: {PATH: "{{ anfs_path }}"}
+      register: pdn_def
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: pcm has powerdns (rws/powerdns)
+      ansible.builtin.assert:
+        that: pdn_def.rc == 0
+        fail_msg: >-
+          {{ inventory_hostname }}: {{ ansible_facts.user_id }} has no pcm, or pcm's powerdns is not defined (rws/powerdns, in the source
+          rws/extensions: anfs source pull rws/extensions)
+        quiet: true
+
+    - name: Where pcm keeps its data (pcm show)
+      ansible.builtin.command:
+        argv: ["{{ anfs_pcm }}", show, rws/powerdns, --json]
+      environment: {PATH: "{{ anfs_path }}"}
+      register: pdn_show
+      changed_when: false
+      check_mode: false
+
+    - name: The resource against the one last brought up
+      ansible.builtin.include_role:
+        name: pcm_resource
+      vars:
+        pcm_resource_name: powerdns
+        pcm_resource_dir: "{{ pdn_def.stdout | trim }}"
+
+    - name: The host's addresses
+      ansible.builtin.command:
+        argv: [ip, -4, -o, addr, show]
+      environment: {PATH: "{{ anfs_path }}:/usr/sbin:/sbin"}
+      register: pdn_addresses
+      changed_when: false
+      check_mode: false
+
+    - name: What listens there
+      ansible.builtin.command:
+        argv: [ss, -Hlntu]
+      environment: {PATH: "{{ anfs_path }}:/usr/sbin:/sbin"}
+      register: pdn_listens
+      changed_when: false
+      check_mode: false
+
+    # ps takes a pattern of its short name, not the full one
+    - name: What runs
+      ansible.builtin.command:
+        argv: ["{{ anfs_pcm }}", ps, powerdns, --json]
+      environment: {PATH: "{{ anfs_path }}"}
+      register: pdn_ps
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Note it
+      ansible.builtin.set_fact:
+        pdn_has_address: "{{ (' ' ~ pdn.listen ~ '/') in pdn_addresses.stdout }}"
+        pdn_running: "{{ (pdn_ps.stdout | default('[]', true) | from_json) | selectattr('name', 'equalto', 'powerdns') | selectattr('from', 'equalto', 'source/rws') | map(attribute='service') | list if pdn_ps.rc == 0 else [] }}"
+        pdn_others: >-
+          {{ pdn_listens.stdout_lines | map('split') | map(attribute=4) | unique
+             | select('in', [pdn.listen ~ ':' ~ pdn.port, '0.0.0.0:' ~ pdn.port, '*:' ~ pdn.port,
+                             pdn.listen ~ ':' ~ pdn.api_port, '0.0.0.0:' ~ pdn.api_port, '*:' ~ pdn.api_port]) | list }}
+
+    - name: The address is the host's, and nobody else answers there
+      ansible.builtin.assert:
+        that:
+          - pdn_has_address
+          - pdn_running | length > 0 or pdn_others | length == 0
+        fail_msg: >-
+          {{ inventory_hostname }}: {{ 'listen: ' ~ pdn.listen ~ ' is not one of its addresses: declare it (hosts.yml: further_ips: [' ~ pdn.listen
+          ~ ']) and cim host apply ' ~ inventory_hostname if not pdn_has_address else pdn_others | join(', ') ~ ' is taken by something
+          else: give PowerDNS an address of its own' }}
+        quiet: true
+
+    - name: Lingering for {{ ansible_facts.user_id }}
+      ansible.builtin.stat:
+        path: "{{ pdn_linger_dir | default('/var/lib/systemd/linger') }}/{{ ansible_facts.user_id }}"
+        get_checksum: false
+      register: pdn_linger
+
+    - name: Its containers outlive its sessions (loginctl enable-linger)
+      ansible.builtin.command:
+        argv: [loginctl, enable-linger, "{{ ansible_facts.user_id }}"]
+      become: true
+      when: not pdn_linger.stat.exists and pdn.mode == 'apply'
+
+    - name: podman-restart.service, the account's (starts its `restart always` containers at boot)
+      ansible.builtin.command:
+        argv: [systemctl, --user, is-enabled, podman-restart.service]
+      environment: {PATH: "{{ anfs_path }}", XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts.user_uid }}"}
+      register: pdn_restart
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Enable it
+      ansible.builtin.command:
+        argv: [systemctl, --user, enable, podman-restart.service]
+      environment: {PATH: "{{ anfs_path }}", XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts.user_uid }}"}
+      when: pdn_restart.stdout | trim != 'enabled' and pdn.mode == 'apply'
+
+    - name: Ports below 1024
+      ansible.builtin.include_role:
+        name: unprivileged_ports
+      vars:
+        unprivileged_ports_start: "{{ [pdn.port, pdn.api_port, 1024] | min }}"
+        unprivileged_ports_apply: "{{ pdn.mode == 'apply' }}"
+
+    - name: The copies' directory, looked into (an automount mounts it)
+      ansible.builtin.command:
+        argv: [timeout, "20", ls, -d, "{{ pdn.copies }}/."]
+      register: pdn_copies_looked
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: pdn.copies != ''
+
+    - name: What it, or its parent, is on
+      ansible.builtin.command:
+        argv: [findmnt, -n, -o, FSTYPE, --target, "{{ pdn.copies if pdn_copies_looked.rc == 0 else pdn.copies | dirname }}"]
+      environment: {PATH: "{{ anfs_path }}"}
+      register: pdn_copies_fs
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: pdn.copies != ''
+
+    - name: Note it
+      ansible.builtin.set_fact:
+        pdn_nfs: "{{ pdn.copies != '' and (pdn_copies_fs.stdout_lines | default([]))[-1:] | join('') | trim in ['nfs', 'nfs4'] }}"
+        pdn_copies_make: "{{ pdn.copies != '' and pdn_copies_looked.rc | default(0) != 0 }}"
+
+    - name: The copies go to an NFS mount
+      ansible.builtin.assert:
+        that: pdn.copies == '' or pdn_nfs or not pdn_copies_make
+        fail_msg: >-
+          {{ inventory_hostname }}: copies: {{ pdn.copies }} is not there, nor on an NFS mount it can be made on: declare the host's mount of the
+          NAS's share (hosts.yml's nfs_mounts) and cim host apply {{ inventory_hostname }}
+        quiet: true
+
+    - name: The copies' directory, on the NAS's share
+      ansible.builtin.file:
+        path: "{{ pdn.copies }}"
+        state: directory
+        mode: "0700"
+      when: pdn_copies_make and pdn.mode == 'apply'
+
+    - name: The certificate there is
+      ansible.builtin.shell: |
+        [ -s "$PEM" ] || { echo none; exit 0; }
+        openssl x509 -in "$PEM" -noout -checkip "$LISTEN" | grep -q 'does match' || { echo another; exit 0; }
+        openssl x509 -in "$PEM" -noout -checkend 7776000 >/dev/null || { echo ending; exit 0; }
+        echo ok
+      environment: {PATH: "{{ anfs_path }}", PEM: "{{ pdn_pem }}", LISTEN: "{{ pdn.listen }}"}
+      register: pdn_cert
+      changed_when: false
+      check_mode: false
+
+    - name: A certificate of its own
+      ansible.builtin.shell: |
+        set -eu
+        umask 077
+        mkdir -p "$DIR" && cd "$DIR"
+        openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=$NAME" -addext "subjectAltName=IP:$LISTEN,DNS:$NAME" \
+          -addext "keyUsage=critical,digitalSignature,keyCertSign" -keyout .key -out .crt 2>/dev/null
+        cat .crt .key > .new && rm -f .key .crt && mv .new certificate.pem
+      environment: {PATH: "{{ anfs_path }}", DIR: "{{ pdn_pem | dirname }}", LISTEN: "{{ pdn.listen }}", NAME: "{{ pdn.nameserver }}"}
+      when: pdn_cert.stdout | trim != 'ok' and pdn.mode == 'apply'
+
+    - name: The settings' directory
+      ansible.builtin.file:
+        path: "{{ pdn_config }}"
+        state: directory
+        mode: "0700"
+      check_mode: "{{ pdn_look }}"
+
+    - name: local.env, the site's settings
+      ansible.builtin.lineinfile:
+        path: "{{ pdn_config }}/local.env"
+        regexp: "^{{ item.key }}="
+        line: "{{ item.key }}={{ item.value }}"
+        create: true
+        mode: "0600"
+      loop: "{{ pdn_env }}"
+      loop_control: {label: "{{ item.key }}={{ item.value }}"}
+      register: pdn_env_set
+      check_mode: "{{ pdn_look }}"
+
+    - name: Note it
+      ansible.builtin.set_fact:
+        pdn_down: "{{ pdn_services | difference(pdn_running) | sort }}"
+        pdn_settings_changed: "{{ pdn_env_set is changed }}"
+
+    # the proxy reads its certificate, and both their mounted files, when they start: compose sees no change in those
+    - name: pcm down powerdns, for a new certificate or another version of the resource
+      ansible.builtin.command:
+        argv: ["{{ anfs_pcm }}", down, rws/powerdns]
+      environment: {PATH: "{{ anfs_path }}"}
+      when: pdn.mode == 'apply' and pdn_running | length > 0 and (pdn_cert.stdout | trim != 'ok' or pcm_resource.changed)
+
+    - name: pcm up powerdns
+      ansible.builtin.command:
+        argv: ["{{ anfs_pcm }}", up, rws/powerdns]
+      environment: {PATH: "{{ anfs_path }}"}
+      when: pdn.mode == 'apply' and (pdn_settings_changed or pdn_down | length > 0 or pcm_resource.changed or pdn_cert.stdout | trim != 'ok')
+
+    - name: What was brought up, recorded
+      ansible.builtin.include_role:
+        name: pcm_resource
+        tasks_from: record
+      vars:
+        pcm_resource_name: powerdns
+      when: pdn.mode == 'apply'
+
+    # 401: the proxy, by TLS with this certificate, to one without a token
+    - name: The API answers by TLS, with this certificate
+      ansible.builtin.uri:
+        url: https://{{ pdn.listen }}:{{ pdn.api_port }}/api/v1/servers/localhost/zones
+        ca_path: "{{ pdn_pem }}"
+        status_code: [401]
+        timeout: 5
+      register: pdn_api
+      until: pdn_api.status | default(0) == 401
+      retries: "{{ 30 if pdn.mode == 'apply' else 1 }}"
+      delay: 2
+      failed_when: false
+      check_mode: false
+
+    # a name that is nobody's: REFUSED (5) is the server's own answer
+    - name: A question is answered
+      ansible.builtin.script:
+        cmd: "asked.py {{ pdn.listen }} {{ pdn.port }}"
+        executable: python3 -IB
+      register: pdn_asked
+      until: pdn_asked.rc == 0
+      retries: "{{ 15 if pdn.mode == 'apply' else 1 }}"
+      delay: 2
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: The newest copy (verify)
+      ansible.builtin.command:
+        argv: ["{{ anfs_pcm }}", exec, rws/powerdns, -s, copies, --, python3, -IB, /powerdns/powerdns-pcm, check]
+      environment: {PATH: "{{ anfs_path }}"}
+      register: pdn_copy
+      changed_when: false
+      failed_when: false
+      when: pdn.mode == 'verify'
+
+    - name: When it was last looked at (verify)
+      ansible.builtin.find:
+        paths: "{{ pdn.copies or (pdn_data ~ '/copies') }}"
+        patterns: "powerdns-*.sqlite3"
+      register: pdn_copies_found
+      when: pdn.mode == 'verify'
+
+    - name: The certificate's public half
+      ansible.builtin.command:
+        argv: [openssl, x509, -in, "{{ pdn_pem }}"]
+      environment: {PATH: "{{ anfs_path }}"}
+      register: pdn_public
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: What it found to do
+      ansible.builtin.set_fact:
+        pdn_lines: >-
+          {%- set l = [] -%}
+          {%- if not pdn_linger.stat.exists -%}
+          {%- set _ = l.append(['+', 'loginctl enable-linger ' ~ ansible_facts.user_id ~ ' on ' ~ inventory_hostname ~ ': its containers outlive its sessions']) -%}
+          {%- endif -%}
+          {%- if pdn_restart.stdout | trim != 'enabled' -%}
+          {%- set _ = l.append(['+', 'podman-restart.service enabled for ' ~ ansible_facts.user_id ~ ': PowerDNS starts at boot']) -%}
+          {%- endif -%}
+          {%- if unprivileged_ports.line -%}
+          {%- set _ = l.append(['~', unprivileged_ports.line]) -%}
+          {%- endif -%}
+          {%- if pdn_copies_make -%}
+          {%- set _ = l.append(['+', 'copies directory ' ~ pdn.copies ~ ' (0700), on the NAS']) -%}
+          {%- endif -%}
+          {%- if pdn_cert.stdout | trim != 'ok' -%}
+          {%- set _ = l.append(['+' if pdn_cert.stdout | trim == 'none' else '~', 'a certificate for ' ~ pdn.listen
+              ~ {'none': '', 'another': ' (the one there is for another address)', 'ending': ' (the one there has less than 90 days)'}[pdn_cert.stdout | trim]
+              ~ ': each site that uses it has to be given it (cim service show ' ~ pdn.entry.name ~ ' --json: certificate)']) -%}
+          {%- endif -%}
+          {%- for r in pdn_env_set.results if r is changed -%}
+          {%- set _ = l.append(['~', 'local.env: ' ~ r.item.key ~ '=' ~ r.item.value]) -%}
+          {%- endfor -%}
+          {%- set why = ([pdn_down | join(', ') ~ ' not running'] if pdn_down else [])
+                        + (['its settings changed'] if pdn_settings_changed else [])
+                        + ([pcm_resource.what] if pcm_resource.changed else []) -%}
+          {%- if why -%}
+          {%- set _ = l.append(['~', 'pcm up powerdns on ' ~ inventory_hostname ~ ': ' ~ why | join('; ')]) -%}
+          {%- endif -%}
+          {{- l -}}
+        pdn_problems: >-
+          {%- set p = [] -%}
+          {%- if pdn_api.status | default(0) != 401 -%}
+          {%- set _ = p.append('the API at https://' ~ pdn.listen ~ ':' ~ pdn.api_port ~ ' does not answer with its certificate (' ~ (pdn_api.msg | default(pdn_api.status | default('nothing'))) ~ ')') -%}
+          {%- endif -%}
+          {%- if pdn_asked.rc | default(1) != 0 -%}
+          {%- set _ = p.append('no answer to a question at ' ~ pdn.listen ~ ' port ' ~ pdn.port) -%}
+          {%- endif -%}
+          {{- p -}}
+        pdn_warning: >-
+          {{ '' if pdn.copies else 'the copies of the zones stay on ' ~ inventory_hostname ~ "'s own disk, and are lost with it (copies: a directory on its NFS mount of a NAS)" }}
+        pdn_backup: >-
+          {%- set p = [] -%}
+          {%- if pdn.copies and not pdn_nfs -%}
+          {%- set _ = p.append('copies: ' ~ pdn.copies ~ ' is not on an NFS mount now: the copies go to ' ~ inventory_hostname ~ "'s own disk") -%}
+          {%- endif -%}
+          {%- if pdn.mode == 'verify' -%}
+          {%- set age = ((now(utc=true).timestamp() - ((pdn_copies_found.files | map(attribute='mtime') | list + [0]) | max) | float) / 3600) | round(1) -%}
+          {%- if pdn_copy.rc != 0 -%}
+          {%- set _ = p.append('no whole copy: ' ~ ((pdn_copy.stderr | default('') | trim).splitlines() | last | default('no output'))) -%}
+          {%- elif age > 24 -%}
+          {%- set _ = p.append('the copies were last looked at ' ~ age ~ ' h ago (pcm logs rws/powerdns -s copies)') -%}
+          {%- endif -%}
+          {%- endif -%}
+          {{- p -}}
+
+    - name: pcm's PowerDNS as declared, answering, its zones copied
+      ansible.builtin.assert:
+        that: (pdn_lines + pdn_problems + pdn_backup) | length == 0
+        fail_msg: "{{ ((pdn_lines | map(attribute=1) | list) + pdn_problems + pdn_backup) | join('; ') }}"
+        success_msg: >-
+          {{ inventory_hostname }}: names at {{ pdn.listen }} port {{ pdn.port }}, the API at port {{ pdn.api_port }} for
+          {{ pdn.clients.keys() | sort | join(', ') or 'nobody yet' }}; {{ pdn_copy.stdout | default('') | trim }}{{ '. WARNING: ' ~ pdn_warning if pdn_warning else '' }}
+      when: pdn.mode == 'verify'
+
+    - name: It answers (apply)
+      ansible.builtin.assert:
+        that: pdn_problems | length == 0
+        fail_msg: "{{ pdn_problems | join('; ') }}"
+        quiet: true
+      when: pdn.mode == 'apply'
+
+- name: What was found, for cim
+  hosts: localhost
+  gather_facts: false
+  vars:
+    pdn_on: "{{ hostvars[pdn.entry.host] }}"
+  tasks:
+    - name: The plan (plan.json)
+      ansible.builtin.copy:
+        dest: "{{ entry_dir }}/plan.json"
+        content: >-
+          {{ {'lines': pdn_on.pdn_lines,
+              'notes': pdn_on.pdn_backup + ([pdn_on.pdn_warning] if pdn_on.pdn_warning else []) + (["it has no clients: nobody may make a zone (clients: what each site's tenant-dns entry says)"] if not pdn.clients else [])}
+             | to_nice_json }}
+        mode: "0644"
+      check_mode: false
+      changed_when: false
+      when: pdn.mode == 'plan'
+
+    - name: What it publishes (outputs.json)
+      ansible.builtin.copy:
+        dest: "{{ entry_dir }}/outputs.json"
+        content: >-
+          {{ {'host': pdn.entry.host, 'server': pdn.listen, 'port': pdn.port, 'api': 'https://' ~ pdn.listen ~ ':' ~ pdn.api_port,
+              'nameserver': pdn.nameserver, 'clients': pdn.clients.keys() | sort, 'certificate': pdn_on.pdn_public.stdout,
+              'copies': pdn.copies} | to_nice_json }}
+        mode: "0644"
+      changed_when: false
+      when: pdn.mode == 'apply'

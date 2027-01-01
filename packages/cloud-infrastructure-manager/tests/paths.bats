@@ -27,11 +27,11 @@ offending() {
     p="$(sed -n "s/^    \([a-z]*\)_config: .*/\1/p" "$f")"
     [ -n "$p" ] || { echo "$kind: no <x>_config"; false; }
     grep -q "^    ${p}_config: .*}}/anfs/tools/pcm/containers/$name\"$" "$f" || { echo "$kind: ${p}_config"; false; }
-    grep -q "argv: \[\"{{ ${p}_pcm }}\", show, $name, --json\]" "$f" || { echo "$kind: no pcm show $name --json"; false; }
+    grep -qE "argv: \[\"\{\{ (${p}|anfs)_pcm \}\}\", show, (rws/)?$name, --json\]" "$f" || { echo "$kind: no pcm show $name --json"; false; }
     grep -q "^    ${p}_data: \"{{ (${p}_show.stdout | from_json).data }}\"$" "$f" || { echo "$kind: ${p}_data"; false; }
     n=$((n + 1))
   done
-  [ "$n" -eq 4 ]
+  [ "$n" -eq 5 ]
 }
 
 @test "no file names cim's library or state outside anfs/tools/cim" {

@@ -35,6 +35,7 @@ depend on anfs's, never the other way.
 | Container | What it is |
 | --- | --- |
 | [console](containers/console/README.md) | RWS's console, tenants and their VMs over ctm, for one network |
+| [powerdns](containers/powerdns/README.md) | a DNS server of zones that programs make, each client with a token for its own |
 
 | Stack | What it is |
 | --- | --- |

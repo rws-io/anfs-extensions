@@ -31,6 +31,20 @@
 #       blocks: [172.31.1.160/29] # default: the site's public_block
 #       services: {storage: 172.31.1.164}   # storage.<zone>, and every name under it
 #
+#   tenant-names:                 # the DNS server of the tenants' own domains (kinds/pcm-powerdns/README.md)
+#     kind: pcm-powerdns
+#     host: bp1
+#     listen: 192.0.2.14          # required: an address for it alone (a backplane's further_ips)
+#     nameserver: ns.sin.rws.example.com
+#     clients: {sin: <digest>}    # each site's, as its tenant-dns entry says it
+#     copies: /mnt/nas/snapshots/dns
+#
+#   tenant-dns:                   # this site's use of one (kinds/tenant-dns/README.md)
+#     kind: tenant-dns
+#     server: 192.0.2.14
+#     parents: [example.com]      # what a tenant's domain is under
+#     reserved: [rws.example.com]
+#
 #   certificate:                  # Let's Encrypt's, by a DNS record at Cloudflare (kinds/certificate/README.md)
 #     kind: certificate           # its token: <state>/secrets/services/certificate/cloudflare-token, 0600
 #     names: [storage.sin.rws.example.com, "*.storage.sin.rws.example.com"]

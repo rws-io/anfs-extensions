@@ -6192,6 +6192,190 @@ SH
   [[ "$output" == *"service openbao is a pcm-openbao: cim does not destroy what it made"* ]]
 }
 
+# A certificate and its key in one file, for 127.0.0.1, as the powerdns resource has it. Usage: <file>
+fake_powerdns_certificate() {
+  openssl req -x509 -newkey rsa:2048 -nodes -days "${2:-3650}" -subj /CN=x -addext "subjectAltName=IP:${3:-127.0.0.1}" \
+    -addext 'keyUsage=critical,digitalSignature,keyCertSign' -keyout "$1.key" -out "$1" 2>/dev/null
+  cat "$1.key" >> "$1"; rm "$1.key"
+}
+
+# The pcm-powerdns kind's playbook, run by Ansible for real against this machine as its host: a fake pcm, whose "up"
+# starts a stand-in for the server and its proxy (tests/fake-powerdns.py) with the certificate and the clients that the
+# play has written. FAKE its directory, DATA the container's, PLAY the command line, ENTRY the run directory
+pcm_powerdns_play() {
+  local venv ans udp https
+  test_venv
+  venv="$REPLY"
+  [[ -x "$venv/bin/ansible-playbook" ]] || skip "no cim venv at $venv (cim setup, or CIM_TEST_VENV)"
+  ans="$CIM_LIB/ansible"
+  FAKE="$BATS_TEST_TMPDIR/fake" ENTRY="$BATS_TEST_TMPDIR/entry" COPIES="$BATS_TEST_TMPDIR/nas/dns"
+  DATA="$HOME/.local/share/anfs/organizations/local/containers/powerdns/volumes/powerdns"
+  LOCAL="$HOME/.config/anfs/tools/pcm/containers/powerdns/local.env"
+  mkdir -p "$FAKE/def" "$ENTRY" "${COPIES%/*}" "$HOME/.local/bin" "$BATS_TEST_TMPDIR/linger" "$BATS_TEST_TMPDIR/secrets" "$DATA"
+  touch "$BATS_TEST_TMPDIR/linger/$(id -un)"; echo 53 > "$FAKE/lowest"
+  read -r https udp < <(python3 -c 'import socket
+a, b = socket.socket(), socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+a.bind(("127.0.0.1", 0)); b.bind(("127.0.0.1", 0)); print(a.getsockname()[1], b.getsockname()[1])')
+  cat > "$HOME/.local/bin/pcm" <<SH
+#!/usr/bin/env bash
+echo "\$*" >> "$FAKE/pcm-calls"
+case "\$1 \$2" in "ps powerdns") ;; "ps "*) echo "[]"; exit 0 ;; *" rws/powerdns") ;; *) echo "pcm: service '\$2' not found" >&2; exit 1 ;; esac
+case "\$1" in
+  path) echo "$FAKE/def" ;;
+  show) echo '{"container":"rws/powerdns","data":"$DATA"}' ;;
+  ps) if [ -f "$FAKE/pid" ]; then for s in server proxy copies; do echo "{\\"name\\":\\"powerdns\\",\\"from\\":\\"source/rws\\",\\"service\\":\\"\$s\\"}"; done | paste -sd, - | sed 's/.*/[&]/'; else echo '[]'; fi ;;
+  down) kill "\$(cat "$FAKE/pid")"; rm -f "$FAKE/pid" "$FAKE/ports" ;;
+  up) [ ! -f "$FAKE/pid" ] || { kill "\$(cat "$FAKE/pid")"; rm -f "$FAKE/ports"; }
+      python3 -B "$BATS_TEST_DIRNAME/fake-powerdns.py" "$DATA/certificate/certificate.pem" "$FAKE/ports" \
+        "\$(sed -n 's/^POWERDNS_CLIENTS=//p' "$LOCAL" | tr , '\\n' | sed 's/.*=//' | paste -sd, -)" $https $udp >/dev/null 2>&1 3>&- &
+      echo \$! > "$FAKE/pid" ;;
+  exec) cat "$FAKE/check" 2>/dev/null || { echo "powerdns-pcm: there is no copy" >&2; exit 1; } ;;
+esac
+SH
+  printf '#!/bin/sh\ncase "$2" in is-enabled) echo enabled ;; esac\n' > "$HOME/.local/bin/systemctl"
+  printf '#!/bin/sh\ncat "%s/fstype" 2>/dev/null || echo nfs4\n' "$FAKE" > "$HOME/.local/bin/findmnt"
+  chmod +x "$HOME/.local/bin/"{pcm,systemctl,findmnt}
+  cat > "$BATS_TEST_TMPDIR/hosts.yml" <<YML
+all:
+  hosts:
+    bp1: {target_ip: 127.0.0.1, os: raspios, ansible_connection: local}
+    pve1: {target_ip: 10.40.0.11, os: proxmox}
+YML
+  pdn_entry ".copies = \"$COPIES\" | .port = $udp | .api_port = $https"
+  printf '{"name": "sg"}\n' > "$ENTRY/site.json"
+  export ANSIBLE_CONFIG="$ans/ansible.cfg" ANSIBLE_COLLECTIONS_PATH="$TEST_COLLECTIONS" PYTHONDONTWRITEBYTECODE=1 PYTHONWARNINGS=ignore
+  PLAY=("$venv/bin/ansible-playbook" -i "$BATS_TEST_TMPDIR/hosts.yml" "$CIM_LIB/kinds/pcm-powerdns/playbook.yml"
+    -e "entry_dir=$ENTRY" -e "secrets_dir=$BATS_TEST_TMPDIR/secrets" -e "pdn_linger_dir=$BATS_TEST_TMPDIR/linger"
+    -e "unprivileged_ports_proc=$FAKE/lowest" -e "unprivileged_ports_dropin=$FAKE/dropin" -e unprivileged_ports_become=false
+    -e "ansible_python_interpreter=$venv/bin/python")
+}
+# The entry, and yq's changes of it
+pdn_entry() {
+  [ -f "$ENTRY/entry.json" ] || echo '{"name": "names", "kind": "pcm-powerdns", "host": "bp1", "listen": "127.0.0.1", "nameserver": "ns.sin.example.com"}' > "$ENTRY/entry.json"
+  yq -i -p=json -o=json "$1" "$ENTRY/entry.json"
+}
+pdn_lines() { yq -p=json -oy -r '.lines[] | .[0] + " " + .[1]' "$ENTRY/plan.json"; }
+pdn_gone() { [ ! -f "$FAKE/pid" ] || kill "$(cat "$FAKE/pid")" 2>/dev/null || true; }
+
+@test "pcm-powerdns's play: its certificate, settings, copies' directory and clients; idempotent; verify wants a whole copy, where copies: says; no secret" {
+  pcm_powerdns_play
+  local digest; digest="$(printf tok | sha256sum | cut -c1-64)"
+  mkdir -p "${LOCAL%/*}"; echo MY_OWN=kept > "$LOCAL"
+  run "${PLAY[@]}" --check --diff </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  run pdn_lines
+  [[ "$output" == *"+ copies directory $COPIES (0700), on the NAS"*"+ a certificate for 127.0.0.1:"*"local.env: POWERDNS_ADDRESS=127.0.0.1"*"pcm up powerdns on bp1: copies, proxy, server not running"* ]] || { echo "$output"; false; }
+  [[ "$(yq -p=json -oy '.notes[]' "$ENTRY/plan.json")" == *"it has no clients"* ]]
+  [ "$(cat "$LOCAL")" = MY_OWN=kept ] && [ ! -e "$COPIES" ] && [ ! -e "$DATA/certificate" ]
+  ! grep -q '^up' "$FAKE/pcm-calls"
+  pdn_entry ".clients = {\"sin\": \"$digest\"}"
+  run "${PLAY[@]}" </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  grep -qx MY_OWN=kept "$LOCAL" && grep -qx "POWERDNS_CLIENTS=sin=$digest" "$LOCAL" && grep -qx "POWERDNS_COPIES_DIR=$COPIES" "$LOCAL"
+  [ "$(file_mode "$LOCAL") $(file_mode "$COPIES") $(file_mode "$DATA/certificate/certificate.pem")" = "600 700 600" ]
+  # its public half alone is published
+  yq -p=json -oy -r .certificate "$ENTRY/outputs.json" > "$BATS_TEST_TMPDIR/public"
+  openssl x509 -in "$BATS_TEST_TMPDIR/public" -noout -checkip 127.0.0.1 | grep -q 'does match'
+  ! grep -q PRIVATE "$ENTRY/outputs.json"
+  [ "$(yq -p=json -o=json -I0 '[.server, .clients, .nameserver]' "$ENTRY/outputs.json")" = '["127.0.0.1",["sin"],"ns.sin.example.com"]' ]
+  # again: nothing to do
+  : > "$FAKE/pcm-calls"
+  run "${PLAY[@]}" --check </dev/null; [ "$(pdn_lines)" = "" ]
+  run "${PLAY[@]}" </dev/null; [ "$status" -eq 0 ] && ! grep -qE '^(up|down)' "$FAKE/pcm-calls"
+  run "${PLAY[@]}" -e cim_verify=true </dev/null; [ "$status" -ne 0 ]; flat; [[ "$FLAT" == *"no whole copy: powerdns-pcm: there is no copy"* ]] || { echo "$FLAT"; false; }
+  echo "powerdns-x.sqlite3: whole, 2 zones, 9 records" > "$FAKE/check"; touch "$COPIES/powerdns-20270102T000000Z.sqlite3"
+  run "${PLAY[@]}" -e cim_verify=true </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  flat; [[ "$FLAT" == *"whole, 2 zones, 9 records"* ]]
+  touch -d '2 days ago' "$COPIES/powerdns-20270102T000000Z.sqlite3"; echo ext4 > "$FAKE/fstype"
+  run "${PLAY[@]}" -e cim_verify=true </dev/null
+  [ "$status" -ne 0 ]; flat; [[ "$FLAT" == *"is not on an NFS mount now"*"last looked at 48"* ]] || { echo "$FLAT"; false; }
+  # no copies: said, the host's own disk, a warning in the plan and the test, which passes
+  pdn_entry 'del(.copies)'
+  run "${PLAY[@]}" </dev/null; [ "$status" -eq 0 ] || { echo "$output"; false; }
+  grep -qx "POWERDNS_COPIES_DIR=$DATA/copies" "$LOCAL"; mkdir -p "$DATA/copies"; touch "$DATA/copies/powerdns-20270102T000000Z.sqlite3"
+  run "${PLAY[@]}" --check </dev/null; [[ "$(pdn_lines)" == "" && "$(yq -p=json -oy '.notes[]' "$ENTRY/plan.json")" == *"stay on bp1's own disk"* ]]
+  run "${PLAY[@]}" -e cim_verify=true </dev/null; [ "$status" -eq 0 ] || { echo "$output"; false; }
+  flat; [[ "$FLAT" == *"whole, 2 zones, 9 records. WARNING: the copies of the zones stay on bp1"* ]] || { echo "$FLAT"; false; }
+  # a certificate that ends soon, or for another address, is made anew, and the proxy started again for it
+  local was; was="$(sha256sum < "$DATA/certificate/certificate.pem")"
+  fake_powerdns_certificate "$DATA/certificate/certificate.pem" 30
+  : > "$FAKE/pcm-calls"
+  run "${PLAY[@]}" </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [ "$(grep -E '^(up|down)' "$FAKE/pcm-calls" | paste -sd, -)" = "down rws/powerdns,up rws/powerdns" ]
+  openssl x509 -in "$DATA/certificate/certificate.pem" -noout -checkend 300000000
+  fake_powerdns_certificate "$DATA/certificate/certificate.pem" 3650 192.0.2.1
+  run "${PLAY[@]}" --check </dev/null; [[ "$(pdn_lines)" == *"(the one there is for another address)"* ]]
+  pdn_gone
+}
+
+@test "pcm-powerdns's play refuses: an address that is not the host's, one where something else answers, a key or a client it cannot have" {
+  pcm_powerdns_play
+  cp "$ENTRY/entry.json" "$BATS_TEST_TMPDIR/good"
+  no() { cp "$BATS_TEST_TMPDIR/good" "$ENTRY/entry.json"; pdn_entry "$1"; run "${PLAY[@]}" --check </dev/null; flat; [ "$status" -ne 0 ] && [[ "$FLAT" == *"$2"* ]] || { echo "$1: $FLAT"; false; }; }
+  no '.listen = "192.0.2.14"' "listen: 192.0.2.14 is not one of its addresses"
+  no '.listen = "0.0.0.0"' "never 0.0.0.0"
+  no '.host = "pve1"' "must be a host in hosts.yml"
+  no '.clients = {"sin": "a-token"}' "the sha256 of its token"
+  no '.clients = {"lab/x": "0000000000000000000000000000000000000000000000000000000000000000"}' "the sha256 of its token"
+  no '.token = "x"' "keys: host, listen"
+  no '.nameserver = "ns;x"' "nameserver: a domain name"
+  python3 -c 'import socket, sys, time
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(("127.0.0.1", int(sys.argv[1]))); time.sleep(60)' "$(yq -p=json .port "$BATS_TEST_TMPDIR/good")" 3>&- &
+  local other=$!; sleep 0.5
+  no '.' "is taken by something else"
+  kill "$other"
+  echo ext4 > "$FAKE/fstype"
+  no '.' "nor on an NFS mount"
+}
+
+@test "tenant-dns's play: a token of this site's own, told by its digest alone; verify asks the server with it; its offer's facts" {
+  local venv ans https udp digest token
+  test_venv; venv="$REPLY"
+  [[ -x "$venv/bin/ansible-playbook" ]] || skip "no cim venv at $venv (cim setup, or CIM_TEST_VENV)"
+  ans="$CIM_LIB/ansible" ENTRY="$BATS_TEST_TMPDIR/entry"
+  mkdir -p "$ENTRY" "$BATS_TEST_TMPDIR/secrets"; chmod 700 "$BATS_TEST_TMPDIR/secrets"; token="$BATS_TEST_TMPDIR/secrets/token"
+  echo '{"name": "sg"}' > "$ENTRY/site.json"
+  printf 'all: {hosts: {}}\n' > "$BATS_TEST_TMPDIR/hosts.yml"
+  echo '{"name": "names", "kind": "tenant-dns", "server": "127.0.0.1", "api": "https://127.0.0.1:1", "nameservers": ["ns.sin.example.com"], "parents": ["example.com"], "reserved": ["sin.example.com"]}' > "$ENTRY/entry.json"
+  export ANSIBLE_CONFIG="$ans/ansible.cfg" ANSIBLE_COLLECTIONS_PATH="$TEST_COLLECTIONS" PYTHONDONTWRITEBYTECODE=1 PYTHONWARNINGS=ignore
+  PLAY=("$venv/bin/ansible-playbook" -i "$BATS_TEST_TMPDIR/hosts.yml" "$CIM_LIB/kinds/tenant-dns/playbook.yml"
+    -e "entry_dir=$ENTRY" -e "secrets_dir=$BATS_TEST_TMPDIR/secrets" -e "ansible_python_interpreter=$venv/bin/python")
+  run "${PLAY[@]}" --check --diff </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [ "$(pdn_lines)" = "+ a token of this site's own, kept here (0600)" ] && [ ! -e "$token" ]
+  # before the server knows it: the token is there, and what the server has to be told is said
+  run "${PLAY[@]}" </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  digest="$(tr -d '\n' < "$token" | sha256sum | cut -c1-64)"
+  flat; [[ "$FLAT" == *"$digest"* && "$output" != *"$(cat "$token")"* ]] || { echo "$FLAT"; false; }
+  [ "$(file_mode "$token")" = 600 ] && [ "$(wc -c < "$token" | tr -d ' ')" = 64 ]
+  [ "$(yq -p=json -r .digest "$ENTRY/outputs.json")" = "$digest" ]
+  # the server, which has been told
+  fake_powerdns_certificate "$BATS_TEST_TMPDIR/c.pem"
+  python3 -B "$BATS_TEST_DIRNAME/fake-powerdns.py" "$BATS_TEST_TMPDIR/c.pem" "$BATS_TEST_TMPDIR/pports" "$digest" 3>&- &
+  POWERDNS_PID=$!
+  for _ in $(seq 50); do [ -s "$BATS_TEST_TMPDIR/pports" ] && break; sleep 0.1; done
+  read -r https udp < "$BATS_TEST_TMPDIR/pports"
+  C="$(openssl x509 -in "$BATS_TEST_TMPDIR/c.pem")
+" A="https://127.0.0.1:$https" U="$udp" yq -i -p=json -o=json '.certificate = strenv(C) | .api = strenv(A) | .port = (strenv(U) | to_number)' "$ENTRY/entry.json"
+  run "${PLAY[@]}" </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [ "$(tr -d '\n' < "$token" | sha256sum | cut -c1-64)" = "$digest" ]
+  [ "$(yq -p=json -o=json -I0 '.dns | [.server, .parents, .reserved, .catalog, .token_file]' "$ENTRY/outputs.json")" = "[\"127.0.0.1\",[\"example.com\"],[\"sin.example.com\"],\"\",\"$token\"]" ]
+  run "${PLAY[@]}" --check </dev/null; [ "$(pdn_lines)" = "" ]
+  run "${PLAY[@]}" -e cim_verify=true </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  flat; [[ "$FLAT" == *"takes this site's token (2 zones there); names are answered at 127.0.0.1"* ]] || { echo "$FLAT"; false; }
+  kill "$POWERDNS_PID"; wait "$POWERDNS_PID" 2>/dev/null || true
+  run "${PLAY[@]}" -e cim_verify=true </dev/null
+  [ "$status" -ne 0 ]; flat; [[ "$FLAT" == *"no answer from the DNS server"* ]]
+  # a key in place of a certificate never gets into the site's files
+  yq -i -p=json -o=json '.certificate = "-----BEGIN PRIVATE KEY-----"' "$ENTRY/entry.json"
+  run "${PLAY[@]}" --check </dev/null; [ "$status" -ne 0 ]
+}
+
 # The pcm-openbao kind's playbook, run by Ansible for real against this machine as the site host:
 # a fake pcm, systemctl and findmnt in the test's HOME, the fake OpenBao's TLS health
 # (tests/fake-openbao.py, its CA where the container keeps it). FAKE its directory, SNAPS the
@@ -8433,7 +8617,7 @@ PY
   run --separate-stderr "$CIM" cluster offer
   [ "$status" -eq 0 ] || { echo "$output $stderr"; false; }
   o() { yq -p=json -o=json -I0 "$1" <<< "$output"; }
-  [ "$(o 'keys')" = '["site","api","account","zone","range","mtu","cpu","images","storage","vxlan","front_door","buckets","ok"]' ]
+  [ "$(o 'keys')" = '["site","api","account","zone","range","mtu","cpu","images","storage","vxlan","front_door","buckets","dns","ok"]' ]
   [ "$(o '[.ok, .api.ok, .account.ok, .zone.ok, .range.ok, .mtu.ok, .cpu.ok, .images.ok, .storage.ok, .vxlan.ok]')" = '[true,true,true,true,true,true,true,true,true,true]' ] || { echo "$output"; false; }
   [ "$(o '[.api.endpoint, .zone.id, .range.cidr, .mtu.bytes, .cpu.type, .storage.id, .account.pool]')" = "[\"http://127.0.0.1:$(cat "$BATS_TEST_TMPDIR/port")\",\"tenants\",\"10.43.0.0/16\",1450,\"x86-64-v3\",\"local-zfs\",\"ctm\"]" ]
   [ "$(o '.images.images')" = '[{"name":"debian-13","volid":"nas-images:import/debian-13.qcow2"}]' ]
@@ -8587,7 +8771,7 @@ YML
   only="$output"
   [ "$(o '.buckets')" = "$whole" ]
   [ "$(o '[.site, .only, .ok]')" = '["sg","buckets",false]' ]
-  [ "$(o 'del(.site, .only, .ok, .why, .buckets) | keys')" = '["api","account","zone","range","mtu","cpu","images","storage","vxlan","front_door"]' ] || { echo "$output"; false; }
+  [ "$(o 'del(.site, .only, .ok, .why, .buckets) | keys')" = '["api","account","zone","range","mtu","cpu","images","storage","vxlan","front_door","dns"]' ] || { echo "$output"; false; }
   [ "$(o '[del(.site, .only, .ok, .why, .buckets) | .[] | keys] | unique')" = '[["asked","ok","why"]]' ]
   [ "$(o '[del(.site, .only, .ok, .why, .buckets) | .[] | [.asked, .ok]] | unique')" = '[[false,false]]' ]
   [[ "$(o '.account.why')" == *"not asked"* ]]
@@ -8597,6 +8781,36 @@ YML
   [ "$output" = "$only" ]
   run "$CIM" cluster offer --only images
   [ "$status" -eq 64 ] || { echo "$status $output"; false; }
+}
+
+@test "cluster offer: the tenants' DNS: no entry, one not applied, its server away, and one that takes the token; asked alone; never the token" {
+  offer_site
+  o() { yq -p=json -o=json -I0 "$1" <<< "$output"; }
+  run --separate-stderr "$CIM" cluster offer --only dns
+  [ "$status" -eq 0 ] || { echo "$output $stderr"; false; }
+  [ "$(o '[.site, .only, .ok, .dns.offered, .dns.ok, .buckets.asked]')" = '["sg","dns",false,false,false,false]' ] || { echo "$output"; false; }
+  printf '\nnames: {kind: tenant-dns, server: 192.0.2.14, parents: [example.com]}\n' >> "$SITES/sg/services.yml"
+  run --separate-stderr "$CIM" cluster offer --only dns
+  [ "$(o '[.dns.ok, .dns.why]')" = '[false,"names is not applied (cim service apply names)"]' ] || { echo "$output"; false; }
+  local d="$(STATE_SG)/runs/services/names" t="$BATS_TEST_TMPDIR/token" p
+  mkdir -p "$d"
+  (umask 077; echo dnstokensecret > "$t")
+  fake_powerdns_certificate "$BATS_TEST_TMPDIR/c.pem"
+  T="$t" C="$BATS_TEST_TMPDIR/c.pem" yq -n -o=json '.dns = {"api": "https://127.0.0.1:1", "token_file": strenv(T), "certificate": strenv(C), "server": "127.0.0.1", "port": 53, "nameservers": ["ns.example.com"], "catalog": "", "parents": ["example.com"], "reserved": ["sin.example.com"]}' > "$d/outputs.json"
+  run --separate-stderr "$CIM" cluster offer --only dns
+  [[ "$(o '.dns.why')" == *"no answer from the DNS server at https://127.0.0.1:1"*"(cim service test names)"* ]] || { echo "$output"; false; }
+  python3 -B "$BATS_TEST_DIRNAME/fake-powerdns.py" "$BATS_TEST_TMPDIR/c.pem" "$BATS_TEST_TMPDIR/pports" "$(printf dnstokensecret | sha256sum | cut -c1-64)" 3>&- &
+  POWERDNS_PID=$!
+  for _ in $(seq 50); do [ -s "$BATS_TEST_TMPDIR/pports" ] && break; sleep 0.1; done
+  p="$(cut -d' ' -f1 "$BATS_TEST_TMPDIR/pports")"
+  sed -i "s/127.0.0.1:1\"/127.0.0.1:$p\"/" "$d/outputs.json"
+  run --separate-stderr "$CIM" cluster offer
+  [ "$(o '[.ok, .dns.ok, .dns.count, .dns.server, .dns.parents, .dns.reserved]')" = '[true,true,2,"127.0.0.1",["example.com"],["sin.example.com"]]' ] || { echo "$output"; false; }
+  [[ "$output$stderr" != *dnstokensecret* ]]
+  (umask 077; echo another > "$t")
+  run --separate-stderr "$CIM" cluster offer --only dns
+  [[ "$(o '.dns.why')" == *"refuses this site's token: 401"* ]] || { echo "$output"; false; }
+  kill "$POWERDNS_PID"
 }
 
 @test "cluster test: each item of the offer; ctm's token reading a VM of cim's fails it, refused passes; the images are the NAS's, said and not failed" {

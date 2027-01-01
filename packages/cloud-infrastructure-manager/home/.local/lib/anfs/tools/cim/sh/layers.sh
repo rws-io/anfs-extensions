@@ -350,12 +350,12 @@ cim_layer_ok() {
 }
 
 # Whether <layer>'s <names> are services that come first and nothing else (pcm-netboot, the nodes'
-# installs; pcm-dnsmasq, the DNS they need; certificate, which needs this machine alone): while the layer below is not ok, their gate is their hosts
+# installs; pcm-dnsmasq, the DNS they need; pcm-powerdns, which needs its host alone, and tenant-dns and certificate, this machine): while the layer below is not ok, their gate is their hosts
 cim_gate_early() {
   local layer="$1" name
   shift
   [[ "$layer" == services ]] && (( $# > 0 )) || return 1
-  for name in "$@"; do case "$(cim_entry_kind services "$name")" in pcm-netboot|pcm-dnsmasq|certificate) ;; *) return 1 ;; esac; done
+  for name in "$@"; do case "$(cim_entry_kind services "$name")" in pcm-netboot|pcm-dnsmasq|pcm-powerdns|tenant-dns|certificate) ;; *) return 1 ;; esac; done
 }
 
 # Those services' gate: each one's host declared, and ok by its record; or exit 75

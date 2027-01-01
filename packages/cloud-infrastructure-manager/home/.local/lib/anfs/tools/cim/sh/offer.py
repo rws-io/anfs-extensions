@@ -5,7 +5,7 @@ ctm's where the right is ctm's to prove. The standard library only. Changes noth
   offer.py offer|test < request.json
 
 The request (sh/offer.sh): {site, endpoint, insecure, members, token_file, ctm_token_file, zone,
-range, mtu, cpu, storage, images, own_images, lan, buckets, vxlan: {ok, why}, only}. The tokens are read from their files,
+range, mtu, cpu, storage, images, own_images, lan, buckets, dns, vxlan: {ok, why}, only}. The tokens are read from their files,
 here, and are never in an argument, the output or an error.
 
 offer prints the offer, one JSON object. Every item has ok, and why when it is not:
@@ -27,10 +27,14 @@ offer prints the offer, one JSON object. Every item has ok, and why when it is n
               on this host), admin_certificate (the one the admin port has, a file), certificate (site:
               one that clients know; own: cim's), limit (bytes, of all buckets together), count (buckets
               there are). offered: false at a site whose NAS declares none
+  dns         a DNS server for tenants' domains: api (PowerDNS's, by a proxy), token_file (this site's, 0600, on this host),
+              certificate (the server's, a file), server and port (where names are answered), nameservers, catalog,
+              parents (what a tenant's domain is under), reserved (never a tenant's), count (zones there are, of every
+              site). offered: false at a site with no tenant-dns service
   front_door  offered: false until cim has one
 and ok: every item that is offered is ok.
 
-only: buckets, asks that item alone, and the cluster's API nothing. The offer then has only: buckets, and every
+only: buckets or dns, asks that item alone, and the cluster's API nothing. The offer then has only: <it>, and every
 other item is asked: false, ok: false and why, none of its facts; ok for the whole is false, as it is not known.
 
 test prints a line per item instead; it fails (1) on
@@ -57,8 +61,9 @@ V4 = V3 | {"avx512f", "avx512bw", "avx512cd", "avx512dq", "avx512vl"}
 CPUS = {"x86-64-v2": V2, "x86-64-v2-AES": V2_AES, "x86-64-v3": V3, "x86-64-v4": V4}
 # what the cluster layer makes: cim cluster test fails on these alone
 BUCKETS = ("endpoint", "domain", "region", "address", "port", "admin", "token_file", "admin_certificate", "certificate", "limit")
+DNS = ("api", "token_file", "certificate", "server", "port", "nameservers", "catalog", "parents", "reserved")
 CLUSTER = ("api", "account", "zone", "range", "mtu", "cpu", "storage")
-ITEMS = ("api", "account", "zone", "range", "mtu", "cpu", "images", "storage", "vxlan", "front_door", "buckets")
+ITEMS = ("api", "account", "zone", "range", "mtu", "cpu", "images", "storage", "vxlan", "front_door", "buckets", "dns")
 
 
 class No(Exception):
@@ -115,7 +120,7 @@ def part(r):
     """The offer with one item asked; none of the others is said to be ok, or not to be offered."""
     why = f"not asked: this is the offer's {r['only']} alone (--only {r['only']})"
     return {"site": r["site"], "only": r["only"], **{k: {"asked": False, "ok": False, "why": why} for k in ITEMS},
-            r["only"]: stored(r["buckets"]), "ok": False, "why": why}
+            r["only"]: stored(r["buckets"]) if r["only"] == "buckets" else named(r["dns"]), "ok": False, "why": why}
 
 
 def stored(b):
@@ -136,6 +141,26 @@ def stored(b):
     if not b:
         return {"offered": False, "ok": False, "why": "the site's NAS has no buckets (services.yml: the truenas entry's buckets)"}
     return item(asked, **{k: b.get(k) for k in BUCKETS})
+
+
+def named(d):
+    """The DNS server for tenants: d is what its entry published."""
+    def asked():
+        if not d.get("api"):
+            raise No(f"{d['entry']} is not applied (cim service apply {d['entry']})")
+        try:
+            with open(d["token_file"]) as f:
+                token = f.readline().strip()
+            req = urllib.request.Request(d["api"] + "/api/v1/servers/localhost/zones", headers={"X-API-Key": token})
+            with urllib.request.urlopen(req, timeout=10, context=ssl.create_default_context(cafile=d["certificate"])) as a:
+                return {"count": len(json.load(a))}
+        except urllib.error.HTTPError as e:
+            raise No(f"the DNS server at {d['api']} refuses this site's token: {e.code} (cim service test {d['entry']})") from None
+        except (OSError, ValueError) as e:
+            raise No(f"no answer from the DNS server at {d['api']}: {getattr(e, 'reason', None) or e} (cim service test {d['entry']})") from None
+    if not d:
+        return {"offered": False, "ok": False, "why": "the site has no DNS for tenants (services.yml: a tenant-dns entry)"}
+    return item(asked, **{k: d.get(k) for k in DNS})
 
 
 def offer(r):
@@ -249,6 +274,7 @@ def offer(r):
         "vxlan": {"port": 4789, **r["vxlan"]},
         "front_door": {"offered": False, "ok": False, "why": "cim has no front door yet"},
         "buckets": stored(r["buckets"]),
+        "dns": named(r["dns"]),
     }
     out["ok"] = all(v["ok"] for v in out.values() if isinstance(v, dict) and v.get("offered", True))
     return out
@@ -264,6 +290,7 @@ SAYS = {
     "images": "every node reads the images on {storage}",
     "storage": "every node has {id} for the tenants' disks",
     "buckets": "ctm's token is taken by the buckets at {endpoint}",
+    "dns": "this site's token is taken by the DNS server at {api}",
 }
 
 

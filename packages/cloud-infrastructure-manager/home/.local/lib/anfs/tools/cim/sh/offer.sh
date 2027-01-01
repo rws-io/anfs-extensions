@@ -63,19 +63,33 @@ cim_offer_buckets_json() {
   fi
 }
 
+# The DNS server for the tenants' domains, as the site's tenant-dns entry's last apply published it (its outputs.json,
+# dns), and the entry; {} when no entry is of that kind
+cim_offer_dns_json() {
+  local file name out
+  file="$(cim_layer_file services)"
+  name="$([[ ! -f "$file" ]] || yq -r '[(. // {}) | to_entries | .[] | select(.value | tag == "!!map")
+    | select(.value.kind == "tenant-dns") | .key] | .[0] // ""' "$file" 2>/dev/null)"
+  [[ -n "$name" ]] || { echo '{}'; return 0; }
+  out="$(cim_entry_dir services "$name")/outputs.json"
+  if [[ -f "$out" ]]; then N="$name" yq -p=json -o=json -I=0 '(.dns // {}) + {"entry": strenv(N)}' "$out"
+  else N="$name" yq -n -o=json -I=0 '{"entry": strenv(N)}'
+  fi
+}
+
 # offer.py's request, as JSON. Usage: cim_offer_request <vxlan ok: true|false> <why not> [<the one item to ask>]
 cim_offer_request() {
   local insecure=true
   [[ "$(yq -r '.proxmox.insecure | tostring' "$SITE_CONF" 2>/dev/null)" == false ]] && insecure=false
   SITE="$SITE_NAME" EP="$(cim_cluster_endpoint)" INSECURE="$insecure" ALL="$SITE_INV/group_vars/all.yml" \
-    TOKEN="$(cim_cluster_token_file)" CTM="$(cim_cluster_ctm_token_file)" BUCKETS="$(cim_offer_buckets_json)" VXOK="$1" VXWHY="$2" ONLY="${3:-}" \
+    TOKEN="$(cim_cluster_token_file)" CTM="$(cim_cluster_ctm_token_file)" BUCKETS="$(cim_offer_buckets_json)" DNS="$(cim_offer_dns_json)" VXOK="$1" VXWHY="$2" ONLY="${3:-}" \
     yq -o=json -I=0 'load(strenv(ALL)) as $all | {
       "site": strenv(SITE), "endpoint": strenv(EP), "insecure": env(INSECURE),
       "members": .members, "token_file": strenv(TOKEN), "ctm_token_file": strenv(CTM),
       "zone": (.tenants.zone // "tenants"), "range": ($all.tenant_supernet // ""), "mtu": ($all.tenant_mtu // 1450),
       "cpu": (.tenants.cpu // "x86-64-v2-AES"), "storage": (.tenants.storage // $all.guest_datastore // "local-zfs"),
       "images": (.tenants.images // ""), "own_images": (.tenants.own_images // false), "lan": ([$all.lan_cidr, $all.storage_cidr] | map(select(. != null))),
-      "buckets": (strenv(BUCKETS) | from_json),
+      "buckets": (strenv(BUCKETS) | from_json), "dns": (strenv(DNS) | from_json),
       "vxlan": ({"ok": env(VXOK), "why": strenv(VXWHY)} | with_entries(select(.value != ""))),
       "only": strenv(ONLY)
     }' "$SITE_CLUSTER"

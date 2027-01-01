@@ -151,6 +151,10 @@ services}` it also names the public addresses (`ip-172-31-1-160.compute.<zone>`)
 (`storage.<zone>` and all under it), a zone it never forwards; `upstream: []` makes it nobody's
 resolver. `kinds/pcm-dnsmasq/README.md`.
 
+**DNS for the tenants' own domains** is two kinds: `pcm-powerdns`, the server (PowerDNS, on an address of its own, one for
+several sites), and `tenant-dns`, a site's use of it: what may be given to a tenant, and the site's token, of which the
+server knows the digest. `kinds/pcm-powerdns/README.md`, `kinds/tenant-dns/README.md`.
+
 **A certificate that clients trust** (0.23.0) for a service of the site's is a `certificate` entry (`{kind:
 certificate, names: [...], for: [nas]}`): from Let's Encrypt, proved by a DNS record at Cloudflare, renewed by a
 timer on the machine cim runs on, which then applies the services it is for. `kinds/certificate/README.md`.
@@ -267,7 +271,7 @@ What each layer runs:
 | hosts | `site.yml --check --diff -l H` (approximate) | `site.yml -l H` | `host-verify.yml -l H` |
 | cluster | `cluster.yml --check --diff`: the cluster that runs on the members against `cluster.yml` (else the members against the last apply's), the guests', the telemetry's and cim's API token's lines | `cluster.yml` | `verify.yml` (with members: on each, through the key), and cim's API token authenticates; with tenants declared, each item of the offer |
 | network, services | the entry's run directory in cim's cache, `tofu plan -out` (kept there) | that plan while fresh, applied there, else a new one in its run directory; an entry of several members, one member at a time (below) | the kind's `verify.sh`, if any |
-| a kind that is a playbook (truenas, pcm-telemetry, pcm-openbao, pcm-dnsmasq, pcm-netboot, certificate) | its `playbook.yml --check --diff`: the lines it leaves (`plan.json`) | its run | its run with `cim_verify=true` |
+| a kind that is a playbook (truenas, pcm-telemetry, pcm-openbao, pcm-dnsmasq, pcm-powerdns, tenant-dns, pcm-netboot, certificate) | its `playbook.yml --check --diff`: the lines it leaves (`plan.json`) | its run | its run with `cim_verify=true` |
 
 **Several members** (a router pair): apply confirms the entry's whole plan, then applies it a
 member at a time, in `members:` order (the backup before the master), then the rest. Each step is
@@ -423,9 +427,10 @@ away. Not among them: snippets (`Datastore.Allocate` on `local`, where cim's own
 
 **The offer**, `cim cluster offer`, is what ctm reads, and all it reads of cim's: `api`, `account`
 (its token's id and file), `zone`, `range`, `mtu`, `cpu`, `images`, `storage`, `vxlan`, `buckets`
-(storage for tenants: its endpoint, region, admin API, token file and limit), `front_door`, each with
+(storage for tenants: its endpoint, region, admin API, token file and limit), `dns` (a DNS server for their domains: its API, token
+file, certificate, address, and the domains that may be given), `front_door`, each with
 `ok` and, when it is not, `why`; `ok` for the whole. `images.own` is there where tenants may save images. `buckets` is `offered: false` at a site whose NAS
-declares none, the front door until cim has one. `--only buckets` asks that item alone, and Proxmox nothing:
+declares none, `dns` at one with no `tenant-dns` service, the front door until cim has one. `--only buckets` (or `dns`) asks that item alone, and Proxmox nothing:
 it has `only: buckets`, every other item is `asked: false` and not `ok`, and so is the whole. `cim cluster test` checks each, trying ctm's token
 on every guest that is not its own (each must be refused); the images are the NAS's, a service that
 comes after the cluster, so none yet is said and does not fail the cluster.
@@ -584,6 +589,6 @@ A temp HOME with anfs's libraries as ANFS_LIB (`ANFS_TEST_LIB`, else the install
 agents in the test's `_CIM_RUNTIME_DIR` (the live one is refused under bats), stand-ins for ssh,
 ansible-playbook, OpenTofu (through a mise stand-in), pikvm and sudo. The Ansible syntax checks
 and the plays run for real (the pcm-telemetry kind against a fake pcm and `tests/fake-telemetry.py`,
-the pcm-dnsmasq kind against a fake pcm and `tests/fake-dnsmasq.py`,
+the pcm-dnsmasq kind against a fake pcm and `tests/fake-dnsmasq.py`, pcm-powerdns and tenant-dns against `tests/fake-powerdns.py`,
 the cluster's telemetry against `tests/fake-pvesh.py`, cim's API token against `tests/fake-pveum.py`) use `CIM_TEST_VENV`,
 else `~/.local/share/anfs/tools/cim/venv`, when there is one; they run on a Mac too.
