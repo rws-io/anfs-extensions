@@ -407,9 +407,10 @@ account has these rights and no others: one given by hand (an ACL, a group) is a
 away. Not among them: snippets (`Datastore.Allocate` on `local`, where cim's own are).
 
 **The offer**, `cim cluster offer`, is what ctm reads, and all it reads of cim's: `api`, `account`
-(its token's id and file), `zone`, `range`, `mtu`, `cpu`, `images`, `storage`, `vxlan`, `front_door`,
-`s3`, each with `ok` and, when it is not, `why`; `ok` for the whole. The front door and the S3
-endpoint are `offered: false` until cim has them. `cim cluster test` checks each, trying ctm's token
+(its token's id and file), `zone`, `range`, `mtu`, `cpu`, `images`, `storage`, `vxlan`, `buckets`
+(storage for tenants: its endpoint, region, admin API, token file and limit), `front_door`, each with
+`ok` and, when it is not, `why`; `ok` for the whole. `buckets` is `offered: false` at a site whose NAS
+declares none, the front door until cim has one. `cim cluster test` checks each, trying ctm's token
 on every guest that is not its own (each must be refused); the images are the NAS's, a service that
 comes after the cluster, so none yet is said and does not fail the cluster.
 

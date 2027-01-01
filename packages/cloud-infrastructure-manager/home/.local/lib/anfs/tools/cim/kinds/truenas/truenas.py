@@ -49,6 +49,7 @@ The steps, each looked at first and done only when it is not so already:
      2003, VictoriaMetrics' listener), named cim, prefix truenas, namespace the entry's name.
      reporting.exporters.* is TrueNAS's documented API, unverified on a real NAS: one without it
      is a note (a problem for verify), never a failure of the rest
+  7. storage for tenants, when the entry has buckets: (buckets.py, beside this file)
 
 Nothing is ever taken away: a share or dataset no longer declared stays, and is said.
 """
@@ -63,6 +64,9 @@ import ssl
 import struct
 import sys
 import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import buckets  # noqa: E402  (beside this file, wherever it is run from)
 
 API_PATH = "/api/current"
 PLAIN = ("PASSWORD_PLAIN", "API_KEY_PLAIN")
@@ -294,6 +298,7 @@ def declared(entry, site):
         "shares": out, "key_name": f"cim-{site.get('name', '')}-{name}",
         "port": int(entry.get("port") or 443),
         "graphite": graphite(site),
+        "buckets": buckets.declared(name, entry.get("buckets"), pool["name"], site),
     }
 
 
@@ -385,6 +390,8 @@ def write_secret(path, value):
 # --- the steps -----------------------------------------------------------------------------------
 
 class Run:
+    rpc_error = RPCError
+
     def __init__(self, mode, d, secrets_dir):
         self.mode, self.d, self.secrets_dir = mode, d, secrets_dir
         self.lines, self.problems, self.notes, self.changed = [], [], [], 0
@@ -786,6 +793,10 @@ class Run:
         self.shares()
         self.nfs()
         self.reporting()
+        stored = None
+        if self.d["buckets"]:
+            stored = buckets.Buckets(self, (read_secret, write_secret))
+            stored.go()
         self.rpc.ws.close()
         d = self.d
         return {
@@ -794,6 +805,7 @@ class Run:
             "outputs": {"address": d["address"], "api": f"wss://{d['address']}:{d['port']}{API_PATH}",
                         "version": version, "pool": d["pool"],
                         "graphite": f"{d['graphite']['address']}:{d['graphite']['port']}" if d["graphite"] else None,
+                        "buckets": stored.outputs() if stored else None,
                         "shares": {s["name"]: {"path": s["path"], "storage": s["storage"],
                                                "server": d["storage_address"] or d["address"],
                                                "networks": s["networks"],
@@ -811,7 +823,7 @@ def main(argv):
         d = declared(entry, site)
         os.makedirs(secrets_dir, mode=0o700, exist_ok=True)
         out = Run(mode, d, secrets_dir).go()
-    except (Fail, OSError, ConnectionError, ValueError, KeyError) as e:
+    except (Fail, buckets.Fail, OSError, ConnectionError, ValueError, KeyError) as e:
         print(f"truenas: {e}", file=sys.stderr, flush=True)
         return 1
     print(json.dumps(out))

@@ -4457,6 +4457,123 @@ truenas_run() {
   kill "$FAKE_PID"
 }
 
+# fake_nas with an entry that has storage for tenants, on two free ports
+fake_nas_buckets() {
+  fake_nas
+  read -r P1 P2 < <(python3 -c 'import socket
+a, b = socket.socket(), socket.socket()
+a.bind(("127.0.0.1", 0)); b.bind(("127.0.0.1", 0)); print(a.getsockname()[1], b.getsockname()[1])')
+  P1="$P1" P2="$P2" yq -i -p=json -o=json '.buckets = {"domain": "storage.sin.example.com", "region": "sin", "limit": "10G", "port": (strenv(P1) | tonumber), "admin_port": (strenv(P2) | tonumber)}' "$ENTRY/entry.json"
+}
+
+@test "the truenas kind's buckets: the apps' range before their pool, a limited dataset, a daily snapshot, the app, ctm's token; no secret said; idempotent; verify writes and reads an object" {
+  fake_nas_buckets
+  n() { yq -p=json -o=json -I0 "$1" "$FAKE/state.json"; }
+  truenas_run plan
+  [ "$status" -eq 0 ] || { echo "$output $stderr"; kill "$FAKE_PID"; false; }
+  [ "$(yq -p=json -r '.lines[] | select(.[1] | test("^(apps|app|ctm|dataset tank/buckets)")) | .[1]' <<< "$output" | cut -c1-46 | paste -sd'|')" = "apps: addresses out of 10.244.0.0/16 (was 172.|dataset tank/buckets: at most 10G for the buck|dataset tank/buckets: the containers' alone (5|dataset tank/buckets: a snapshot a day, kept 7|app buckets: Garage and its proxy, https://<bu|ctm's token for the buckets, without the right" ]
+  ! grep -q 'docker.update\|app.create\|pool.dataset.create\|snapshottask.create' "$FAKE/calls"
+  [ -z "$(ls "$SECRETS" 2>/dev/null)" ]
+  truenas_run apply
+  [ "$status" -eq 0 ] || { echo "$output $stderr"; kill "$FAKE_PID"; false; }
+  [ "$(n '[.docker.pool, .docker.address_pools[0].base, .docker.address_pools[1].base]')" = '["tank","10.244.0.0/16","fdd0::/48"]' ]
+  [ "$(grep -c '^docker.update' "$FAKE/calls")" -eq 1 ]
+  [ "$(n '.datasets[] | select(.id == "tank/buckets") | [.refquota.parsed, .quota.parsed]')" = '[10737418240,16106127360]' ]
+  [ "$(n '.perms["/mnt/tank/buckets"] | [.uid, .gid]')" = '[568,568]' ]
+  [ "$(n '.snapshottasks[0] | [.dataset, .lifetime_value, .lifetime_unit]')" = '["tank/buckets",7,"DAY"]' ]
+  # the app: both images by digest, no port of Garage's own, the admin API for this host alone
+  [ "$(n '[.apps.buckets.config.services[].image | test("@sha256:")]')" = '[true,true]' ]
+  [ "$(n '.apps.buckets.config.services.garage | has("ports")')" = false ]
+  [[ "$(n '.apps.buckets.config.configs.haproxy.content')" == *"reject unless { src 127.0.0.1/32 }"* ]]
+  # ctm's token: neither a key's secret nor another token
+  [ "$(n '.garage.tokens | length')" -eq 1 ]
+  [[ "$(n '.garage.tokens[0].scope')" != *GetKeyInfo* && "$(n '.garage.tokens[0].scope')" != *AdminToken* ]]
+  # its secrets are kept 0600 and never said
+  local f
+  for f in buckets-rpc-secret buckets-admin-token buckets-admin.pem buckets-ctm-token; do
+    [ "$(stat -c %a "$SECRETS/$f")" = 600 ] || { echo "$f"; false; }
+    [[ "$output$stderr" != *"$(sed -n 2p "$SECRETS/$f" | grep . || cat "$SECRETS/$f")"* ]] || { echo "$f said"; false; }
+  done
+  ! grep -q 'PRIVATE KEY' "$SECRETS/public/buckets-admin.crt"
+  [ "$(yq -p=json -o=json -I0 '.outputs.buckets | [.endpoint, .region, .admin, .token_file, .certificate]' <<< "$output")" = "[\"https://storage.sin.example.com\",\"sin\",\"https://127.0.0.1:$P2\",\"$SECRETS/buckets-ctm-token\",\"own\"]" ]
+  truenas_run plan
+  [ "$(yq -p=json -o=json -I0 '.lines' <<< "$output")" = '[]' ]
+  # verify: an object written, read, refused without a key; nothing of it left
+  truenas_run verify
+  [ "$(yq -p=json -o=json -I0 '.problems' <<< "$output")" = '[]' ] || { echo "$output"; false; }
+  grep -q '^garage.CreateBucket' "$FAKE/calls"
+  [ "$(n '[.garage.buckets, .garage.keys]')" = '[{},[]]' ]
+  # read without a key: a problem
+  yq -i -p=json -o=json '.garage.open = true' "$FAKE/state.json"
+  truenas_run verify
+  [[ "$(yq -p=json -r '.problems[0]' <<< "$output")" == "the buckets: reading it without a key in a new bucket: 200, not 404" ]]
+  kill "$FAKE_PID"
+}
+
+@test "the truenas kind's buckets: secrets lost are the app's again, a token lost is made anew; a stopped app is started; a changed limit; the site's certificate" {
+  fake_nas_buckets
+  truenas_run apply
+  [ "$status" -eq 0 ] || { echo "$output $stderr"; kill "$FAKE_PID"; false; }
+  local rpc admin
+  rpc="$(cat "$SECRETS/buckets-rpc-secret")" admin="$(cat "$SECRETS/buckets-admin.pem")"
+  rm "$SECRETS"/buckets-*
+  truenas_run apply
+  [ "$status" -eq 0 ] || { echo "$output $stderr"; kill "$FAKE_PID"; false; }
+  [ "$(cat "$SECRETS/buckets-rpc-secret")" = "$rpc" ] && [ "$(cat "$SECRETS/buckets-admin.pem")" = "$admin" ]
+  ! grep -q '^app.update' "$FAKE/calls"
+  [ "$(yq -p=json '.garage.tokens | length' "$FAKE/state.json")" -eq 1 ]
+  yq -i -p=json -o=json '.apps.buckets.state = "STOPPED"' "$FAKE/state.json"
+  truenas_run plan
+  [ "$(yq -p=json -r '.lines[][1]' <<< "$output")" = "app buckets: started (it is STOPPED)" ]
+  yq -i -p=json -o=json '.buckets.limit = "20G"' "$ENTRY/entry.json"
+  truenas_run apply
+  [ "$(yq -p=json '.datasets[] | select(.id == "tank/buckets") | .refquota.parsed' "$FAKE/state.json")" -eq 21474836480 ]
+  # the site's certificate: refused for another name or readable by others, then the app's
+  local c="$BATS_TEST_TMPDIR/site.pem"
+  C="$c" yq -i -p=json -o=json '.buckets.certificate = strenv(C)' "$ENTRY/entry.json"
+  truenas_run plan
+  [[ "$stderr" == *"buckets.certificate: $c: No such file or directory" ]]
+  (umask 077; openssl req -x509 -newkey rsa:2048 -nodes -keyout - -out - -days 30 -subj /CN=x -addext 'subjectAltName=DNS:storage.sin.example.com' > "$c" 2>/dev/null)
+  truenas_run plan
+  [[ "$stderr" == *"is not for both storage.sin.example.com and *.storage.sin.example.com" ]]
+  (umask 077; openssl req -x509 -newkey rsa:2048 -nodes -keyout - -out - -days 30 -subj /CN=x -addext 'subjectAltName=DNS:storage.sin.example.com,DNS:*.storage.sin.example.com' > "$c" 2>/dev/null)
+  chmod 644 "$c"
+  truenas_run plan
+  [[ "$stderr" == *"is readable by others, and holds a key: chmod 600 it" ]]
+  chmod 600 "$c"
+  truenas_run plan
+  [ "$(yq -p=json -r '.lines[][1]' <<< "$output")" = "app buckets: the certificate (its containers are made again: some seconds without it)" ]
+  truenas_run apply
+  [ "$status" -eq 0 ] || { echo "$output $stderr"; kill "$FAKE_PID"; false; }
+  [ "$(yq -p=json -r '.outputs.buckets.certificate' <<< "$output")" = site ]
+  truenas_run verify
+  [ "$(yq -p=json -o=json -I0 '.problems' <<< "$output")" = '[]' ] || { echo "$output"; false; }
+  kill "$FAKE_PID"
+}
+
+@test "the truenas kind's buckets refuse: a key cim does not know, no limit, an apps' range of the site's, apps on another pool, an app of that name that is not cim's" {
+  fake_nas_buckets
+  cp "$ENTRY/entry.json" "$BATS_TEST_TMPDIR/was.json"
+  refused() {
+    cp "$BATS_TEST_TMPDIR/was.json" "$ENTRY/entry.json"
+    yq -i -p=json -o=json "$1" "$ENTRY/entry.json"
+    truenas_run plan
+    [ "$status" -eq 1 ] && [[ "$stderr" == *"$2"* ]] || { echo "$1: $output $stderr"; kill "$FAKE_PID"; false; }
+  }
+  refused '.buckets.size = 1' "nas: buckets.size: not a key cim knows"
+  refused 'del(.buckets.limit)' "nas: buckets.limit: how much all buckets may hold together"
+  refused '.buckets.domain = "storage"' "nas: buckets.domain: the name the buckets are under"
+  refused '.buckets.apps_range = "10.41.0.0/16"' "nas: buckets.apps_range: 10.41.0.0/16 overlaps the site's storage_cidr 10.41.0.0/24"
+  refused '.buckets.admin_port = .buckets.port' "port and admin_port are both"
+  cp "$BATS_TEST_TMPDIR/was.json" "$ENTRY/entry.json"
+  truenas_run plan
+  yq -i -p=json -o=json '.docker.pool = "other"' "$FAKE/state.json"
+  refused '.' "the NAS's apps are on the pool other, not tank: cim does not move them"
+  yq -i -p=json -o=json '.docker.pool = null | .apps.buckets = {"name": "buckets", "custom_app": false, "state": "RUNNING"}' "$FAKE/state.json"
+  refused '.' "the NAS has an app buckets that is not cim's"
+  kill "$FAKE_PID"
+}
+
 # The lines of a truenas.py run's output about the interfaces and the network, joined by |
 nas_net_lines() {
   yq -p=json -r '.lines[] | select(.[1] | test("^(port|network)")) | .[0] + " " + .[1]' <<< "$output" | paste -sd'|' -
@@ -7999,12 +8116,12 @@ PY
   run --separate-stderr "$CIM" cluster offer
   [ "$status" -eq 0 ] || { echo "$output $stderr"; false; }
   o() { yq -p=json -o=json -I0 "$1" <<< "$output"; }
-  [ "$(o 'keys')" = '["site","api","account","zone","range","mtu","cpu","images","storage","vxlan","front_door","s3","ok"]' ]
+  [ "$(o 'keys')" = '["site","api","account","zone","range","mtu","cpu","images","storage","vxlan","front_door","buckets","ok"]' ]
   [ "$(o '[.ok, .api.ok, .account.ok, .zone.ok, .range.ok, .mtu.ok, .cpu.ok, .images.ok, .storage.ok, .vxlan.ok]')" = '[true,true,true,true,true,true,true,true,true,true]' ] || { echo "$output"; false; }
   [ "$(o '[.api.endpoint, .zone.id, .range.cidr, .mtu.bytes, .cpu.type, .storage.id, .account.pool]')" = "[\"http://127.0.0.1:$(cat "$BATS_TEST_TMPDIR/port")\",\"tenants\",\"10.43.0.0/16\",1450,\"x86-64-v3\",\"local-zfs\",\"ctm\"]" ]
   [ "$(o '.images.images')" = '[{"name":"debian-13","volid":"nas-images:import/debian-13.qcow2"}]' ]
   [ "$(o '[.account.token_id, .account.token_file, .account.refused]')" = "[\"ctm@pve!ctm\",\"$(STATE_SG)/secrets/cluster/ctm-api-token\",1]" ]
-  [ "$(o '[.front_door.offered, .front_door.ok, .s3.offered, .s3.ok]')" = '[false,false,false,false]' ]
+  [ "$(o '[.front_door.offered, .front_door.ok, .buckets.offered, .buckets.ok]')" = '[false,false,false,false]' ]
   [[ "$output$stderr" != *t0ken* && "$output$stderr" != *s3cret* ]]
   # what is not so says why, and the whole is not ok
   yq -i -p=json -o=json '.["cim@pve!cim=s3cret"]["/nodes/node3/status"].cpuinfo.flags = "aes popcnt pni sse4_1 sse4_2 ssse3 avx" | .["cim@pve!cim=s3cret"]["/nodes/node3/sdn/zones"] = []' "$API"
@@ -8028,6 +8145,28 @@ PY
   [[ "$output" == *"sg offers nothing to tenants"* ]]
 }
 
+@test "cluster offer: the NAS's buckets: declared and not applied, applied and not answering, each says so; the token's file, never the token" {
+  offer_site
+  o() { yq -p=json -o=json -I0 "$1" <<< "$output"; }
+  cat >> "$SITES/sg/services.yml" <<'YML'
+
+nas: {kind: truenas, address: 10.40.0.20, pool: {name: tank}, buckets: {domain: storage.sin.example.com, region: sin, limit: 10G}}
+YML
+  run --separate-stderr "$CIM" cluster offer
+  [ "$status" -eq 0 ] || { echo "$output $stderr"; false; }
+  [ "$(o '[.ok, .buckets.ok, .buckets.why]')" = '[false,false,"nas declares buckets and is not applied with them (cim service apply nas)"]' ] || { echo "$output"; false; }
+  local d="$(STATE_SG)/runs/services/nas" t="$BATS_TEST_TMPDIR/token"
+  mkdir -p "$d"
+  (umask 077; echo tok1.garagesecret > "$t")
+  openssl req -x509 -newkey rsa:2048 -nodes -keyout /dev/null -out "$BATS_TEST_TMPDIR/c.crt" -days 2 -subj /CN=x 2>/dev/null
+  T="$t" C="$BATS_TEST_TMPDIR/c.crt" yq -n -o=json '.buckets = {"endpoint": "https://storage.sin.example.com", "region": "sin", "admin": "https://127.0.0.1:1", "token_file": strenv(T), "admin_certificate": strenv(C), "limit": 10737418240}' > "$d/outputs.json"
+  run --separate-stderr "$CIM" cluster offer
+  [ "$(o '[.buckets.endpoint, .buckets.region, .buckets.limit, .buckets.ok]')" = '["https://storage.sin.example.com","sin",10737418240,false]' ] || { echo "$output"; false; }
+  [[ "$(o '.buckets.why')" == *"no answer from the buckets at https://127.0.0.1:1"*"(cim service test nas)"* ]]
+  [ "$(o '.buckets.token_file')" = "\"$t\"" ]
+  [[ "$output$stderr" != *garagesecret* ]]
+}
+
 @test "cluster test: each item of the offer; ctm's token reading a VM of cim's fails it, refused passes; the images are the NAS's, said and not failed" {
   offer_site
   run "$CIM" cluster test
@@ -8036,7 +8175,7 @@ PY
     "CPU type x86-64-v3" "images on nas-images" "local-zfs for the tenants' disks"; do
     grep -q "ok: .*$w" <<< "$output" || { echo "$w: $output"; false; }
   done
-  [[ "$output" == *"not offered: front_door"* && "$output" == *"not offered: s3"* ]]
+  [[ "$output" == *"not offered: front_door"* && "$output" == *"not offered: buckets: the site's NAS has no buckets"* ]]
   # it reads the router's VM: failed, and recorded so
   yq -i -p=json -o=json '.["ctm@pve!ctm=t0ken"]["/nodes/node2/qemu/100/config"] = {}' "$API"
   run "$CIM" cluster test

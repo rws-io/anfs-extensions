@@ -61,6 +61,45 @@ writer is the client's uid: a rootless podman container's root is its account's 
 so `mapall: {uid: 1000, gid: 1000, name: node2-snap}`. A share made by hand the same way (the
 user, group, dataset and its owner and mode, the NFS share's networks and mapall) plans no change.
 
+## Buckets
+
+Storage for tenants with S3's protocol, on the NAS itself (`buckets.py`): Garage behind HAProxy, one
+custom app named `buckets`. A tenant reaches a bucket at `https://<bucket>.<domain>`; ctm makes the
+buckets and the keys.
+
+```yaml
+    buckets:
+      domain: storage.sin.example.com   # a bucket is <bucket>.<domain>
+      region: sin                       # what clients sign with
+      limit: 100G                       # all buckets together (G or T)
+      # certificate: /path/site.pem     # for <domain> and *.<domain>: its chain and key in one file, 0600
+      # port: 8443                      # https, the buckets
+      # admin_port: 8444                # https, Garage's admin API
+      # admin_from: [10.40.0.1/32]      # who reaches it; default: this host, as the NAS sees it
+      # apps_range: 10.244.0.0/16       # the apps' own addresses on the NAS, a /24 per app
+      # snapshots: 7                    # days a daily snapshot is kept; 0: none
+```
+
+| Step | What | Once it is so |
+|---|---|---|
+| the apps | `docker.update`: the address range and the pool in one call. TrueNAS's default range is 172.17.0.0/12, which takes in 172.31.x.x: a site on such addresses would lose its way to them | apps on another pool are refused, never moved. A range changed later restarts every app on the NAS |
+| the dataset | `<pool>/buckets`: `limit` for the buckets (refquota), half as much again for its snapshots (quota); owned by 568, mode 700; a snapshot a day | never removed; a limit more than the pool holds is refused |
+| the app | `app.create`, both images by digest, without capabilities, limited in memory and processes. Garage has no port on the NAS. HAProxy ends TLS and sends a GET or HEAD without a signature to Garage's website port, which answers for a public bucket only | a difference is put back (`app.update`): both containers are made again, some seconds without storage. So is a new certificate |
+| the secrets | made by cim, kept in the entry's secrets directory (0600). Lost: read back from the app | |
+| ctm's token | makes and removes buckets and keys; cannot read a key's secret again, nor make a token. `buckets-ctm-token` | one that is lost or refused is made anew, the old one removed |
+
+- **The certificate.** Without `certificate:` the buckets have one of cim's own, in
+  `secrets/services/<entry>/public/buckets-admin.crt`: clients have to be given it. The admin port always
+  has that one. After a renewal run `cim service apply <entry>`; `test` fails 14 days before the end.
+- **`cim service test`** makes a bucket and a key with ctm's token, writes, reads and removes an
+  object, checks that it is refused without a key, and removes them.
+- **The offer** (`cim cluster offer`) has it as `buckets`.
+- **The way in** from outside the site (port 443 on an address of the site's) is the routers'.
+- Proven on TrueNAS 27.0.1 (2027-01-01): made, stopped and started again, a certificate changed, the
+  NAS restarted: the objects were there and the app came back by itself. 25.04's calls are the same by
+  its source, not tried.
+- One NAS, one copy: the buckets are as safe as its pool. Snapshots are on that pool too.
+
 `cim service plan nas` is the playbook's check run: it logs in (the password, before the key) and
 reads, and each step it would take is a line. `apply` takes them; `test` (`cim_verify=true`)
 fails on any step not so, and checks each storage active on every member

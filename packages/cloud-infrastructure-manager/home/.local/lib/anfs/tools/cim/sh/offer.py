@@ -5,7 +5,7 @@ ctm's where the right is ctm's to prove. The standard library only. Changes noth
   offer.py offer|test < request.json
 
 The request (sh/offer.sh): {site, endpoint, insecure, members, token_file, ctm_token_file, zone,
-range, mtu, cpu, storage, images, lan, vxlan: {ok, why}}. The tokens are read from their files,
+range, mtu, cpu, storage, images, lan, buckets, vxlan: {ok, why}}. The tokens are read from their files,
 here, and are never in an argument, the output or an error.
 
 offer prints the offer, one JSON object. Every item has ok, and why when it is not:
@@ -19,7 +19,12 @@ offer prints the offer, one JSON object. Every item has ok, and why when it is n
   images      storage (every node reads it), images: [{name, volid}], for a disk's import_from
   storage     id: the VMs' disks
   vxlan       port: the nodes take it from each other alone (as the cluster's last test found)
-  front_door, s3   offered: false until cim has them
+  buckets     storage for tenants, S3's protocol: endpoint and region (a bucket is <bucket>.<domain>),
+              address and port (where it answers now), admin (Garage's admin API), token_file (ctm's, 0600,
+              on this host), admin_certificate (the one the admin port has, a file), certificate (site:
+              one that clients know; own: cim's), limit (bytes, of all buckets together), count (buckets
+              there are). offered: false at a site whose NAS declares none
+  front_door  offered: false until cim has one
 and ok: every item that is offered is ok. test prints a line per item instead; it fails (1) on
 what the cluster layer makes. The images are the NAS's, a service that comes after the cluster:
 said, and its own test's to fail.
@@ -39,6 +44,7 @@ V3 = V2_AES | {"avx", "avx2", "bmi1", "bmi2", "f16c", "fma", "abm", "movbe", "xs
 V4 = V3 | {"avx512f", "avx512bw", "avx512cd", "avx512dq", "avx512vl"}
 CPUS = {"x86-64-v2": V2, "x86-64-v2-AES": V2_AES, "x86-64-v3": V3, "x86-64-v4": V4}
 # what the cluster layer makes: cim cluster test fails on these alone
+BUCKETS = ("endpoint", "domain", "region", "address", "port", "admin", "token_file", "admin_certificate", "certificate", "limit")
 CLUSTER = ("api", "account", "zone", "range", "mtu", "cpu", "storage")
 
 
@@ -176,6 +182,22 @@ def offer(r):
             raise No(f"storage {r['images']} holds no image (services.yml: the share's images)")
         return {"images": [{"name": v.rsplit("/", 1)[-1].rsplit(".", 1)[0], "volid": v} for v in have]}
 
+    b = r.get("buckets") or {}
+
+    def buckets():
+        if not b.get("admin"):
+            raise No(f"{b['entry']} declares buckets and is not applied with them (cim service apply {b['entry']})")
+        try:
+            with open(b["token_file"]) as f:
+                token = f.readline().strip()
+            req = urllib.request.Request(b["admin"] + "/v2/ListBuckets", headers={"Authorization": f"Bearer {token}"})
+            with urllib.request.urlopen(req, timeout=10, context=ssl.create_default_context(cafile=b["admin_certificate"])) as a:
+                return {"count": len(json.load(a))}
+        except urllib.error.HTTPError as e:
+            raise No(f"Garage refuses ctm's token at {b['admin']}: {e.code} (cim service apply {b['entry']})") from None
+        except (OSError, ValueError) as e:
+            raise No(f"no answer from the buckets at {b['admin']}: {getattr(e, 'reason', None) or e} (cim service test {b['entry']})") from None
+
     out = {
         "site": r["site"],
         "api": item(api, endpoint=r["endpoint"], insecure=r["insecure"]),
@@ -189,7 +211,8 @@ def offer(r):
         "storage": item(lambda: store(r["storage"], "images"), id=r["storage"]),
         "vxlan": {"port": 4789, **r["vxlan"]},
         "front_door": {"offered": False, "ok": False, "why": "cim has no front door yet"},
-        "s3": {"offered": False, "ok": False, "why": "cim has no S3 endpoint yet"},
+        "buckets": (item(buckets, **{k: b.get(k) for k in BUCKETS}) if b
+                    else {"offered": False, "ok": False, "why": "the site's NAS has no buckets (services.yml: the truenas entry's buckets)"}),
     }
     out["ok"] = all(v["ok"] for v in out.values() if isinstance(v, dict) and v.get("offered", True))
     return out
@@ -204,6 +227,7 @@ SAYS = {
     "cpu": "every node has the CPU type {type}",
     "images": "every node reads the images on {storage}",
     "storage": "every node has {id} for the tenants' disks",
+    "buckets": "ctm's token is taken by the buckets at {endpoint}",
 }
 
 
@@ -213,13 +237,14 @@ def test(out):
         v = out[name]
         if v["ok"]:
             print(f"  ok: {says.format(**v)}")
+        elif not v.get("offered", True):
+            print(f"  not offered: {name}: {v['why']}")
         elif name in CLUSTER:
             print(f"  not ok: the offer's {name}: {v['why']}")
             failed = True
         else:
             print(f"  not yet: the offer's {name}: {v['why']} (a service's: not the cluster's to fail)")
-    for name in ("front_door", "s3"):
-        print(f"  not offered: {name}: {out[name]['why']}")
+    print(f"  not offered: front_door: {out['front_door']['why']}")
     return 1 if failed else 0
 
 

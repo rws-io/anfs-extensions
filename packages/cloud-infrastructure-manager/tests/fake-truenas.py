@@ -6,6 +6,9 @@ end). The standard library only; one client at a time.
                            until killed. What it holds is <dir>/state.json (made with the defaults
                            below when missing, so a test can edit it between runs); each call is a
                            line in <dir>/calls: "<method> <params as JSON>".
+
+An app of the truenas kind's buckets: is answered for too, while it runs: Garage's admin API and an
+S3 that looks at no signature, on the ports and with the certificates its compose config has.
 """
 import base64
 import hashlib
@@ -15,6 +18,8 @@ import socket
 import ssl
 import struct
 import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 d = sys.argv[1]
 STATE = os.path.join(d, "state.json")
@@ -38,7 +43,112 @@ DEFAULT = {
     "users": [{"id": 1, "username": "root", "uid": 0, "password_disabled": False,
                "group": {"id": 1, "bsdgrp_gid": 0, "bsdgrp_group": "root"}}], "next_user": 71,
     "perms": {},
+    "docker": {"pool": None, "address_pools": [{"base": "172.17.0.0/12", "size": 24}, {"base": "fdd0::/48", "size": 64}]},
+    "apps": {}, "snapshottasks": [],
+    "garage": {"tokens": [], "buckets": {}, "keys": [], "next": 1},
 }
+SERVERS = []
+
+
+class Garage(BaseHTTPRequestHandler):
+    """Garage as its proxy shows it: the admin API on one port, the buckets on the other."""
+
+    def log_message(self, *a):
+        pass
+
+    def answer(self, status, body=b""):
+        body = body if isinstance(body, bytes) else json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Length", "0" if status == 204 else str(len(body)))
+        self.end_headers()
+        if status != 204:
+            self.wfile.write(body)
+
+    def do(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        with LOCK:
+            s = load()
+            self.admin(s, body) if self.server.admin else self.s3(s, body)
+            save(s)
+
+    do_GET = do_POST = do_PUT = do_DELETE = do
+
+    def admin(self, s, body):
+        g, path, _, query = s["garage"], *self.path.partition("?")
+        if path == "/health":
+            return self.answer(200)
+        method, arg = path.removeprefix("/v2/"), query.partition("=")[2]
+        note(f"garage.{method}", json.loads(body) if body else arg)
+        given = (self.headers.get("Authorization") or "").removeprefix("Bearer ")
+        token = next((t for t in g["tokens"] if t["secretToken"] == given), None)
+        if given != s["apps"]["buckets"]["config"]["services"]["garage"]["environment"]["GARAGE_ADMIN_TOKEN"] \
+                and not (token and method in token["scope"]):
+            return self.answer(403, {"message": "Forbidden: Invalid bearer token"})
+        p, n = json.loads(body) if body else {}, g["next"]
+        g["next"] += 1
+        if method == "ListAdminTokens":
+            return self.answer(200, [{"id": None, "name": "admin_token (from daemon configuration)", "scope": ["*"]}]
+                               + [{k: v for k, v in t.items() if k != "secretToken"} for t in g["tokens"]])
+        if method == "CreateAdminToken":
+            g["tokens"].append({"id": f"tok{n}", "secretToken": f"tok{n}.fakegaragetoken{n}", "name": p["name"], "scope": p["scope"]})
+            return self.answer(200, g["tokens"][-1])
+        if method == "DeleteAdminToken":
+            g["tokens"] = [t for t in g["tokens"] if t["id"] != arg]
+        elif method == "ListBuckets":
+            return self.answer(200, [{"id": k, "globalAliases": [v["name"]]} for k, v in g["buckets"].items()])
+        elif method == "CreateBucket":
+            g["buckets"][f"b{n}"] = {"name": p["globalAlias"], "objects": {}}
+            return self.answer(200, {"id": f"b{n}"})
+        elif method == "DeleteBucket":
+            if g["buckets"][arg]["objects"]:
+                return self.answer(400, {"message": "Bucket is not empty"})
+            del g["buckets"][arg]
+        elif method == "CreateKey":
+            g["keys"].append(f"GK{n}")
+            return self.answer(200, {"accessKeyId": f"GK{n}", "secretAccessKey": f"fakekeysecret{n}"})
+        elif method == "DeleteKey":
+            g["keys"].remove(arg)
+        self.answer(200, {})
+
+    def s3(self, s, body):
+        name = (self.headers.get("Host") or "").split(".")[0]
+        bucket = next((b for b in s["garage"]["buckets"].values() if b["name"] == name), None)
+        signed = any(f"Credential={k}/" in (self.headers.get("Authorization") or "") for k in s["garage"]["keys"])
+        if not bucket or not signed and not s["garage"].get("open"):
+            return self.answer(404 if self.command == "GET" else 403)
+        if self.command == "PUT":
+            bucket["objects"][self.path] = base64.b64encode(body).decode()
+            return self.answer(200)
+        if self.command == "DELETE":
+            bucket["objects"].pop(self.path, None)
+            return self.answer(204)
+        have = bucket["objects"].get(self.path)
+        self.answer(200, base64.b64decode(have)) if have else self.answer(404)
+
+
+def run_app(s, app):
+    """The app's two ports, by its config (none: stopped)."""
+    while SERVERS:
+        srv = SERVERS.pop()
+        srv.shutdown()
+        srv.server_close()
+    if not app or app["state"] != "RUNNING":
+        return
+    c = app["config"]
+    for port, pem in zip(c["services"]["proxy"]["ports"], ("pem", "admin_pem")):
+        f = os.path.join(d, f"{pem}.pem")
+        with open(f, "w") as out:
+            out.write(c["configs"][pem]["content"])
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(f)
+        srv = ThreadingHTTPServer(("127.0.0.1", int(port.split(":")[1])), Garage)
+        srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+        srv.admin = pem == "admin_pem"
+        SERVERS.append(srv)
+        threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+
+
+LOCK = threading.RLock()
 
 
 def load():
@@ -156,8 +266,43 @@ def call(session, method, params):
     elif method == "pool.dataset.create":
         if not any(x["name"] == p[0]["name"].split("/")[0] for x in s["pools"]):
             raise Err(f"[ENOENT] pool for {p[0]['name']} does not exist")
-        s["datasets"].append({"id": p[0]["name"]})
+        s["datasets"].append({"id": p[0]["name"], **{k: {"parsed": p[0][k]} for k in ("quota", "refquota") if k in p[0]}})
         r = {"id": p[0]["name"]}
+    elif method == "pool.dataset.update":
+        for x in s["datasets"]:
+            if x["id"] == p[0]:
+                x.update({k: {"parsed": v} for k, v in p[1].items()})
+                r = x
+    elif method == "pool.snapshottask.query":
+        r = match(s["snapshottasks"], p[0])
+    elif method == "pool.snapshottask.create":
+        r = dict(p[0], id=len(s["snapshottasks"]) + 1)
+        s["snapshottasks"].append(r)
+    elif method == "pool.snapshottask.update":
+        r = [t for t in s["snapshottasks"] if t["id"] == p[0]][0]
+        r.update(p[1])
+    elif method == "docker.config":
+        r = s["docker"]
+    elif method == "docker.status":
+        r = {"status": "RUNNING", "description": ""} if s["docker"]["pool"] else {"status": "UNCONFIGURED", "description": "No pool set"}
+    elif method == "docker.update":
+        s["docker"].update(p[0])
+        r = job(s, s["docker"])
+    elif method == "app.query":
+        r = match([{k: v for k, v in a.items() if k != "config"} for a in s["apps"].values()], p[0])
+    elif method == "app.config":
+        r = s["apps"][p[0]]["config"]
+    elif method in ("app.create", "app.update", "app.start"):
+        name = p[0]["app_name"] if method == "app.create" else p[0]
+        if method == "app.create" and not s["docker"]["pool"]:
+            raise Err("[EFAULT] No pool configured for Docker")
+        a = s["apps"].setdefault(name, {"name": name, "custom_app": True})
+        a["state"] = "RUNNING"
+        conf = p[0] if method == "app.create" else p[1] or {}
+        if "custom_compose_config" in conf:
+            a["config"] = conf["custom_compose_config"]
+        run_app(s, a)
+        r = job(s, True)
     elif method == "sharing.nfs.query":
         r = match(s["shares"], p[0])
     elif method == "sharing.nfs.create":
@@ -301,7 +446,9 @@ def serve(c):
         msg = json.loads(data)
         note(msg["method"], msg.get("params"))
         try:
-            send(c, {"jsonrpc": "2.0", "id": msg["id"], "result": call(session, msg["method"], msg.get("params") or [])})
+            with LOCK:
+                r = call(session, msg["method"], msg.get("params") or [])
+            send(c, {"jsonrpc": "2.0", "id": msg["id"], "result": r})
         except Err as e:
             # a method it does not have: no data, as the real one (api/base/server/ws_handler/rpc.py, 25.04 and 27.0)
             err = {"code": e.code, "message": str(e)}
