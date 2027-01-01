@@ -2,6 +2,7 @@ version: 0.1.0
 description: RWS's console, tenants and their VMs over ctm, for one network and without a login
 upstream: docker.io/library/ruby
 url: https://github.com/rws-io
-# It mounts the doors of ctm that rws/ctm-doors brings here: `depends: [rws/ctm-doors]` once that package is in the source
+# It mounts the doors of ctm, which this brings from other hosts as sockets
+depends: [rws/ctm-doors]
 # No memory: here. It would be a limit too, and a host whose kernel has no memory controller (a Raspberry Pi as it
 # comes) starts no container with one. It takes about 0.5 GB
