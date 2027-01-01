@@ -167,9 +167,10 @@ class WebSocket:
 # --- JSON-RPC ------------------------------------------------------------------------------------
 
 class RPCError(Fail):
-    def __init__(self, method, message, errname=""):
+    def __init__(self, method, message, errname="", code=None):
         super().__init__(f"{method}: {message}")
         self.errname = errname
+        self.code = code  # JSON-RPC's: -32601 is a method this TrueNAS does not have (no errname with it)
 
 
 class RPC:
@@ -203,7 +204,8 @@ class RPC:
                 data = err.get("data") or {} if isinstance(err, dict) else {}
                 detail = (data.get("reason") if isinstance(data, dict) else "") or (
                     err.get("message", "") if isinstance(err, dict) else str(err))
-                raise RPCError(method, self.scrub(str(detail)), data.get("errname", "") if isinstance(data, dict) else "")
+                raise RPCError(method, self.scrub(str(detail)), data.get("errname", "") if isinstance(data, dict) else "",
+                               err.get("code") if isinstance(err, dict) else None)
             return msg.get("result")
 
     def job(self, method, *params, timeout=900):
@@ -713,9 +715,9 @@ class Run:
                 try:
                     self.rpc.job("service.control", "START", "nfs", {"silent": False})
                 except RPCError as e:
-                    if "ENOMETHOD" not in e.errname and "not found" not in str(e).lower():
+                    if e.code != -32601:
                         raise
-                    self.rpc.call("service.start", "nfs")
+                    self.rpc.call("service.start", "nfs", {"silent": False})  # 25.04 has no service.control
             self.todo("~", "nfs service: running", start)
 
     # 6. the Graphite exporter, to the site's telemetry

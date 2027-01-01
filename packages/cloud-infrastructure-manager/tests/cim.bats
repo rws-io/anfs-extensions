@@ -4461,6 +4461,20 @@ nas_net_lines() {
   yq -p=json -r '.lines[] | select(.[1] | test("^(port|network)")) | .[0] + " " + .[1]' <<< "$output" | paste -sd'|' -
 }
 
+@test "the truenas kind on TrueNAS 25.04, which has no service.control: NFS is started with service.start, a failure not silent" {
+  fake_nas
+  truenas_run plan
+  [ "$status" -eq 0 ] || { echo "$output $stderr"; kill "$FAKE_PID"; false; }
+  yq -i -p=json -o=json '.v25_04 = true' "$FAKE/state.json"
+  truenas_run apply
+  [ "$status" -eq 0 ] || { echo "$output $stderr"; kill "$FAKE_PID"; false; }
+  [ "$(yq -p=json -r '.service.state' "$FAKE/state.json")" = RUNNING ]
+  grep -q '^service.start \["nfs", {"silent": false}\]' "$FAKE/calls"
+  truenas_run verify
+  kill "$FAKE_PID"
+  [ "$status" -eq 0 ] || { echo "$output $stderr"; false; }
+}
+
 @test "the truenas kind's interfaces (anfs-pj692): by MAC; the lab's (mgmt DHCP at its address, storage static) no change; mgmt static, storage static alias, route and DNS; commit, checkin; idempotent" {
   fake_nas
   truenas_run plan   # the fake's state made

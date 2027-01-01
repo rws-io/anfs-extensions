@@ -34,7 +34,7 @@ nas:
 | the pool | `pool.create` (a job), `layout` of `disks`, only when the pool is missing and never from a disk another pool or the boot pool has | never changed or destroyed |
 | the shares | `<pool>/<share>` (`pool.dataset.create`), its NFS share: `networks: [storage_cidr]` (or the share's `networks:`), root mapped to root (Proxmox writes as root), enabled | a difference is put back; a share no longer declared is kept, and said |
 | a share's writer | `storage: false` and `mapall: {uid, gid, name}`: the group `name` (`gid`) and the user `name` (`uid`, that group, no password, `/usr/sbin/nologin`) made when missing (`group.create`, `user.create`); the dataset theirs, mode 0750 (`filesystem.setperm`); every client user mapped to them (`mapall_user`, `mapall_group`; no `maproot`) | a user or group of that name with another id, or the id held by another name, is refused (cim renumbers nothing); the user's primary group and a password put back |
-| NFS | bound to `storage_address`, started at boot, running (`service.control START`, else `service.start`) | |
+| NFS | bound to `storage_address`, started at boot, running (`service.control START`; on 25.04, which has none, `service.start`) | |
 | the cluster's storage | through the first member in `cluster.yml`: `pvesm add nfs <entry>-<share> --server <storage_address> --export /mnt/<pool>/<share> --content <content>` (storage.cfg is the cluster's) | `content` set when it differs; a storage of that name that is another type, server or export is refused (pvesm cannot change those) |
 
 **Disk images** (`images:` on a share whose content is `import`): what VMs' disks are made from

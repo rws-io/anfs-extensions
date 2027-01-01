@@ -231,12 +231,17 @@ def call(session, method, params):
     elif method == "service.update":
         s["service"].update(p[1])
         r = s["service"]["id"]
-    elif method == "service.control":
+    elif method == "service.start" and s.get("v25_04"):
+        if p[1] != {"silent": False}:
+            raise Err("a start that fails would be silent")
+        s["service"]["state"] = "RUNNING"
+        r = True
+    elif method == "service.control" and not s.get("v25_04"):
         if p[0] == "START":
             s["service"]["state"] = "RUNNING"
         r = job(s, True)
     else:
-        raise Err(f"Method {method!r} not found", -32601)
+        raise Err("Method does not exist", -32601)
     save(s)
     return r
 
@@ -291,8 +296,11 @@ def serve(c):
         try:
             send(c, {"jsonrpc": "2.0", "id": msg["id"], "result": call(session, msg["method"], msg.get("params") or [])})
         except Err as e:
-            send(c, {"jsonrpc": "2.0", "id": msg["id"],
-                     "error": {"code": e.code, "message": str(e), "data": {"errname": "ENOMETHOD" if e.code == -32601 else "EFAULT", "reason": str(e)}}})
+            # a method it does not have: no data, as the real one (api/base/server/ws_handler/rpc.py, 25.04 and 27.0)
+            err = {"code": e.code, "message": str(e)}
+            if e.code != -32601:
+                err["data"] = {"errname": "EFAULT", "reason": str(e)}
+            send(c, {"jsonrpc": "2.0", "id": msg["id"], "error": err})
 
 
 def main():
