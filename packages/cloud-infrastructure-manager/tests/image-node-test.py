@@ -24,7 +24,7 @@ exec(compile(SCRIPT.read_text(), "image-node", "exec"), node.__dict__)
 
 # One command in many names: what there is, is a file in $FAKE; each call is a line of $FAKE/log
 FAKE = r'''#!/usr/bin/env python3
-import json, os, pathlib, re, sys, time
+import json, os, pathlib, re, subprocess, sys, time
 me, a, d = os.path.basename(sys.argv[0]), sys.argv[1:], pathlib.Path(os.environ["FAKE"])
 with open(d / "log", "a") as f: f.write(" ".join([me, *[x for x in a if len(x) < 200]]) + "\n")
 state = json.loads((d / "state").read_text())
@@ -58,8 +58,8 @@ elif me == "zfs":
         if a[1:3] == ["-t", "all"]: a[3] in sets or no("does not exist")
         else: print("\n".join(s for s in sets if ("@" in s) == ("snapshot" in a)))
     elif a[0] == "snapshot": state["vm"] == "stopped" or state.get("off") or no("the VM runs"); sets.append(a[1]); save()
-    elif a[0] == "clone": "volmode=dev" in a or no("partitions"); sets.append(a[-1]); save()
-    elif a[0] == "destroy": sets.remove(a[1]); save()
+    elif a[0] == "clone": "volmode=dev" in a or no("partitions"); sets.append(a[-1]); save(); link = d / "zvol" / a[-1]; link.parent.mkdir(parents=True, exist_ok=True); late = state.get("late", 0); late is None or subprocess.Popen(["sh", "-c", 'sleep "$1"; ln -s "$2" "$3"', "sh", str(late), str(d / "zd80"), str(link)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    elif a[0] == "destroy": sets.remove(a[1]); save(); (d / "zvol" / a[1]).unlink(missing_ok=True)
 elif me == "systemd-run":
     sys.stdin.read(); print(state.get("cleaned", '{"ok": true, "system": "debian 13.8"}'))
 elif me == "qemu-img":
@@ -79,7 +79,7 @@ class Node(unittest.TestCase):
             f = self.d / "bin" / c
             f.write_text(FAKE)
             f.chmod(0o755)
-        self.env = {**os.environ, "FAKE": str(self.d), "PATH": f"{self.d}/bin:{os.environ['PATH']}", "_CIM_IMAGE_LOCK": str(self.d / "lock"), "_CIM_IMAGE_TICK": "0.02"}
+        self.env = {**os.environ, "FAKE": str(self.d), "PATH": f"{self.d}/bin:{os.environ['PATH']}", "_CIM_IMAGE_LOCK": str(self.d / "lock"), "_CIM_IMAGE_TICK": "0.02", "_CIM_IMAGE_ZVOLS": str(self.d / "zvol")}
         self.state = {"pools": {"ctm/demo": [{"vmid": 4300101, "type": "qemu", "node": "n1"}], "ctm/acme": [{"vmid": 4300201, "type": "qemu", "node": "n1"}]},
                       "vm": "running", "config": {"virtio0": "zfs:vm-4300101-disk-0,size=5G", "ide2": "zfs:vm-4300101-cloudinit,media=cdrom"},
                       "zfs": ["tank/vm-4300101-disk-0"]}
@@ -182,6 +182,15 @@ class Node(unittest.TestCase):
             r = self.go("create", "4300101", "demo", "base", "nas", **state)
             self.assertEqual([r["ok"], r["code"]], [False, code], state)
             self.nothing_left()
+
+    def test_late_device(self):
+        """ZFS makes the clone's device after the command has ended: it is waited for, and a path that is none is never used."""
+        r = self.go("create", "4300101", "demo", "base", "nas", late=0.3)
+        self.assertTrue(r["ok"], r)
+        self.assertIn(f"DeviceAllow={self.d.resolve()}/zd80 rw", self.log)
+        r = self.go("create", "4300101", "demo", "never", "nas", late=None)
+        self.assertEqual([r["code"], "did not make the device" in r["why"]], ["failed", True], r)
+        self.nothing_left(["ctm.demo.base.qcow2", "debian-13.qcow2"])
 
     def test_full(self):
         """No room on the NAS: refused before the VM is touched."""

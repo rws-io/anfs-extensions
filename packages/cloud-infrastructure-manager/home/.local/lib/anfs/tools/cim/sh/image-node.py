@@ -56,6 +56,7 @@ ROOM = 1 << 30                # bytes that stay free, on the NAS and on the node
 SYSTEMS = ("debian",)
 FILES = ("ext2", "ext3", "ext4", "vfat", "xfs", "swap")   # whose free space can be given back whole
 LOCK = os.environ.get("_CIM_IMAGE_LOCK", "/run/lock/cim-image")
+ZVOLS = os.environ.get("_CIM_IMAGE_ZVOLS", "/dev/zvol")   # udev's link to each volume's device
 TICK = float(os.environ.get("_CIM_IMAGE_TICK", "1"))   # a second, shorter in the tests
 
 
@@ -215,8 +216,7 @@ def create(vmid, owner, name, storage):
             took["down"] = time.monotonic() - began
             # no partitions of a guest's for this kernel to look into
             run("zfs", "clone", "-o", "volmode=dev", snapshot, clone)
-            run("udevadm", "settle", wait=60)
-            device = os.path.realpath(f"/dev/zvol/{clone}")
+            device = volume(clone)
             began = time.monotonic()
             system = cleaned(device)
             took["clean"] = time.monotonic() - began
@@ -236,6 +236,18 @@ def create(vmid, owner, name, storage):
                 os.unlink(part)
             for what in (clone, snapshot):
                 away(what)
+
+
+def volume(clone):
+    """A new volume's device. ZFS makes it after `zfs clone` has ended, so udev may have nothing to settle yet:
+    its link, which udev makes last, is waited for."""
+    link = f"{ZVOLS}/{clone}"
+    for _ in range(60):
+        run("udevadm", "settle", wait=60)
+        if os.path.islink(link):
+            return os.path.realpath(link)
+        time.sleep(TICK / 2)
+    raise No("failed", "the node did not make the device of the copy, 30 s after it was asked for")
 
 
 def away(what):
@@ -325,8 +337,8 @@ def cleaned(device):
         out = run(*argv, sys.executable, "-I", "-c", SEND, "clean", device, wait=CLEAN + 60, input=SRC)
     except Stopped:
         raise
-    except No:
-        raise No("failed", f"the cleaning did not end by itself: it has {CLEAN} seconds, and {MEMORY} MiB") from None
+    except No as e:
+        raise No("failed", f"the cleaning did not end by itself (it has {CLEAN} seconds, and {MEMORY} MiB): {e}") from None
     finally:
         # stopped in the middle, it would go on without this one, and hold the clone
         subprocess.run(["systemctl", "stop", unit], capture_output=True)
@@ -484,11 +496,11 @@ def appliance(device):
     """A guest's disk cleaned, in libguestfs's VM. Its system's name."""
     import guestfs
     g = guestfs.GuestFS(python_return_dict=True)
-    g.set_network(False)
-    g.set_memsize(MEMORY)
-    g.set_smp(1)
-    g.add_drive_opts(device, format="raw", readonly=False, discard="enable")
     try:
+        g.set_network(False)
+        g.set_memsize(MEMORY)
+        g.set_smp(1)
+        g.add_drive_opts(device, format="raw", readonly=False, discard="enable")
         g.launch()
         try:
             system = opened(g)
