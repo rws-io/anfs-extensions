@@ -76,6 +76,10 @@ class Fail(Exception):
     pass
 
 
+class Unreachable(Fail):
+    """No connection to the NAS's API: worth another try while its network changes."""
+
+
 def say(msg):
     print(msg, file=sys.stderr, flush=True)
 
@@ -418,7 +422,7 @@ class Run:
         try:
             ws = WebSocket(d["address"], d["port"], API_PATH, timeout=20)
         except (OSError, ConnectionError, ssl.SSLError) as e:
-            raise Fail(f"no API at wss://{d['address']}:{d['port']}{API_PATH} ({e}): TrueNAS 25.04 or later, its web UI up")
+            raise Unreachable(f"no API at wss://{d['address']}:{d['port']}{API_PATH} ({e}): TrueNAS 25.04 or later, its web UI up")
         if os.path.exists(self.pin_file):
             with open(self.pin_file) as f:
                 pin = f.read().strip()
@@ -526,6 +530,12 @@ class Run:
                 stage.append((port, {"ipv4_dhcp": False, "aliases": [{"type": "INET", "address": d["storage_address"],
                                                                       "netmask": d["storage_prefix"]}]},
                               f"port {port['name']} ({mac(port)}): {want} static on the storage network (DHCP off)"))
+        # Nothing configured yet (as installed): TrueNAS runs DHCP on every port, and stops it on each port
+        # left out once one is configured. So mgmt is written down too, as it is, and first.
+        if stage and sum(bool(p.get("ipv4_dhcp")) for p in ports) > 1 and all(p is not mgmt for p, _, _ in stage):
+            if mgmt is None:
+                raise Fail(f"no port of the NAS is configured and none is known as mgmt: set mac to the one at {d['address']}: {listing(ports)}")
+            stage.insert(0, (mgmt, {"ipv4_dhcp": True, "aliases": []}, f"port {mgmt['name']} ({mac(mgmt)}): mgmt, DHCP as it is, written down"))
         if stage:
             self.todo("~", "; ".join(w for _, _, w in stage)
                       + " (interface.update, commit with a 60 s rollback, checkin)", lambda: self.commit(stage))
@@ -539,24 +549,24 @@ class Run:
             raise Fail(f"{d['address']} has network changes pending (its web UI): commit or roll them back first")
         for port, payload, _ in stage:
             self.rpc.call("interface.update", port["id"], payload)
+        deadline = time.time() + 50
         try:
-            self.rpc.call("interface.commit", {"rollback": True, "checkin_timeout": 60})
+            self.rpc.call("interface.commit", {"rollback": True, "checkin_timeout": 60}, timeout=20)
             self.rpc.call("interface.checkin")
             return
         except (OSError, ConnectionError, ssl.SSLError):
             pass
-        deadline = time.time() + 50
         while True:
             try:
                 self.connect()
                 self.login("API_KEY_PLAIN", read_secret(self.key_file, "cim's API key"))
                 self.rpc.call("interface.checkin")
                 return
-            except (OSError, ConnectionError, ssl.SSLError) as e:
+            except (Unreachable, OSError, ConnectionError, ssl.SSLError) as e:
                 if time.time() > deadline:
                     raise Fail(f"{d['address']} did not answer after its network change ({e}): TrueNAS puts the "
                                f"old configuration back by itself within 60 s; look at its console before trying again")
-                time.sleep(3)
+                time.sleep(2)
 
     def network(self, mgmt):
         """The default route and DNS: the site's lan.gateway and lan.dns."""
