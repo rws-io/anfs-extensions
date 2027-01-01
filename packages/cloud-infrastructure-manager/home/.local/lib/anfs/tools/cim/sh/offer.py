@@ -5,7 +5,7 @@ ctm's where the right is ctm's to prove. The standard library only. Changes noth
   offer.py offer|test < request.json
 
 The request (sh/offer.sh): {site, endpoint, insecure, members, token_file, ctm_token_file, zone,
-range, mtu, cpu, storage, images, lan, buckets, vxlan: {ok, why}, only}. The tokens are read from their files,
+range, mtu, cpu, storage, images, own_images, lan, buckets, vxlan: {ok, why}, only}. The tokens are read from their files,
 here, and are never in an argument, the output or an error.
 
 offer prints the offer, one JSON object. Every item has ok, and why when it is not:
@@ -16,7 +16,10 @@ offer prints the offer, one JSON object. Every item has ok, and why when it is n
   range       cidr: the tenants' addresses are out of it
   mtu         bytes, for the tenants' VMs
   cpu         type: one every node has, so that a VM starts on any of them
-  images      storage (every node reads it), images: [{name, volid}], for a disk's import_from
+  images      storage (every node reads it), images: [{name, volid}], for a disk's import_from: the site's.
+              own, where tenants may save images of their own (cim cluster image create): theirs, [{owner,
+              name, volid, disk, size, created}], bytes and epoch. Never among images, so that one who does not
+              know of them cannot take another's for the site's
   storage     id: the VMs' disks
   vxlan       port: the nodes take it from each other alone (as the cluster's last test found)
   buckets     storage for tenants, S3's protocol: endpoint and region (a bucket is <bucket>.<domain>),
@@ -36,12 +39,16 @@ said, and its own test's to fail.
 """
 import ipaddress
 import json
+import re
 import ssl
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 
 POOL = "ctm"
+# a tenant's own image: its file's name, as image-node.py writes it
+OWN, OWN_FILE = "ctm.", re.compile(r"ctm\.([a-z][a-z0-9-]*)\.([a-z][a-z0-9-]*)\.qcow2")
 # qemu-server's CPUConfig.pm: each type's flags, as /proc/cpuinfo names them
 V2 = {"popcnt", "pni", "sse4_1", "sse4_2", "ssse3"}
 V2_AES = V2 | {"aes"}
@@ -210,10 +217,23 @@ def offer(r):
     def images():
         store(r["images"], "import")
         vols = cim.get(f"/nodes/{members[0]}/storage/{r['images']}/content?content=import") or []
-        have = sorted(v["volid"] for v in vols)
+        have = sorted(v["volid"] for v in vols if not v["volid"].split("/", 1)[-1].startswith(OWN))
         if not have:
             raise No(f"storage {r['images']} holds no image (services.yml: the share's images)")
-        return {"images": [{"name": v.rsplit("/", 1)[-1].rsplit(".", 1)[0], "volid": v} for v in have]}
+        out = {"images": [{"name": v.rsplit("/", 1)[-1].rsplit(".", 1)[0], "volid": v} for v in have]}
+        if r.get("own_images"):
+            out["own"] = []
+            for v in sorted(vols, key=lambda v: v["volid"]):
+                m = OWN_FILE.fullmatch(v["volid"].split("/", 1)[-1])
+                if not m:
+                    continue
+                # the list has the file's size alone; the disk's is said of one by itself
+                try:
+                    disk = cim.get(f"/nodes/{members[0]}/storage/{r['images']}/content/{urllib.parse.quote(v['volid'], safe='')}")["size"]
+                except No:
+                    continue    # removed since the list was made
+                out["own"].append({"owner": m[1], "name": m[2], "volid": v["volid"], "disk": disk, "size": v.get("size"), "created": v.get("ctime")})
+        return out
 
     out = {
         "site": r["site"],

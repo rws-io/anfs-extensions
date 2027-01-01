@@ -9,13 +9,13 @@ cim_tenants_declared() {
 }
 
 # What is wrong with cluster.yml's tenants, into REPLY ("" when nothing); each key optional:
-#   tenants: {zone: tenants, storage: local-zfs, images: nas-images, cpu: x86-64-v2-AES}
+#   tenants: {zone: tenants, storage: local-zfs, images: nas-images, own_images: true, cpu: x86-64-v2-AES}
 cim_cluster_tenants_problem() {
   local t k v r all="$SITE_INV/group_vars/all.yml"
   REPLY=""
   t="$(yq '.tenants | tag' "$SITE_CLUSTER")"
   [[ "$t" != '!!null' ]] || return 0
-  [[ "$t" == '!!map' ]] || { REPLY="tenants: a map, e.g. tenants: {images: nas-images} (each key optional: zone, storage, images, cpu)"; return 0; }
+  [[ "$t" == '!!map' ]] || { REPLY="tenants: a map, e.g. tenants: {images: nas-images} (each key optional: zone, storage, images, own_images, cpu)"; return 0; }
   while IFS= read -r k; do
     [[ -n "$k" ]] || continue
     v="$(K="$k" yq -r '.tenants[strenv(K)] // ""' "$SITE_CLUSTER")"
@@ -28,7 +28,10 @@ cim_cluster_tenants_problem() {
              ""|x86-64-v2|x86-64-v2-AES|x86-64-v3|x86-64-v4) ;;
              *) REPLY="tenants.cpu: $v is not x86-64-v2, x86-64-v2-AES, x86-64-v3 or x86-64-v4"; return 0 ;;
            esac ;;
-      *) REPLY="tenants.$k: not a key cim knows (zone, storage, images, cpu)"; return 0 ;;
+      own_images) [[ "$v" == true || "$v" == false || -z "$v" ]] || { REPLY="tenants.own_images: $v is not true or false"; return 0; }
+        [[ "$v" != true || -n "$(yq -r '.tenants.images // ""' "$SITE_CLUSTER")" ]] \
+          || { REPLY="tenants.own_images: they are kept on the images' storage, and tenants.images names none"; return 0; } ;;
+      *) REPLY="tenants.$k: not a key cim knows (zone, storage, images, own_images, cpu)"; return 0 ;;
     esac
   done < <(yq -r '.tenants | keys | .[]' "$SITE_CLUSTER")
   r="$(cim_yq .tenant_supernet "$all")"
@@ -71,7 +74,7 @@ cim_offer_request() {
       "members": .members, "token_file": strenv(TOKEN), "ctm_token_file": strenv(CTM),
       "zone": (.tenants.zone // "tenants"), "range": ($all.tenant_supernet // ""), "mtu": ($all.tenant_mtu // 1450),
       "cpu": (.tenants.cpu // "x86-64-v2-AES"), "storage": (.tenants.storage // $all.guest_datastore // "local-zfs"),
-      "images": (.tenants.images // ""), "lan": ([$all.lan_cidr, $all.storage_cidr] | map(select(. != null))),
+      "images": (.tenants.images // ""), "own_images": (.tenants.own_images // false), "lan": ([$all.lan_cidr, $all.storage_cidr] | map(select(. != null))),
       "buckets": (strenv(BUCKETS) | from_json),
       "vxlan": ({"ok": env(VXOK), "why": strenv(VXWHY)} | with_entries(select(.value != ""))),
       "only": strenv(ONLY)

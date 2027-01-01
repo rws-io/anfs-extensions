@@ -76,6 +76,7 @@
       peers: "{{ dict(cluster_members | zip(cluster_members | map('extract', hostvars, 'target_ip'))) }}"
       storage: "{{ cluster.tenants.storage | default(hostvars[cluster_members[0]].guest_datastore | default('', true), true) | default('local-zfs', true) }}"
       images: "{{ cluster.tenants.images | default('', true) }}"
+      own_images: "{{ cluster.tenants.own_images | default(false) | bool }}"
 
 - name: The members, for the plays after this one
   ansible.builtin.add_host:

@@ -465,7 +465,7 @@ kvm_stubs() {
   local c bad=""
   for c in "site create" "site list" "site show" "site use" "site key" "site agent" "device adopt" "host list" "host show" "host log" \
       "host ssh" "host update" "host plan" "host apply" "host test" "cluster show" "cluster plan" "cluster apply" \
-      "cluster test" "network list" "network show" "network plan" "network apply" "network test" "network destroy" \
+      "cluster test" "cluster image create" "cluster image remove" "network list" "network show" "network plan" "network apply" "network test" "network destroy" \
       "network address list" "network address allocate" "network address release" "network address set" "network address sync" \
       "service list" "service show" "service plan" "service apply" "service test" "service destroy" plan apply test status; do
     run "$CIM" help $c
@@ -4064,7 +4064,7 @@ observed() {
   run "${argv[@]}" --check -e tenant_supernet=10.43.0.0/16 -e ansible_connection=local -e ansible_become=false -e "ansible_python_interpreter=$(command -v python3)" -v
   [ "$status" -eq 0 ] || { echo "$output"; false; }
   flat
-  [[ "$FLAT" == *"tenants: images: '' mtu: 1450 peers: node2: 172.31.1.41 node3: 172.31.1.14 range: 10.43.0.0/16 storage: local-zfs zone: tenants"* ]] || { echo "$output"; false; }
+  [[ "$FLAT" == *"tenants: images: '' mtu: 1450 own_images: false peers: node2: 172.31.1.41 node3: 172.31.1.14 range: 10.43.0.0/16 storage: local-zfs zone: tenants"* ]] || { echo "$output"; false; }
   printf 'name: sg\nmembers: [node2]\nlinks: [ring]\n' > "$SITES/sg/cluster.yml"
   run "${argv[@]}" --check
   [ "$status" -ne 0 ]
@@ -8344,6 +8344,9 @@ true|tenants: a map
 {cpu: host}|tenants.cpu: host is not x86-64-v2
 {images: "a b"}|tenants.images: a b is not a Proxmox storage's name
 {image: x}|tenants.image: not a key cim knows
+{images: x, own_images: 1}|tenants.own_images: 1 is not true or false
+{own_images: true}|tenants.images names none
+{images: nas-images, own_images: true}|[]
 {}|[]
 {zone: t1, storage: local-zfs, images: nas-images, cpu: x86-64-v2-AES}|[]
 CASES
@@ -8457,6 +8460,103 @@ PY
   run "$CIM" cluster offer
   [ "$status" -ne 0 ]
   [[ "$output" == *"sg offers nothing to tenants"* ]]
+}
+
+@test "cluster offer: tenants' own images, each with its owner, apart from the site's; none said where the site keeps none" {
+  offer_site
+  o() { yq -p=json -o=json -I0 "$1" <<< "$output"; }
+  yq -i -p=json -o=json '.["cim@pve!cim=s3cret"] |= ((.["/nodes/node2/storage/nas-images/content?content=import"] += [
+      {"volid": "nas-images:import/ctm.demo.base.qcow2", "size": 1000, "ctime": 5}, {"volid": "nas-images:import/ctm.demo.gone.qcow2", "size": 1, "ctime": 5},
+      {"volid": "nas-images:import/ctm.a.b.c.qcow2", "size": 1, "ctime": 5}])
+    | .["/nodes/node2/storage/nas-images/content/nas-images%3Aimport%2Fctm.demo.base.qcow2"] = {"size": 5368709120, "used": 1000, "format": "qcow2"})' "$API"
+  # a site that does not say own_images: they are not taken for the site's either
+  run --separate-stderr "$CIM" cluster offer
+  [ "$(o '[.images.images[].name]')" = '["debian-13"]' ] || { echo "$output"; false; }
+  [ "$(o '.images | has("own")')" = false ]
+  sed -i 's/images: nas-images/images: nas-images, own_images: true/' "$SITES/sg/cluster.yml"
+  run --separate-stderr "$CIM" cluster offer
+  [ "$(o '[.images.images[].name]')" = '["debian-13"]' ]
+  [ "$(o .images.own)" = '[{"owner":"demo","name":"base","volid":"nas-images:import/ctm.demo.base.qcow2","disk":5368709120,"size":1000,"created":5}]' ] || { echo "$output"; false; }
+}
+
+# image-node.py as a node, by itself (image-node-test.py)
+@test "a tenant's image: what the cleaning takes out, each thing; what it refuses; a guest's links lead nowhere" {
+  run python3 "$BATS_TEST_DIRNAME/image-node-test.py" Clean
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+}
+
+@test "a tenant's image: whose VM, forms, never over a file, and nothing left however it ends" {
+  run python3 "$BATS_TEST_DIRNAME/image-node-test.py" Node
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+}
+
+@test "cluster image: to the node the VM is on, the script and plain words alone; a refusal's exit; nothing at a site that keeps none" {
+  local n
+  tenants_site
+  cat > "$STUBS/ssh" <<'SH'
+#!/usr/bin/env bash
+for a in "$@"; do [[ "$a" != ansible@* ]] || ip="${a#*@}"; done
+[[ "${*: -1}" == "sudo -n python3 -I -c "* ]] || exit 0
+echo "$ip ${*: -1}" >> "$HOME/asked"
+grep -q '^def clean(g)' || exit 3
+[[ "$ip" != "${DEAD:-}" ]] || exit 255
+case "${*: -1}" in
+  *" where 900 demo") echo '{"ok": true, "node": "node3"}' ;;
+  *" where "*) echo '{"ok": false, "code": "unknown", "why": "demo has no VM 901"}' ;;
+  *" create 900 demo base nas-images") echo '{"ok": true, "disk": 5368709120, "size": 268435456, "seconds": {"down": 7.3}}' ;;
+  *" create 900 demo full "*) echo '{"ok": false, "code": "exhausted", "why": "no room"}' ;;
+  *" remove demo base nas-images") echo '{"ok": true, "size": 268435456}' ;;
+  *) echo nothing ;;
+esac
+SH
+  chmod +x "$STUBS/ssh"
+  run "$CIM" cluster image create demo base --vm 900
+  [ "$status" -eq 69 ]
+  [[ "$output" == *"own_images: true"* ]]
+  [ ! -e "$HOME/asked" ]
+  sed -i 's/images: nas-images/images: nas-images, own_images: true/' "$SITES/sg/cluster.yml"
+  run "$CIM" cluster image create demo base --vm 900
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [[ "$output" == *"of VM 900 on node3: 5 GiB disk, 256 MiB kept, the VM was off for 7.3 s"* ]]
+  [ "$(wc -l < "$HOME/asked")" -eq 2 ]
+  run "$CIM" cluster image create demo base --vm 901
+  [ "$status" -eq 65 ]
+  [[ "$output" == *"demo has no VM 901"* ]]
+  run "$CIM" cluster image create demo full --vm 900
+  [ "$status" -eq 75 ]
+  run "$CIM" cluster image create demo odd --vm 900
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"did not say how it ended"* ]]
+  # the first member does not answer: the next one is asked
+  DEAD="$(yq -r '.all.hosts.node2.target_ip' "$SITES/sg/inventory/hosts.yml")" run "$CIM" cluster image remove demo base
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  # a name that is none goes nowhere
+  : > "$HOME/asked"
+  for n in ../x 'a b' 'a;id' '$(id)' a.b A debian-13.qcow2 "$(printf 'a\nb')"; do
+    run "$CIM" cluster image create demo "$n" --vm 900; [ "$status" -eq 64 ] || { echo "$n: $output"; false; }
+    run "$CIM" cluster image create "$n" base --vm 900; [ "$status" -eq 64 ]
+    run "$CIM" cluster image create demo base "--vm=$n"; [ "$status" -eq 64 ]
+    run "$CIM" cluster image remove demo "$n"; [ "$status" -eq 64 ]
+  done
+  [ ! -s "$HOME/asked" ]
+}
+
+@test "tenants' own images: a node without what cleans them is a line of the plan, and fails the verify; not asked for, nothing" {
+  tenants_play
+  export N
+  yq -i '.[0].vars.cluster_md_rule = strenv(N) + "/md.rules" | .[0].vars.cluster_images_package = "no-such-package" | .[0].tasks = [.[0].tasks[0]]' "$BATS_TEST_TMPDIR/p.yml"
+  run "${ARGV[@]}" -e '{"x": 1}' --check -v </dev/null
+  [[ "$output" != *no-such-package* ]]
+  yq -i '.[0].vars.cluster_declared.tenants.own_images = true' "$BATS_TEST_TMPDIR/p.yml"
+  run "${ARGV[@]}" --check -v </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  flat
+  [[ "$FLAT" == *"pve1: no-such-package, which cleans the images tenants save"* ]] || { echo "$output"; false; }
+  [ ! -e "$N/md.rules" ]
+  run "${ARGV[@]}" -e cluster_tenants_verify=true </dev/null
+  [ "$status" -ne 0 ]
+  flat
+  [[ "$FLAT" == *"not so: pve1:"*"no-such-package"* ]]
 }
 
 @test "cluster offer: the NAS's buckets: declared and not applied, applied and not answering, each says so; the token's file, never the token" {
@@ -8581,7 +8681,7 @@ for spec, c in ((S, ['iso']), ({'d': {'url': 'https://x.test/d.qcow2'}}, ['impor
 
 @test "apply and destroy are the host's (real infrastructure): every one declared --host (anfs-dvzsb)" {
   run bash -c '"$1" __hosts | tr "\\0" "\\n" | cut -f1 | sort | tr "\\n" ,' _ "$CIM"
-  [ "$output" = "apply,cluster apply,host apply,media apply,network address release,network address set,network address sync,network apply,network destroy,service apply,service destroy," ] || { echo "$output"; false; }
+  [ "$output" = "apply,cluster apply,cluster image create,cluster image remove,host apply,media apply,network address release,network address set,network address sync,network apply,network destroy,service apply,service destroy," ] || { echo "$output"; false; }
 }
 
 # --- The public addresses (cim network address, rws-xno2; with real packets: linux/packets) -----------

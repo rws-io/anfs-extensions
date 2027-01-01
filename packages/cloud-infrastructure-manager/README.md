@@ -228,6 +228,7 @@ else the only site in `ANFS_CIM_SITES_DIR`. Every list and `cim status` name it 
 | `cim host plan\|apply\|test [HOST…]` | the hosts layer: the hosts named, else every host |
 | `cim cluster show\|plan\|apply\|test` | the cluster |
 | `cim cluster offer` | what the site gives a tenant operator (ctm), as JSON, each item with its `ok` |
+| `cim cluster image create\|remove` | a tenant's VM saved as an image of its own (ctm asks it), and that image removed |
 | `cim network list\|show\|plan\|apply\|test\|destroy [ENTRY…]` | network.yml's entries |
 | `cim network address list\|allocate\|release\|set\|sync` | the site's public addresses: whose, for which VM, what is open |
 | `cim service list\|show\|plan\|apply\|test\|destroy [ENTRY…]` | services.yml's entries |
@@ -423,11 +424,31 @@ away. Not among them: snippets (`Datastore.Allocate` on `local`, where cim's own
 **The offer**, `cim cluster offer`, is what ctm reads, and all it reads of cim's: `api`, `account`
 (its token's id and file), `zone`, `range`, `mtu`, `cpu`, `images`, `storage`, `vxlan`, `buckets`
 (storage for tenants: its endpoint, region, admin API, token file and limit), `front_door`, each with
-`ok` and, when it is not, `why`; `ok` for the whole. `buckets` is `offered: false` at a site whose NAS
+`ok` and, when it is not, `why`; `ok` for the whole. `images.own` is there where tenants may save images. `buckets` is `offered: false` at a site whose NAS
 declares none, the front door until cim has one. `--only buckets` asks that item alone, and Proxmox nothing:
 it has `only: buckets`, every other item is `asked: false` and not `ok`, and so is the whole. `cim cluster test` checks each, trying ctm's token
 on every guest that is not its own (each must be refused); the images are the NAS's, a service that
 comes after the cluster, so none yet is said and does not fail the cluster.
+
+**A tenant's own images** (`tenants: {images: nas-images, own_images: true}`): `cim cluster image create
+<owner> <name> --vm <id>` saves a VM of the tenant's as `ctm.<owner>.<name>.qcow2` on the images'
+storage, beside the site's own, and the offer lists it as `images.own`, never among `images.images`.
+Names that begin `ctm.` are these alone: give a site's image no such name. ctm's token gets no right for it:
+what Proxmox asks for (`VM.Clone`, `Datastore.AllocateTemplate`) would let it copy a whole disk anywhere and
+remove the site's images.
+
+| Step | Where |
+|---|---|
+| the VM is in the pool `ctm/<owner>`, and its one disk is its own | its node, as root, over cim's ssh (`sh/image-node.py`) |
+| shut down, `zfs snapshot`, started again | a few seconds and its boot; a VM that was stopped stays so |
+| a clone of the snapshot, cleaned | in libguestfs's appliance, a VM with no network, in a systemd unit with a user of its own, that one disk, and limits on memory (1.5 GB), processor and time. The guest's file systems are never mounted on the node, and the clone shows its kernel no partitions (`volmode=dev`) |
+| `qemu-img convert -c`, looked at, given its name | under a temporary name until it is whole; never over a file; no backing file, no data file |
+
+The clone, the snapshot and the temporary file go however it ends; those of a run that was killed
+(or a node that went down) with the next one on that node. One at a time on a node. `own_images` has
+`cim cluster apply` install `python3-guestfs` on each node (57 packages, 75 MB, and 600 MB of cache once used),
+mdadm among them, whose udev rule is masked first: it would have the node's kernel put together an array that
+a guest wrote on its disk. A node with md arrays of its own is refused.
 
 A site that stops declaring `tenants:` keeps all of this: tenants run on it. By hand, once no
 VNet is left: `pvesh delete /cluster/sdn/zones/tenants`, `pvesh set /cluster/sdn`, `pveum user

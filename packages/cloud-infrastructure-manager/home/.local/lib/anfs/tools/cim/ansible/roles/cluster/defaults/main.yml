@@ -42,5 +42,8 @@ cluster_ctm_token_file: "{{ (lookup('ansible.builtin.env', '_CIM_STATE') ~ '/sec
 cluster_vxlan_file: /etc/cim/vxlan.nft
 cluster_vxlan_unit: /etc/systemd/system/cim-vxlan.service
 cluster_interfaces_file: /etc/network/interfaces
+# What cleans the images tenants save, and the udev rule of mdadm's that comes with it (own_images)
+cluster_images_package: python3-guestfs
+cluster_md_rule: /etc/udev/rules.d/64-md-raid-assembly.rules
 # How long the zone has to be available on every member after an apply of SDN: tries, 2 s apart
 cluster_sdn_wait_tries: 60

@@ -29,6 +29,7 @@
 #   offer.sh     what the site gives a tenant operator, and its checks (offer.py)
 #   public.sh    the site's public addresses (public.py), and giving them to its router's members
 #                (public-member.sh, which they run)
+#   image.sh     the images tenants save of their VMs (image-node.py, which the nodes run)
 #   setup.sh     the toolchain; util.sh, ip.sh: small things, IPv4 arithmetic
 #
 # STATUS and NEXT, the conventions every list keeps: STATUS, one word or two for where a thing
@@ -45,7 +46,7 @@ fi
 
 # The rest of the library, beside this file
 _cim_d="$(dirname "${BASH_SOURCE[0]}")"
-for _cim_f in paths site key agent util ip logs layers hoststate devices discover hostsfile host sshconfig ansible cluster entries tofu play telemetry mounts lab offer public setup; do
+for _cim_f in paths site key agent util ip logs layers hoststate devices discover hostsfile host sshconfig ansible cluster entries tofu play telemetry mounts lab offer public image setup; do
   # shellcheck source=/dev/null
   source "$_cim_d/$_cim_f.sh"
 done

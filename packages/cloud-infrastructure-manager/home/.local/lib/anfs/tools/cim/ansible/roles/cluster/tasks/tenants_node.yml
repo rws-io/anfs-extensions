@@ -7,6 +7,9 @@
 #     node, by its name (t43* for 10.43.0.0/16). A second table in that file (family bridge).
 #   - /etc/network/interfaces reads interfaces.d, where Proxmox writes SDN's (its manual asks for
 #     the line; an install over Debian may not have it).
+#   - Where tenants save images of their own (own_images): python3-guestfs, which cleans them in a VM of
+#     its own (sh/image-node.py). It brings mdadm, whose udev rule would have this kernel put together a
+#     RAID that a guest wrote on its disk: masked first, on a node with no array of its own.
 # Leaves cluster_node_lines ([[sign, what]]) for tenants.yml's plan. Changes nothing in a check run
 # or a verify; cluster_tenants_verify: true fails on what is not so.
 - name: The rule's file, the unit, interfaces
@@ -39,6 +42,28 @@
   failed_when: false
   check_mode: false
 
+- name: What cleans the tenants' images
+  ansible.builtin.command: dpkg-query -W -f '${db:Status-Status}' {{ cluster_images_package }}
+  register: cluster_n_guestfs
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: cluster_declared.tenants.own_images | default(false)
+
+- name: mdadm's udev rule
+  ansible.builtin.stat:
+    path: "{{ cluster_md_rule }}"
+  register: cluster_n_md
+  when: cluster_declared.tenants.own_images | default(false)
+
+- name: The node's own arrays
+  ansible.builtin.command: cat /proc/mdstat
+  register: cluster_n_mdstat
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: cluster_declared.tenants.own_images | default(false)
+
 - name: Against what it should be
   ansible.builtin.set_fact:
     cluster_n_rules: "{{ cluster_n_peers | cluster_vxlan_rules(cluster_n_vnets) }}"
@@ -49,6 +74,9 @@
          and cluster_n_enabled.stdout | trim == 'enabled'
          and cluster_n_table.results[0].rc == 0 and (cluster_n_table.results[0].stdout | from_json | cluster_vxlan_ok(cluster_n_peers))
          and cluster_n_table.results[1].rc == 0 and (cluster_n_table.results[1].stdout | from_json | cluster_fence_ok(cluster_n_vnets)) }}
+    cluster_n_images_ok: >-
+      {{ not (cluster_declared.tenants.own_images | default(false))
+         or ((cluster_n_guestfs.stdout | default('')) == 'installed' and (cluster_n_md.stat.lnk_source | default('')) == '/dev/null') }}
     cluster_n_source_ok: "{{ (cluster_n_files.results[2].content | default('') | b64decode) is search('(?m)^\\s*source(-directory)?\\s+(/etc/network/)?interfaces\\.d(/\\*|/)?\\s*$') }}"
     cluster_n_missing: "{{ cluster_n_tools.results | rejectattr('rc', 'equalto', 0) | map(attribute='item') | map('split') | map('last') | list }}"
   vars:
@@ -77,6 +105,7 @@
     cluster_node_lines: >-
       {{ ([] if cluster_n_rules_ok else [['~', inventory_hostname ~ ': UDP 4789 (VXLAN) from the other nodes alone, nothing from the tenants (' ~ (cluster_declared.tenants.range | cluster_tenants_vnets) ~ ') to the node (' ~ cluster_vxlan_file ~ ')']])
          + ([] if cluster_n_source_ok else [['~', inventory_hostname ~ ': ' ~ cluster_interfaces_file ~ ' reads interfaces.d (where SDN is written)']])
+         + ([] if cluster_n_images_ok else [['~', inventory_hostname ~ ': ' ~ cluster_images_package ~ ', which cleans the images tenants save; mdadm, which comes with it, leaves the guests disks alone (' ~ cluster_md_rule ~ ')']])
          + (cluster_n_missing | map('regex_replace', '^(.*)$', inventory_hostname ~ ': \\1 is not there, and a Proxmox VE node has it') | map('regex_replace', '^', '~\t') | map('split', '\t') | list) }}
 
 - name: A node has nftables and ifupdown2
@@ -126,6 +155,36 @@
     - not ansible_check_mode
     - not (cluster_tenants_verify | default(false) | bool)
     - not cluster_n_source_ok
+
+- name: A node with arrays of its own needs mdadm's rule
+  ansible.builtin.assert:
+    that: cluster_n_mdstat.stdout | default('') is not search('(?m)^md')
+    fail_msg: "{{ inventory_hostname }} has an md array of its own, which mdadm's udev rule puts together: tenants.own_images would mask it"
+    quiet: true
+  when: &images
+    - not ansible_check_mode
+    - not (cluster_tenants_verify | default(false) | bool)
+    - not cluster_n_images_ok
+
+- name: mdadm puts no array together by itself (before it is there)
+  ansible.builtin.file:
+    src: /dev/null
+    dest: "{{ cluster_md_rule }}"
+    state: link
+    force: true
+  when: *images
+
+- name: What cleans the tenants' images is installed
+  ansible.builtin.apt:
+    name: "{{ cluster_images_package }}"
+    install_recommends: false
+    update_cache: true
+    cache_valid_time: 3600
+  when: *images
+
+- name: udev knows
+  ansible.builtin.command: udevadm control --reload
+  when: *images
 
 - name: It is so
   ansible.builtin.assert:

@@ -497,6 +497,33 @@ asked: false and not ok, and ok for the whole is false. It is no whole offer. Ch
   --example "cim cluster offer --only buckets | jq .buckets.ok" \
   --example "cim cluster offer | jq .cpu.type"
 
+cli_group "cluster image" "The images tenants save of their VMs
+
+On the images' storage, each its tenant's alone, where cluster.yml's tenants says own_images: true.
+cim cluster offer lists them (images.own)."
+cli_cmd "cluster image create" "A tenant's VM saved as an image of that tenant's
+
+For a site whose cluster.yml says own_images: true under tenants; ctm asks it. The VM is shut down by its
+power button (90 seconds at most), its disk's snapshot taken, and it is started again: a few seconds
+and its boot. A copy of the disk is then cleaned on its node, and kept on the images' storage,
+compressed, as ctm.<owner>.<name>.qcow2; cim cluster offer lists it (images.own).
+
+Cleaned away: ssh host keys, the machine's id, what cloud-init did, every user's .ssh, passwords,
+DHCP leases, logs, shell histories, temporary files, swap, and what was deleted. What a program
+keeps elsewhere is not: a key or a password in its own files goes with the image. A disk that is
+not Debian's, or cannot be read whole (encrypted, LVM), is refused.
+
+The VM has to be in the owner's pool, ctm/<owner>. No image is written over. It ends with its work
+undone or done: 65 refused, 75 something else is on, 1 failed." --host "${_site[@]}" \
+  --arg "owner: The tenant, as its pool names it" --arg "name: The image's: 1 to 40 lower-case letters, digits and dashes" \
+  --opt "--vm VMID: The VM's ID" \
+  --example "cim cluster image create demo web-base --vm 4300101"
+cli_cmd "cluster image remove" "A tenant's image removed
+
+Its file is gone for good. The VMs that were made from it have disks of their own, and stay." --host "${_site[@]}" \
+  --arg "owner: The tenant, as its pool names it" --arg "name: The image's" \
+  --example "cim cluster image remove demo web-base"
+
 cli_group network "The network: network.yml's entries, standing on the cluster
 
 One entry per top-level key, naming its kind (cim kinds): the router, ... Each is planned,
