@@ -136,6 +136,13 @@ variable "entry" {
     # dnsmasq as the legs' DNS forwarder (to the site's lan.dns), no DHCP. Off by default.
     dnsmasq = optional(bool, false)
 
+    # Whom dnsmasq asks: servers, in place of lan.dns (which tells a tenant the site's own names), and
+    # zones, each by a server of its own: {acme.example.com: 192.0.2.14}
+    dns = optional(object({
+      servers = optional(list(string), [])
+      zones   = optional(map(string), {})
+    }), {})
+
     # WireGuard (wg0): off unless given. The private key is made on the member at first boot
     # (a rebuild is a new key); keys from vsm and the sites' peers are anfs-llj7.
     wireguard = optional(object({

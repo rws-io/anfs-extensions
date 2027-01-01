@@ -29,7 +29,7 @@ offer prints the offer, one JSON object. Every item has ok, and why when it is n
               there are). offered: false at a site whose NAS declares none
   dns         a DNS server for tenants' domains: api (PowerDNS's, by a proxy), token_file (this site's, 0600, on this host),
               certificate (the server's, a file), server and port (where names are answered), nameservers, catalog,
-              parents (what a tenant's domain is under), reserved (never a tenant's), count (zones there are, of every
+              parents (what a tenant's domain is under), reserved (never a tenant's), resolver (gateway: the tenants' routers answer for names; else empty), count (zones there are, of every
               site). offered: false at a site with no tenant-dns service
   front_door  offered: false until cim has one
 and ok: every item that is offered is ok.
@@ -61,7 +61,7 @@ V4 = V3 | {"avx512f", "avx512bw", "avx512cd", "avx512dq", "avx512vl"}
 CPUS = {"x86-64-v2": V2, "x86-64-v2-AES": V2_AES, "x86-64-v3": V3, "x86-64-v4": V4}
 # what the cluster layer makes: cim cluster test fails on these alone
 BUCKETS = ("endpoint", "domain", "region", "address", "port", "admin", "token_file", "admin_certificate", "certificate", "limit")
-DNS = ("api", "token_file", "certificate", "server", "port", "nameservers", "catalog", "parents", "reserved")
+DNS = ("api", "token_file", "certificate", "server", "port", "nameservers", "catalog", "parents", "reserved", "resolver")
 CLUSTER = ("api", "account", "zone", "range", "mtu", "cpu", "storage")
 ITEMS = ("api", "account", "zone", "range", "mtu", "cpu", "images", "storage", "vxlan", "front_door", "buckets", "dns")
 

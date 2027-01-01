@@ -161,9 +161,10 @@ locals {
     local.pair ? { "/etc/keepalived/keepalived.conf" = local.keepalived[n] } : {},
     local.s.dnsmasq ? {
       "/etc/dnsmasq.d/cim.conf" = join("\n", concat(
-        ["# cim: DNS for the legs, forwarded to the site's resolvers; no DHCP", "bind-dynamic", "no-resolv", "except-interface=lan"],
+        ["# cim: DNS for the legs, forwarded; no DHCP", "bind-dynamic", "no-resolv", "except-interface=lan"],
         [for i in local.leg_ifs : "interface=${i}"],
-        [for d in local.lan.dns : "server=${d}"],
+        [for z, d in local.s.dns.zones : "server=/${z}/${d}"],
+        [for d in(length(local.s.dns.servers) > 0 ? local.s.dns.servers : local.lan.dns) : "server=${d}"],
         [""],
       ))
     } : {},
@@ -312,6 +313,17 @@ resource "terraform_data" "guards" {
     precondition {
       condition     = !local.s.dnsmasq || length(local.s.legs) > 0
       error_message = "dnsmasq: it answers on the legs alone, and the entry has none."
+    }
+    precondition {
+      condition     = local.s.dnsmasq || length(local.s.dns.servers) + length(local.s.dns.zones) == 0
+      error_message = "dns: whom dnsmasq asks, and the entry has no dnsmasq: true."
+    }
+    precondition {
+      condition = alltrue(concat(
+        [for d in concat(local.s.dns.servers, values(local.s.dns.zones)) : can(regex("^[0-9]{1,3}(\\.[0-9]{1,3}){3}(#[0-9]{1,5})?$", d))],
+        [for z in keys(local.s.dns.zones) : can(regex("^([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+[a-z]{2,}$", z))],
+      ))
+      error_message = "dns: servers are addresses, and zones {<domain>: <address>}, either with #<port> when it is not 53."
     }
   }
 }

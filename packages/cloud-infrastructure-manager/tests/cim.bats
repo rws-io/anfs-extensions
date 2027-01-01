@@ -6338,7 +6338,7 @@ s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(("127.0.0.1", int(s
   mkdir -p "$ENTRY" "$BATS_TEST_TMPDIR/secrets"; chmod 700 "$BATS_TEST_TMPDIR/secrets"; token="$BATS_TEST_TMPDIR/secrets/token"
   echo '{"name": "sg"}' > "$ENTRY/site.json"
   printf 'all: {hosts: {}}\n' > "$BATS_TEST_TMPDIR/hosts.yml"
-  echo '{"name": "names", "kind": "tenant-dns", "server": "127.0.0.1", "api": "https://127.0.0.1:1", "nameservers": ["ns.sin.example.com"], "parents": ["example.com"], "reserved": ["sin.example.com"]}' > "$ENTRY/entry.json"
+  echo '{"name": "names", "kind": "tenant-dns", "server": "127.0.0.1", "api": "https://127.0.0.1:1", "nameservers": ["ns.sin.example.com"], "parents": ["example.com"], "reserved": ["sin.example.com"], "resolver": "gateway"}' > "$ENTRY/entry.json"
   export ANSIBLE_CONFIG="$ans/ansible.cfg" ANSIBLE_COLLECTIONS_PATH="$TEST_COLLECTIONS" PYTHONDONTWRITEBYTECODE=1 PYTHONWARNINGS=ignore
   PLAY=("$venv/bin/ansible-playbook" -i "$BATS_TEST_TMPDIR/hosts.yml" "$CIM_LIB/kinds/tenant-dns/playbook.yml"
     -e "entry_dir=$ENTRY" -e "secrets_dir=$BATS_TEST_TMPDIR/secrets" -e "ansible_python_interpreter=$venv/bin/python")
@@ -6363,7 +6363,7 @@ s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(("127.0.0.1", int(s
   run "${PLAY[@]}" </dev/null
   [ "$status" -eq 0 ] || { echo "$output"; false; }
   [ "$(tr -d '\n' < "$token" | sha256sum | cut -c1-64)" = "$digest" ]
-  [ "$(yq -p=json -o=json -I0 '.dns | [.server, .parents, .reserved, .catalog, .token_file]' "$ENTRY/outputs.json")" = "[\"127.0.0.1\",[\"example.com\"],[\"sin.example.com\"],\"\",\"$token\"]" ]
+  [ "$(yq -p=json -o=json -I0 '.dns | [.server, .parents, .reserved, .catalog, .resolver, .token_file]' "$ENTRY/outputs.json")" = "[\"127.0.0.1\",[\"example.com\"],[\"sin.example.com\"],\"\",\"gateway\",\"$token\"]" ]
   run "${PLAY[@]}" --check </dev/null; [ "$(pdn_lines)" = "" ]
   run "${PLAY[@]}" -e cim_verify=true </dev/null
   [ "$status" -eq 0 ] || { echo "$output"; false; }

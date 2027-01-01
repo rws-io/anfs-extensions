@@ -11,6 +11,7 @@
 #     nameservers: [ns.sin.rws.example.com]
 #     parents: [rws.example.com]   # what tenants' domains are under
 #     reserved: [sin.rws.example.com]   # never a tenant's, nor what is in it, nor what it is in
+#     resolver: gateway            # new instances ask their own network's router: once the routers answer (README.md)
 #     certificate: |               # the server's (its entry's outputs: cim service show <entry> --json); no secret
 #       -----BEGIN CERTIFICATE-----
 #
@@ -35,16 +36,17 @@
     - name: Each is what it has to be
       ansible.builtin.assert:
         that:
-          - tdn_entry.keys() | difference(['name', 'kind', 'server', 'port', 'api', 'nameservers', 'parents', 'reserved', 'certificate', 'catalog']) | length == 0
+          - tdn_entry.keys() | difference(['name', 'kind', 'server', 'port', 'api', 'nameservers', 'parents', 'reserved', 'certificate', 'catalog', 'resolver']) | length == 0
           - tdn_server is match('^([0-9]{1,3}\.){3}[0-9]{1,3}$')
           - tdn_api is match('^https://[A-Za-z0-9.-]+(:[0-9]+)?$')
           - tdn_entry.parents | default([], true) | length > 0
           - tdn_entry.parents is not string and tdn_entry.reserved | default([], true) is not string and tdn_entry.nameservers | default([], true) is not string
           - (tdn_entry.parents + (tdn_entry.reserved | default([], true)) + (tdn_entry.nameservers | default([], true))) | reject('match', tdn_name) | list | length == 0
+          - tdn_entry.resolver | default('', true) in ['', 'gateway']
           - tdn_pem == '' or ('-----BEGIN CERTIFICATE-----' in tdn_pem and 'PRIVATE KEY' not in tdn_pem)
         fail_msg: >-
           {{ tdn_entry.name }}: server: an IPv4 address; api: https://<address>:<port>; parents: a list of at least one domain;
-          reserved and nameservers: lists of domain names; certificate: the server's own, and no key
+          reserved and nameservers: lists of domain names; certificate: the server's own, and no key; resolver: gateway, or none
         quiet: true
 
     - name: The token there is
@@ -139,7 +141,8 @@
         content: >-
           {{ {'dns': {'api': tdn_api, 'token_file': secrets_dir ~ '/token', 'certificate': tdn_state ~ '/server.pem', 'server': tdn_server, 'port': tdn_port,
                       'nameservers': tdn_entry.nameservers | default([], true), 'catalog': tdn_entry.catalog | default('', true),
-                      'parents': tdn_entry.parents, 'reserved': tdn_entry.reserved | default([], true)},
+                      'parents': tdn_entry.parents, 'reserved': tdn_entry.reserved | default([], true),
+                      'resolver': tdn_entry.resolver | default('', true)},
               'digest': tdn_digest.stdout} | to_nice_json }}
         mode: "0644"
       changed_when: false

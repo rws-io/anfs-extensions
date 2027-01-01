@@ -390,6 +390,56 @@ run "exposed_outside_block" {
   expect_failures = [terraform_data.guards]
 }
 
+run "dnsmasq_asks_whom_the_entry_says" {
+  command = plan
+  variables {
+    entry = {
+      name    = "edge"
+      kind    = "router"
+      image   = { file_id = "local:import/r.qcow2" }
+      members = { router1 = { node = "node1" } }
+      legs    = [{ name = "acme", bridge = "acme", cidr = "10.0.1.0/24", vip = 1, first = 2 }]
+      dnsmasq = true
+      dns     = { servers = ["1.1.1.1", "9.9.9.9"], zones = { "sin.rws.example.com" = "192.0.2.14" } }
+    }
+  }
+  assert {
+    condition     = endswith(output.files.router1["/etc/dnsmasq.d/cim.conf"], "interface=leg1\nserver=/sin.rws.example.com/192.0.2.14\nserver=1.1.1.1\nserver=9.9.9.9\n")
+    error_message = "dnsmasq: the zone by its own server, the rest by the entry's, and not by the site's"
+  }
+}
+
+run "dns_without_dnsmasq" {
+  command = plan
+  variables {
+    entry = {
+      name    = "edge"
+      kind    = "router"
+      image   = { file_id = "local:import/r.qcow2" }
+      members = { router1 = { node = "node1" } }
+      legs    = [{ name = "acme", bridge = "acme", cidr = "10.0.1.0/24", vip = 1, first = 2 }]
+      dns     = { zones = { "example.com" = "192.0.2.14" } }
+    }
+  }
+  expect_failures = [terraform_data.guards]
+}
+
+run "dns_zone_that_is_none" {
+  command = plan
+  variables {
+    entry = {
+      name    = "edge"
+      kind    = "router"
+      image   = { file_id = "local:import/r.qcow2" }
+      members = { router1 = { node = "node1" } }
+      legs    = [{ name = "acme", bridge = "acme", cidr = "10.0.1.0/24", vip = 1, first = 2 }]
+      dnsmasq = true
+      dns     = { zones = { "example.com/" = "192.0.2.14" } }
+    }
+  }
+  expect_failures = [terraform_data.guards]
+}
+
 run "dnsmasq_without_legs" {
   command = plan
   variables {
