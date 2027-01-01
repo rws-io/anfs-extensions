@@ -222,3 +222,47 @@ PY
   ok storage-pool list --site lab --json
   [ "$output" = "[]" ]
 }
+
+@test "buckets: the list is copied off the host after each change; without a copy a warning, and the change stands" {
+  local d="$T/nas/ctm/lab" list="$STATE/sites/lab/buckets.json" i
+  export ANFS_CTM_SNAPSHOTS="$T/nas"
+  ok bucket create acme files --json; [[ "$stderr" != *warning* ]]
+  cmp "$d/$(ls "$d" | tail -1)" "$list"
+  [ "$(stat -c %a "$d" "$d/$(ls "$d" | tail -1)" | xargs)" = "700 600" ]
+  i="$(ls "$d" | wc -l)"; ok bucket show acme files; [ "$(ls "$d" | wc -l)" = "$i" ]
+  for i in $(seq 12); do python3 -IB "$PKG/home/.local/lib/anfs/tools/ctm/sh/buckets.py" copy "$list" "$d"; done
+  [ "$(ls "$d" | wc -l)" = 10 ]
+  ok bucket-key create acme files app
+  cmp "$d/$(ls "$d" | tail -1)" "$list"; [ "$(ls "$d" | wc -l)" = 10 ]
+  # lost, and put back as the help says
+  rm "$list"; [ "$("$CTM" bucket list acme --json)" = "[]" ]
+  install -D -m 600 "$d/$(ls "$d" | tail -1)" "$list"
+  fine files
+  # the share does not take it
+  : > "$T/full"; export ANFS_CTM_SNAPSHOTS="$T/full"
+  ok bucket update acme files --public; [[ "$stderr" == *"warning"*"no copy of lab's list"* ]]
+  ok bucket update acme files --no-public --json; [[ "$stderr$output" == *"no copy of lab's list"* ]]
+  [ "$(res .public)" = false ]
+}
+
+@test "buckets: a tenant of the same name in another environment is another: it sees none, has no key and removes none" {
+  ok bucket create acme files --max-size 2G
+  ok bucket-key create acme files app
+  [ "$(yq -p=json '.buckets.files.owner' "$STATE/sites/lab/buckets.json")" = lab/acme ]
+  # a second file, which ctm itself would not make
+  mkdir -p "$ANFS_CTM_TENANTS_DIR/prod"; cp -R "$ANFS_CTM_TENANTS_DIR/lab/acme" "$ANFS_CTM_TENANTS_DIR/prod/acme"
+  ok bucket list prod/acme --json; [ "$output" = "[]" ]
+  ok bucket-key list prod/acme --json; [ "$output" = "[]" ]
+  go __complete bucket-key create prod/acme ""; [[ "$output" != *files* ]]
+  go bucket show prod/acme files --json; refused 1 "name unknown"
+  [[ "$stderr" == *"acme has no bucket files"* && "$stderr" != *"lab/acme"* ]]
+  go bucket remove prod/acme files --force -y --json; refused 1 "name unknown"
+  go bucket-key create prod/acme files mine --json; refused 1 "bucket unknown"
+  go bucket-key remove prod/acme files app -y --json; refused 1 "bucket unknown"
+  go bucket update prod/acme files --public --json; [ "$status" -ne 0 ]
+  go bucket create prod/acme files --json; [ "$status" -ne 0 ]
+  # the first's is as it was
+  [ "$(g '.buckets[0] | [.websiteAccess, (.keys | length)]')" = '[false,1]' ]
+  ok bucket show lab/acme files; ok bucket-key list lab/acme --json
+  [ "$(yq -p=json length <<< "$output")" = 1 ]
+}

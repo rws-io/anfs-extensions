@@ -168,6 +168,9 @@ uses it has a key of that bucket's alone.
   Garage cannot ask for it.
 - `ctm test` compares each bucket with the list: its size, who reads it, its origins, its keys' rights.
   `ctm bucket update` puts back what was changed by hand.
+- The list is the only record of whose a bucket is. After each change a copy goes to the NAS, where the host mounts its
+  share for snapshots (`/mnt/nas/snapshots/ctm/<site>/`, the last 10; `ANFS_CTM_SNAPSHOTS` is another directory). One that
+  fails is a warning. `ctm help storage` has how to put it back.
 - A tenant with buckets is not destroyed. A bucket with objects is not removed without `--force`.
 
 `sh/buckets.py` is all of it. The list is written before Garage is asked, so a run that ends in between leaves the

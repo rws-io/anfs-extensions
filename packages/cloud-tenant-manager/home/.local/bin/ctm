@@ -653,6 +653,21 @@ use_lockfile in a bucket.
 
 There is one copy, on the site's NAS: keep another of what must not be lost.
 
+THE LIST (for whoever runs ctm)
+
+Whose each bucket is, its settings and its keys' IDs are in ctm's state alone:
+~/.local/state/anfs/tools/ctm/sites/<site>/buckets.json. No secret is in it. After each
+change a copy goes to the site's NAS, where this host has its share for snapshots mounted:
+/mnt/nas/snapshots/ctm/<site>/buckets-<time>.json, the last 10. A copy that fails is a
+warning. Without the mount there is none, and nothing says so.
+Lost, the newest copy is put back before any other change of a bucket there:
+
+  cd /mnt/nas/snapshots/ctm/<site>
+  install -D -m 600 "$(ls buckets-*.json | tail -1)" ~/.local/state/anfs/tools/ctm/sites/<site>/buckets.json
+  ctm test <tenant>                       each bucket, against what the storage has
+
+A bucket made after that copy is not in it: its name then answers taken, to everyone.
+
 ON THE DOOR (ctm help door). Each acts at once: no plan, no apply
 
   ctm.storage_pool.list {site}
@@ -833,7 +848,7 @@ complete_instance() { complete_name; }
 # The tenant's buckets, from the sites' lists
 complete_bucket() {
   ctm_ref "${CLI_COMPLETE_ARGS[0]:-}" 2>/dev/null || return 0
-  ctm_buckets_names "$TENANT"
+  ctm_buckets_names "$REF"
 }
 
 _tenant_rows() {
@@ -1950,7 +1965,7 @@ _bucket_result() {
 # The tenant's buckets at SITE as rows; the storage not answering, they are there all the same
 _bucket_rows() {
   local why
-  [[ "$(ctm_buckets_count "$TENANT")" != 0 ]] || return 0
+  [[ "$(ctm_buckets_count "$REF")" != 0 ]] || return 0
   # in a shell of its own: a site that does not offer it now ends that alone
   STORED="$(CLI_JSON=false ctm_stored 2>/dev/null; printf '%s' "$STORED")" || STORED=""
   ctm_buckets list || ctm_buckets_no
@@ -1967,7 +1982,7 @@ cmd_storage_pool_list() {
   [[ "$SITE" =~ ^[a-z][a-z0-9-]*$ ]] || cli_field_err site invalid "$SITE is not a site's name"
   ctm_offer
   if [[ "$(yq -p=json -oy '.buckets.ok // false' <<< "$OFFER")" == true ]]; then
-    TENANT=-/- STORED="$(yq -p=json -o=json -I=0 '.buckets' <<< "$OFFER")"
+    REF=-/- STORED="$(yq -p=json -o=json -I=0 '.buckets' <<< "$OFFER")"
     ctm_buckets pool || ctm_buckets_no
     anfs_row buckets "$(ctm_b .total)" "$(ctm_b .free)" "$(ctm_b .region)" "$(ctm_b .endpoint)" "$(ctm_b .certificate)"
   fi | anfs_table
@@ -2030,7 +2045,7 @@ cmd_bucket_remove() {
 
 _bucket_key_rows() {
   local -a row
-  [[ "$(ctm_buckets_count "$TENANT")" != 0 ]] || return 0
+  [[ "$(ctm_buckets_count "$REF")" != 0 ]] || return 0
   ctm_buckets key-list || ctm_buckets_no
   ctm_b '.rows[] | [.name, .bucket, .access, .access_key_id, .site] | @tsv' | while IFS=$'\t' read -r -a row; do
     anfs_row "${row[@]}"
@@ -2317,7 +2332,7 @@ cmd_test() {
     FOUND+=$'\n'"$detail"
     [[ "$(ctm_p '.checks | any_c(.[1] == "failed")')" != true ]] || rc=1
   fi
-  if [[ "$(ctm_buckets_count "$TENANT")" != 0 ]]; then
+  if [[ "$(ctm_buckets_count "$REF")" != 0 ]]; then
     STORED="$(yq -p=json -o=json -I=0 '.buckets | select(.ok) // null' <<< "$OFFER")"
     if ctm_buckets test; then detail="$(ctm_b '.checks[] | @tsv')"
     else detail="buckets"$'\t'"failed"$'\t'"$(ctm_b .error.why)"
@@ -2365,7 +2380,7 @@ cmd_destroy() {
   ctm_lock
   d="$(ctm_state_dir)"
   # what is in them is not ctm's to lose on the way
-  [[ "$(ctm_buckets_count "$TENANT")" == 0 ]] \
+  [[ "$(ctm_buckets_count "$REF")" == 0 ]] \
     || anfs_die_next "ctm bucket list $REF" "$REF has buckets at $SITE: remove each first (ctm bucket remove)"
   # only the way in is asked of the offer: a site that offers less than it did still lets go
   ctm_way_in

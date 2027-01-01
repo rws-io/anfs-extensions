@@ -9,7 +9,9 @@ ctm's token at Garage cannot ask for it again.
     {"buckets": {<name>: {owner, id, max_size (GiB), public, cors_origins, created, keys: {<name>: {id, access, created}}}},
      "released": {<name>: {owner, at}}}
 
-  buckets.py <what> < request.json     {site, list: <path>, owner: <tenant>, offer: <cim's offer's buckets>, ..}
+An owner is <env>/<tenant>, whole: a tenant of the same name in another environment is another tenant.
+
+  buckets.py <what> < request.json     {site, list: <path>, owner: <env>/<tenant>, offer: <cim's offer's buckets>, ..}
 
   list              {rows}: each bucket, its bytes and objects as Garage has them (asked: false: not asked)
   create            name, max_size, public, cors_origins, quota (GiB)
@@ -23,6 +25,9 @@ ctm's token at Garage cannot ask for it again.
 A refusal is {"error": {field, code, why, exit}} and 1. The list is locked for each change, and is written
 before Garage is asked for a bucket: a run that ends in between leaves a name that is pending, its
 tenant's, which the next create of it takes up, or remove takes away.
+
+After each change a copy of it goes off this host: to the site's share for snapshots, when that is mounted here
+(SHARE/ctm/<site>/buckets-<time>.json, the last COPIES of them). No copy is a warning in the answer, never a refusal.
 """
 import base64
 import contextlib
@@ -36,6 +41,7 @@ import os
 import re
 import socket
 import ssl
+import subprocess
 import sys
 import time
 import urllib.parse
@@ -47,6 +53,8 @@ ORIGIN = re.compile(r"\*|https?://[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?")
 ACCESS = {"read_write": {"read": True, "write": True}, "read_only": {"read": True, "write": False}}
 HELD = 30 * 86400  # a removed bucket's name is its tenant's for so long: others still have it in links
 ORIGINS, KEYS = 10, 10
+SHARE, COPIES, COPY_TIME = "/mnt/nas/snapshots", 10, 10
+WARNINGS = []
 GIB = 2**30
 
 
@@ -192,9 +200,49 @@ def gone():
 
 # --- The list -------------------------------------------------------------------------------------
 
+def who(owner):
+    """An owner as it is told of it."""
+    return owner.rpartition("/")[2]
+
+
+def copy(path, to):
+    """The list as it is now, to a directory of its own, and the oldest copies away."""
+    os.makedirs(to, mode=0o700, exist_ok=True)
+    with open(path, "rb") as f:
+        data = f.read()
+    at = os.path.join(to, datetime.datetime.now(datetime.timezone.utc).strftime("buckets-%Y%m%dT%H%M%S.%fZ.json"))
+    with open(os.open(at + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(at + ".new", at)
+    for old in sorted(n for n in os.listdir(to) if re.fullmatch(r"buckets-[0-9T.]+Z\.json", n))[:-COPIES]:
+        os.remove(os.path.join(to, old))
+
+
+def copied(path, site):
+    """Off this host, or a warning. ANFS_CTM_SNAPSHOTS is another directory than the share, mounted or not."""
+    share = os.environ.get("ANFS_CTM_SNAPSHOTS")
+    if not share:
+        # read there, and never asked of the share itself: a NAS that is away holds whoever looks at it
+        with open("/proc/self/mounts") as f:
+            if SHARE not in (line.split()[1] for line in f):
+                return
+        share = SHARE
+    try:
+        # in a process of its own, which can be ended when the NAS does not answer
+        done = subprocess.run([sys.executable, "-IB", os.path.abspath(__file__), "copy", path, os.path.join(share, "ctm", site)],
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=COPY_TIME)
+        why = (done.stderr.strip().splitlines() or ["it failed"])[-1] if done.returncode else ""
+    except (OSError, subprocess.TimeoutExpired) as e:
+        why = f"no answer in {COPY_TIME} s" if isinstance(e, subprocess.TimeoutExpired) else str(e)
+    if why:
+        WARNINGS.append(f"no copy of {site}'s list of buckets was made in {share}: {why}. The change itself is kept; the next one copies it")
+
+
 class List:
-    def __init__(self, path, change):
-        self.path, self.change = path, change
+    def __init__(self, path, change, site):
+        self.path, self.change, self.site, self.changed = path, change, site, False
 
     def __enter__(self):
         if self.change:
@@ -218,6 +266,8 @@ class List:
 
     def __exit__(self, *_):
         if self.change:
+            if self.changed:  # with the lock: the newest copy is the newest list
+                copied(self.path, self.site)
             self.lock.close()
 
     @contextlib.contextmanager
@@ -235,12 +285,13 @@ class List:
             f.flush()
             os.fsync(f.fileno())
         os.replace(self.path + ".new", self.path)
+        self.changed = True
 
     def of(self, owner, name, field="name"):
         b = self.buckets.get(name)
         # another's is as one that is not there
         if not b or b["owner"] != owner:
-            raise No(field, "unknown", f"{owner} has no bucket {name}")
+            raise No(field, "unknown", f"{who(owner)} has no bucket {name}")
         return b
 
 
@@ -316,7 +367,7 @@ def create(r, l, g):
                  "and does not begin xn-- or cim-")
     had, held = l.buckets.get(name), l.released.get(name)
     if had and had["owner"] == r["owner"] and had.get("id"):
-        raise No("name", "taken", f"{r['owner']} has a bucket {name} already", 73)
+        raise No("name", "taken", f"{who(r['owner'])} has a bucket {name} already", 73)
     # whose it is, and whether it is there or was, is not said
     taken = No("name", "taken", f"the name {name} is taken: a bucket's name is its own among all tenants'", 73)
     if had and had["owner"] != r["owner"] or held and held["owner"] != r["owner"] and time.time() < held["at"] + HELD:
@@ -499,7 +550,7 @@ def main(what, r):
     offer = r.get("offer")
     if not offer and what not in ("list", "key-list"):
         raise No("site", "unavailable", f"{r['site']} has no storage")
-    with List(r["list"], what not in ("pool", "list", "key-list", "test")) as l:
+    with List(r["list"], what not in ("pool", "list", "key-list", "test"), r["site"]) as l:
         g = None
         if offer and what not in ("pool", "key-list"):
             if what == "list":
@@ -511,6 +562,8 @@ def main(what, r):
 
 
 if __name__ == "__main__":
+    if sys.argv[1] == "copy":
+        sys.exit(copy(*sys.argv[2:]))
     try:
         answer, rc = main(sys.argv[1], json.load(sys.stdin)), 0
     except No as e:
@@ -519,5 +572,5 @@ if __name__ == "__main__":
         answer, rc = {"error": {"field": "site", "code": "refused", "why": f"the storage refused it: {e}", "exit": 1}}, 1
     except (OSError, http.client.HTTPException, ET.ParseError) as e:
         answer, rc = {"error": {"field": "site", "code": "unconfirmed", "why": f"the storage did not answer: {e}", "exit": 1}}, 1
-    print(json.dumps(answer))
+    print(json.dumps(answer | {"warnings": WARNINGS}))
     sys.exit(rc)

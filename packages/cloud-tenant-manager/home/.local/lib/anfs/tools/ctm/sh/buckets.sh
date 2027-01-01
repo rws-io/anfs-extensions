@@ -1,11 +1,11 @@
 # ctm: a tenant's buckets and their keys (sh/buckets.py, which asks Garage), as its commands use them.
 # Sourced by ctm; functions only.
 #
-#   $ANFS_CTM_STATE_HOME/sites/<site>/buckets.json   the site's list: whose each name is, and its keys' IDs
+#   $ANFS_CTM_STATE_HOME/sites/<site>/buckets.json   the site's list: whose each name is (<env>/<tenant>), and its keys' IDs
 
 _buckets_list() { printf '%s/sites/%s/buckets.json\n' "$ANFS_CTM_STATE_HOME" "$SITE"; }
 
-# What each site's list says a tenant has of storage, in GiB: {<site>: <n>}. Usage: ctm_buckets_used <tenant>
+# What each site's list says a tenant has of storage, in GiB: {<site>: <n>}. Usage: ctm_buckets_used <env>/<tenant>
 ctm_buckets_used() {
   local f site out="{}"
   for f in "$ANFS_CTM_STATE_HOME"/sites/*/buckets.json; do
@@ -17,7 +17,7 @@ ctm_buckets_used() {
   printf '%s\n' "$out"
 }
 
-# The names of a tenant's buckets, at each site. Usage: ctm_buckets_names <tenant>
+# The names of a tenant's buckets, at each site. Usage: ctm_buckets_names <env>/<tenant>
 ctm_buckets_names() {
   local f
   for f in "$ANFS_CTM_STATE_HOME"/sites/*/buckets.json; do
@@ -25,7 +25,7 @@ ctm_buckets_names() {
   done
 }
 
-# How many buckets the tenant has at SITE
+# How many buckets a tenant has at SITE. Usage: ctm_buckets_count <env>/<tenant>
 ctm_buckets_count() {
   local f
   f="$(_buckets_list)"
@@ -41,14 +41,15 @@ ctm_stored() {
   STORED="$(yq -p=json -o=json -I=0 '.buckets' <<< "$OFFER")"
 }
 
-# Asked: buckets.py's answer into BUCKETS; 1 when it was refused. TENANT, SITE and STORED known.
+# Asked: buckets.py's answer into BUCKETS; 1 when it was refused. REF, SITE and STORED known.
 # Usage: ctm_buckets <what> [<more of the request, JSON>]
 ctm_buckets() {
   local rc=0
-  BUCKETS="$(SITE="$SITE" O="$TENANT" L="$(_buckets_list)" F="${STORED:-null}" M="${2:-"{}"}" yq -n -o=json -I=0 '
+  BUCKETS="$(SITE="$SITE" O="$REF" L="$(_buckets_list)" F="${STORED:-null}" M="${2:-"{}"}" yq -n -o=json -I=0 '
     {"site": strenv(SITE), "owner": strenv(O), "list": strenv(L), "offer": (strenv(F) | from_json)} * (strenv(M) | from_json)' \
     | python3 -IB "$ANFS_CTM_LIB_HOME/sh/buckets.py" "$1")" || rc=$?
   [[ "$BUCKETS" == "{"* ]] || anfs_die "buckets.py failed (a bug of ctm's)"
+  if [[ "$BUCKETS" != *'"warnings": []}' ]]; then anfs_warn "$(ctm_b '.warnings | join("; ")')"; fi
   return "$rc"
 }
 
