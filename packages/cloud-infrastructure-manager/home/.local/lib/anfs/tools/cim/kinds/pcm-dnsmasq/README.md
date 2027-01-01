@@ -10,9 +10,9 @@ item).
 # services.yml
 dns:
   kind: pcm-dnsmasq
-  host: node2                  # a host in hosts.yml, os debian, that runs pcm
+  host: node2                  # a host in hosts.yml, os debian or raspios, that runs pcm
   listen: 10.40.0.2            # required: the one address it answers on, an address of the host's
-  upstream: [10.40.0.1]        # its forwarders; default: the site's lan_dns, as it is now
+  upstream: [10.40.0.1]        # its forwarders; default: the site's lan_dns, as it is now; []: none
   port: 53                     # the default
   lookup: deb.debian.org       # verify's outside name (the default)
 ```
@@ -30,7 +30,31 @@ with another address is a note in the plan):
 It answers for the domain alone (`local=/<site_domain>/`: a name not there is NXDOMAIN, never
 forwarded) and forwards the rest to `upstream` (`no-resolv`: never the host's resolv.conf). It
 binds `listen` alone (`listen-address`, `bind-interfaces`), so it shares the host with another
-resolver on another address (systemd-resolved's 127.0.0.53, libvirt's on a pmm network).
+resolver on another address (systemd-resolved's 127.0.0.53, libvirt's on a pmm network). With
+`upstream: []` it forwards nothing: a name that is not its own is refused, so it is nobody's resolver
+(`lookup` is then not asked).
+
+## Names of public addresses
+
+```yaml
+dns:
+  # ...
+  public:
+    zone: sin.rws.example.com              # a zone of its own, beside site_domain
+    blocks: [172.31.1.160/29]              # default: the site's public_block
+    services: {storage: 172.31.1.164}      # one address for storage.<zone> and every name under it
+```
+
+- Every address of a block has a name, used or not: `ip-172-31-1-163.compute.<zone>`, and the reverse.
+  dnsmasq makes them from one line a block (`synth-domain`), so nothing changes as VMs come and go.
+- A service's name is given by whoever builds the service.
+- The zone is answered from here alone. A name of it that is not there is NXDOMAIN, and no question about
+  it is ever forwarded.
+- **Blocks of other cim sites** that share the region (two labs on one network, each a site) are written
+  here too, by hand: a block changes only with the network's own plan, and the server then needs nothing of
+  the other sites. `blocks:` replaces the default, so name the site's own with them.
+- Machines find the names once their resolver forwards `<zone>` to `listen`. A resolver with rebind
+  protection drops answers with private addresses unless the zone is excepted.
 
 **On the host**, as the account cim reaches it as, with that account's pcm and stack source:
 
