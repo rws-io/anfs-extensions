@@ -227,9 +227,18 @@ def call(session, method, params):
         for i in s["interfaces"]:
             if i["id"] == p[0]:
                 i.update(p[1])
+                i["configured"] = True
         s["pending"] = True
         r = True
     elif method == "interface.commit":
+        # nothing was configured: DHCP stops on a port that is not written down, mgmt too, and is not back
+        if s.get("autoconf") and not s["interfaces"][0].get("configured"):
+            s["refuse"] = 1000
+        elif s.get("cut"):
+            s["refuse"] = s["cut"]
+        if s.get("refuse"):
+            save(s)
+            raise ConnectionError
         r = None
     elif method == "interface.checkin":
         s["pending"] = False
@@ -469,6 +478,12 @@ def main():
     os.replace(os.path.join(d, "port.tmp"), os.path.join(d, "port"))
     while True:
         raw, _ = srv.accept()
+        s = load()
+        if s.get("refuse"):  # its network changes: no answer, so many times
+            s["refuse"] -= 1
+            save(s)
+            raw.close()
+            continue
         try:
             c = ctx.wrap_socket(raw, server_side=True)
         except (ssl.SSLError, OSError):

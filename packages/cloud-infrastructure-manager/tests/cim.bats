@@ -4672,6 +4672,24 @@ nas_net_lines() {
   kill "$FAKE_PID"
 }
 
+@test "the truenas kind on a NAS with no port configured: mgmt is written down with the storage port, or its DHCP would stop; a commit that cuts the connection is tried again and checked in" {
+  fake_nas
+  truenas_run plan
+  yq -i -p=json -o=json '.autoconf = true | .cut = 3 | .interfaces[1].ipv4_dhcp = true' "$FAKE/state.json"
+  export CIM_TRUENAS_HOST='{"mac": "52:54:00:00:00:01", "storage_mac": "52:54:00:00:00:02"}'
+  truenas_run plan
+  [ "$(nas_net_lines)" = "~ port enp0s3 (52:54:00:00:00:01): mgmt, DHCP as it is, written down; port enp0s4 (52:54:00:00:00:02): 10.41.0.20/24 static on the storage network (DHCP off) (interface.update, commit with a 60 s rollback, checkin)" ] || { echo "$output $stderr"; kill "$FAKE_PID"; false; }
+  : > "$FAKE/calls"
+  truenas_run apply
+  [ "$status" -eq 0 ] || { echo "$output $stderr"; kill "$FAKE_PID"; false; }
+  [ "$(grep -o '^interface\.[a-z_]*' "$FAKE/calls" | paste -sd' ' -)" = "interface.query interface.has_pending_changes interface.update interface.update interface.commit interface.checkin" ] || { cat "$FAKE/calls"; kill "$FAKE_PID"; false; }
+  grep -m1 '^interface.update' "$FAKE/calls" | grep -qF '["enp0s3", {"ipv4_dhcp": true, "aliases": []}]'
+  [ "$(yq -p=json '.refuse' "$FAKE/state.json")" -eq 0 ]
+  truenas_run plan
+  kill "$FAKE_PID"
+  [ -z "$(nas_net_lines)" ]
+}
+
 @test "the truenas kind's playbook passes the NAS's MACs from hosts.yml (CIM_TRUENAS_HOST)" {
   local p="$CIM_LIB/kinds/truenas/playbook.yml"
   [ "$(yq '.[0].tasks[] | select(.name | test("The NAS")) | .environment.CIM_TRUENAS_HOST' "$p" | grep -c "hostvars\[nas_host\].mac_address")" -eq 1 ]
