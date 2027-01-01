@@ -1,0 +1,91 @@
+# PowerDNS Authoritative: the DNS server of zones that programs make and change, by its HTTP API.
+#
+#   who asks a name --UDP, TCP 53--> server          data/ (SQLite), state/ (the API's key)
+#                                      ^ unix socket (run/)
+#   a client's program --TLS 8443--> proxy           a token for each client, and only its own zones
+#                                    copies --> POWERDNS_COPIES_DIR
+#
+# pcm service: `pcm up powerdns`. Every variable, with its default, lives in .env.schema; README.md has the first start.
+#
+# PowerDNS has one key, which may do everything, and no TLS. So its API is on a socket in run/, and the proxy is the one
+# way to it (guard.lua). All three run as the container's root, which rootless podman makes the account pcm runs as,
+# with none of root's rights: the key is that account's own file, 0600. restart: always, because podman-restart.service starts
+# only those after a boot. The network is pasta's: it hands the callers' addresses on, and no port but these is open.
+
+x-pcm:
+  allow_mounts:
+    # a directory with certificate.pem in it
+    - ${POWERDNS_CERTIFICATE_DIR}
+    # where the copies of the zones go: another machine's disk, mounted here
+    - ${POWERDNS_COPIES_DIR}
+
+services:
+  server:
+    image: ${POWERDNS_IMAGE}:${POWERDNS_TAG}
+    user: "0:0"
+    entrypoint: ["python3", "-IBu", "/powerdns/powerdns-pcm"]
+    command: ["server"]
+    restart: always
+    network_mode: pasta
+    cap_drop: [ALL]
+    ports:
+      - "${POWERDNS_ADDRESS}:${POWERDNS_PORT}:5300/udp"
+      - "${POWERDNS_ADDRESS}:${POWERDNS_PORT}:5300/tcp"
+    environment:
+      POWERDNS_NAMESERVER: ${POWERDNS_NAMESERVER}
+    volumes:
+      - ./powerdns-pcm:/powerdns/powerdns-pcm:ro
+      - ${ANFS_PCM_VOLUMES_DIR}/powerdns/data:/powerdns/data
+      - ${ANFS_PCM_VOLUMES_DIR}/powerdns/state:/powerdns/state
+      - ${ANFS_PCM_VOLUMES_DIR}/powerdns/run:/powerdns/run
+    healthcheck:
+      test: ["CMD", "pdns_control", "--config-dir=/powerdns/run", "rping"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 20s
+
+  proxy:
+    image: ${POWERDNS_PROXY_IMAGE}:${POWERDNS_PROXY_TAG}
+    user: "0:0"
+    entrypoint: ["sh", "/powerdns/proxy-pcm"]
+    restart: always
+    network_mode: pasta
+    cap_drop: [ALL]
+    ports:
+      - "${POWERDNS_ADDRESS}:${POWERDNS_API_PORT}:8443"
+    environment:
+      POWERDNS_CLIENTS: ${POWERDNS_CLIENTS}
+    volumes:
+      - ./proxy-pcm:/powerdns/proxy-pcm:ro
+      - ./haproxy.cfg:/powerdns/haproxy.cfg:ro
+      - ./guard.lua:/powerdns/guard.lua:ro
+      - ${ANFS_PCM_VOLUMES_DIR}/powerdns/state:/powerdns/state:ro
+      - ${ANFS_PCM_VOLUMES_DIR}/powerdns/run:/powerdns/run
+      - ${POWERDNS_CERTIFICATE_DIR}:/certificate:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/up"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 20s
+    depends_on: [server]
+
+  # A copy of the zones when they have changed. Its disk may be away without stopping the server
+  copies:
+    image: ${POWERDNS_IMAGE}:${POWERDNS_TAG}
+    user: "0:0"
+    entrypoint: ["python3", "-IBu", "/powerdns/powerdns-pcm"]
+    command: ["copies"]
+    restart: always
+    network_mode: none
+    cap_drop: [ALL]
+    environment:
+      POWERDNS_COPIES_MINUTES: "${POWERDNS_COPIES_MINUTES}"
+      POWERDNS_COPIES_KEEP: "${POWERDNS_COPIES_KEEP}"
+    volumes:
+      - ./powerdns-pcm:/powerdns/powerdns-pcm:ro
+      - ${ANFS_PCM_VOLUMES_DIR}/powerdns/data:/powerdns/data
+      - ${POWERDNS_COPIES_DIR}:/powerdns/copies
+    x-pcm:
+      optional: true

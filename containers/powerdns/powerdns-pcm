@@ -1,0 +1,159 @@
+#!/usr/bin/env python3
+"""powerdns-pcm: what the powerdns resource's containers run (PowerDNS's image has Python and no sqlite3 or openssl).
+
+  powerdns-pcm server         the server: its key and its database made at the first start, its settings written, then pdns_server
+  powerdns-pcm copies         the sidecar: a copy of the database in /powerdns/copies whenever the zones have changed
+  powerdns-pcm copy           one copy now
+  powerdns-pcm check [FILE]   whether a copy (the newest) is whole, and how many zones and records it has
+
+The state: /powerdns/state/api-key (0600), the API's key, never printed; /powerdns/data/pdns.sqlite3, the zones.
+"""
+import filecmp
+import os
+import secrets
+import signal
+import sqlite3
+import subprocess
+import sys
+import time
+
+# POWERDNS_PCM_ROOT: another place for every path, for the tests alone
+ROOT = os.environ.get("POWERDNS_PCM_ROOT", "/powerdns")
+KEY, DB, RUN, COPIES = f"{ROOT}/state/api-key", f"{ROOT}/data/pdns.sqlite3", f"{ROOT}/run", f"{ROOT}/copies"
+SCHEMA = "/usr/local/share/doc/pdns/schema.sqlite3.sql"
+
+
+def log(what):
+    print(f"powerdns-pcm: {what}", file=sys.stderr, flush=True)
+
+
+def write(path, text):
+    with open(os.open(path + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+        f.write(text)
+    os.replace(path + ".new", path)
+
+
+def settings(key, nameserver):
+    """pdns.conf. No transfers, no name of its version, nothing asked of PowerDNS's makers; an answer that a name is not there is
+    kept for a minute (the SOA's last number), so that a name made after it was asked for is soon found."""
+    return f"""launch=gsqlite3
+gsqlite3-database={DB}
+gsqlite3-pragma-journal-mode=WAL
+local-address=0.0.0.0
+local-port=5300
+socket-dir={RUN}
+api=yes
+api-key={key}
+webserver=yes
+webserver-address={RUN}/api.sock
+disable-axfr=yes
+version-string=anonymous
+security-poll-suffix=
+default-soa-content={nameserver}. hostmaster.@ 0 10800 3600 604800 60
+"""
+
+
+def server():
+    os.umask(0o077)
+    if not os.path.exists(KEY) or not os.path.getsize(KEY):
+        write(KEY, secrets.token_hex(32))
+        log("made the API's key")
+    if not os.path.exists(DB):
+        db = sqlite3.connect(DB + ".new")
+        with open(SCHEMA) as f:
+            db.executescript(f.read())
+        db.close()
+        os.rename(DB + ".new", DB)
+        log("made the database")
+    with open(KEY) as f:
+        write(f"{RUN}/pdns.conf", settings(f.read().strip(), os.environ["POWERDNS_NAMESERVER"].rstrip(".")))
+    keep(["pdns_server", f"--config-dir={RUN}", "--disable-syslog", "--daemon=no", "--guardian=no"])
+
+
+def keep(command):
+    """Run it, and again when it dies. The container does not go down with it: podman's own restart asks for its port
+    before pasta has let go of it, fails, and is not tried a second time."""
+    child, stopping = None, False
+
+    def stop(signum, frame):
+        nonlocal stopping
+        stopping = True
+        if child:
+            child.terminate()
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    while not stopping:
+        for old in ("api.sock", "pdns.controlsocket"):
+            if os.path.exists(f"{RUN}/{old}"):
+                os.unlink(f"{RUN}/{old}")
+        child = subprocess.Popen(command)
+        ended = child.wait()
+        if not stopping:
+            log(f"{command[0]} ended ({ended}): started again")
+            time.sleep(1)
+
+
+def copies_there():
+    return sorted(f"{COPIES}/{f}" for f in os.listdir(COPIES) if f.startswith("powerdns-") and f.endswith(".sqlite3"))
+
+
+def look(path):
+    """(zones, records) of a whole copy; ValueError for one that is not."""
+    try:
+        db = sqlite3.connect(f"file:{path}?mode=ro&immutable=1", uri=True)
+        if (said := db.execute("PRAGMA integrity_check").fetchone()[0]) != "ok":
+            raise ValueError(said)
+        return tuple(db.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t in ("domains", "records"))
+    except sqlite3.DatabaseError as e:
+        raise ValueError(str(e)) from None
+
+
+def copy():
+    """A copy, when the zones are not what the newest has; the newest's time says when it was last looked. Its name, or None."""
+    new = f"{COPIES}/.new"
+    source, to = sqlite3.connect(DB), sqlite3.connect(new)
+    source.backup(to)
+    to.execute("PRAGMA journal_mode=DELETE")
+    to.close()
+    source.close()
+    os.chmod(new, 0o600)
+    zones, records = look(new)
+    there = copies_there()
+    if there and filecmp.cmp(there[-1], new, shallow=False):
+        os.unlink(new)
+        os.utime(there[-1])
+        return None
+    name = f"{COPIES}/powerdns-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}.sqlite3"
+    os.replace(new, name)
+    for old in copies_there()[:-max(1, int(os.environ.get("POWERDNS_COPIES_KEEP") or 60))]:
+        os.unlink(old)
+    log(f"{os.path.basename(name)}: {zones} zones, {records} records")
+    return name
+
+
+def copies():
+    while True:
+        try:
+            if os.path.exists(DB):
+                copy()
+        except (OSError, ValueError, sqlite3.Error) as e:
+            log(f"no copy: {e}")
+        time.sleep(60 * max(1, int(os.environ.get("POWERDNS_COPIES_MINUTES") or 15)))
+
+
+def check(path=None):
+    path = path or next(reversed(copies_there()), None)
+    if not path:
+        sys.exit("powerdns-pcm: there is no copy")
+    try:
+        zones, records = look(path)
+    except ValueError as e:
+        sys.exit(f"powerdns-pcm: {os.path.basename(path)} is not whole: {e}")
+    print(f"{os.path.basename(path)}: whole, {zones} zones, {records} records")
+
+
+if __name__ == "__main__":
+    what, *more = sys.argv[1:] or [""]
+    if what not in ("server", "copies", "copy", "check"):
+        sys.exit(__doc__)
+    {"server": server, "copies": copies, "copy": copy, "check": check}[what](*more)

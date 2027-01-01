@@ -1,0 +1,34 @@
+#!/bin/sh
+# proxy-pcm: the proxy's start. Who may ask, from POWERDNS_CLIENTS, and PowerDNS's key, from the state the server makes
+# (it waits for it); neither is printed.
+set -eu
+die() { echo "proxy-pcm: $*" >&2; exit 1; }
+
+[ -r /certificate/certificate.pem ] || die "no certificate.pem in POWERDNS_CERTIFICATE_DIR (README.md, First start)"
+umask 077
+: > /tmp/clients.map
+IFS=,
+for one in ${POWERDNS_CLIENTS:-}; do
+  client="${one%%=*}" digest="${one#*=}"
+  case "$client" in ""|*[!a-z0-9-]*) die "POWERDNS_CLIENTS: $client is not a client's name: lower-case letters, digits, dashes" ;; esac
+  case "$digest" in *[!0-9a-f]*) digest="" ;; esac
+  [ "${#digest}" = 64 ] || die "POWERDNS_CLIENTS: $client has no sha256 of its token, 64 digits in lower-case hex"
+  echo "$digest $client" >> /tmp/clients.map
+done
+i=0
+while [ ! -s /powerdns/state/api-key ]; do
+  i=$((i + 1)); [ "$i" -le 60 ] || die "the server has made no key in 60 s"
+  sleep 1
+done
+POWERDNS_KEY="$(cat /powerdns/state/api-key)"
+export POWERDNS_KEY
+# Again when it dies, in this same container (powerdns-pcm, keep, says why)
+child=""
+trap '[ -z "$child" ] || { kill "$child"; wait "$child"; }; exit 0' TERM INT
+while :; do
+  haproxy -db -f /powerdns/haproxy.cfg &
+  child=$!
+  ended=0; wait "$child" || ended=$?
+  echo "proxy-pcm: haproxy ended ($ended): started again" >&2
+  sleep 1
+done
