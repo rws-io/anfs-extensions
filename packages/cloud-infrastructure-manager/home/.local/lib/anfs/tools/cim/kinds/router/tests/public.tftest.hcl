@@ -107,10 +107,10 @@ run "storage" {
   command = plan
   variables {
     site  = merge(run.base.site, { public = { cidr = "172.31.9.160/29", host = "node3" } })
-    entry = merge(run.base.entry, { storage = { address = "172.31.9.164", to = cidrhost(run.base.site.lan.cidr, 20) } })
+    entry = merge(run.base.entry, { storage = { address = "172.31.9.164", to = "172.31.1.20" } })
   }
   assert {
-    condition     = strcontains(output.files.router1["/etc/nftables.conf"], "ip daddr 172.31.9.164 tcp dport 443 dnat to ${cidrhost(run.base.site.lan.cidr, 20)}:8443") && strcontains(output.files.router1["/etc/nftables.conf"], "ct original ip daddr 172.31.9.164 snat to ") && strcontains(output.files.router1["/etc/nftables.conf"], "ct status dnat ct original ip daddr 172.31.9.164 ct original protocol tcp ct original proto-dst 443 accept")
+    condition     = strcontains(output.files.router1["/etc/nftables.conf"], "ip daddr 172.31.9.164 tcp dport 443 dnat to 172.31.1.20:8443") && strcontains(output.files.router1["/etc/nftables.conf"], "ct original ip daddr 172.31.9.164 snat to ") && strcontains(output.files.router1["/etc/nftables.conf"], "ct status dnat ct original ip daddr 172.31.9.164 ct original protocol tcp ct original proto-dst 443 accept")
     error_message = "https alone, to the one port, by the shared address"
   }
 }
