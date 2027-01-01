@@ -1,4 +1,4 @@
-version: 0.11.0
+version: 0.12.0
 author: rjayroach
 description: "A cluster's tenants: their pool, network and instances (ctm)"
 categories: [pdt]
@@ -6,7 +6,7 @@ categories: [pdt]
 platforms: [linux]
 # cim: the site ctm puts tenants on, asked by its commands alone: cim cluster offer, and cim network
 # address (cim 0.18.0; with one before it tenants have no public addresses; cim 0.25.0 for buckets, 0.27.0 for
-# images of a tenant's own; for DNS one whose offer has `dns`, README "DNS"). OpenTofu runs through mise
+# images of a tenant's own, 0.28.0 for DNS). OpenTofu runs through mise
 # (core's), pinned (sh/tofu.sh)
 depends: [cloud-infrastructure-manager]
 # ~/.local/lib/anfs/tools/ctm is one link: the library (sh/) and the OpenTofu module (modules/)
