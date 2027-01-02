@@ -1,8 +1,10 @@
 """A tenant's DNS: the domains it was given, its zones in them and their records, at the DNS server the site
 offers (PowerDNS's HTTP API, by the proxy in front of it). The standard library only.
 
-Nothing is kept here: the server has the zones, their records and whose each is (a zone's account, <env>/<tenant>,
-whole). So ctms of several sites use one server, and a name is one tenant's among all of them. Which domains
+Nothing is kept here: the server has the zones, their records and whose each is (a zone's account, <site>/<env>/<tenant>,
+whole). So ctms of several sites use one server, and a name is one tenant's among all of them: lab/acme at one site and
+lab/acme at another are two. The site is first as the server knows each site's token by its name, and lets it change
+the accounts that begin with it alone. Which domains
 a tenant may have is the operator's, in tenant.yml (domains:), and what may be given at all the site's offer.
 
   dns.py <what> < request.json     {site, owner: <env>/<tenant>, domains: [<those it was given>], lock: <path>,
@@ -273,7 +275,7 @@ def given(r, s):
         if other := next((d for d in o["domains"] if meet(name, d)), None):
             raise No("domain", "taken", f"{name} meets {other}, which {o['ref']} was given", 73)
     for zone, whose in s.zones().items():
-        if meet(name, zone) and whose != r["owner"]:
+        if meet(name, zone) and whose != r["account"]:
             raise No("domain", "taken", f"{name} meets the zone {zone}, which is {whose or 'nobody of ctm'}'s at the DNS server", 73)
     # with our answer in front of it, what the public DNS has there would be hidden on our own network
     if public(name, r["resolvers"]):
@@ -323,7 +325,7 @@ def mine(r, s):
         if e.status == 404:
             raise none from None
         raise
-    if z.get("account") != r["owner"]:
+    if z.get("account") != r["account"]:
         raise none
     return name, z
 
@@ -350,7 +352,7 @@ def shown(r, name, z):
 def zones(r, s):
     over = r.get("domain")
     return {"rows": [shown(r, n, s.call("GET", n)) for n, whose in sorted(s.zones().items())
-                     if whose == r["owner"] and (not over or within(n, over))]}
+                     if whose == r["account"] and (not over or within(n, over))]}
 
 
 def zone(r, s):
@@ -364,17 +366,17 @@ def zone_create(r, s):
     if not any(within(name, d) for d in r["domains"]) or may_be_given(name, r["offer"]):
         raise may_not(r, name)
     there = s.zones()
-    own = [n for n, whose in there.items() if whose == r["owner"]]
+    own = [n for n, whose in there.items() if whose == r["account"]]
     for n, whose in there.items():
         if meet(name, n):
-            if whose != r["owner"]:
+            if whose != r["account"]:
                 raise may_not(r, name)
             raise No("zone", "taken", f"it has a zone {n} already" + ("" if n == name else ": one zone is not inside another. A record's name "
                      "may have dots in it instead"), 73)
     if len(own) >= ZONES:
         raise No("zone", "quota", f"a tenant has {ZONES} zones at most")
     catalog = r["offer"].get("catalog")
-    body = {"name": name + ".", "kind": "Master" if catalog else "Native", "account": r["owner"], "soa_edit_api": "INCREASE",
+    body = {"name": name + ".", "kind": "Master" if catalog else "Native", "account": r["account"], "soa_edit_api": "INCREASE",
             "nameservers": [n.rstrip(".") + "." for n in r["offer"].get("nameservers") or []]}
     try:
         s.call("POST", body={**body, "catalog": catalog.rstrip(".") + "."} if catalog else body)
@@ -472,7 +474,7 @@ def test(r, s):
     """Each of its zones: still in a domain it was given, and answered as the server's API has it."""
     checks = []
     for name, whose in sorted(s.zones().items()):
-        if whose != r["owner"]:
+        if whose != r["account"]:
             continue
         odd, z = [], s.call("GET", name)
         if not any(within(name, d) for d in r["domains"]) or may_be_given(name, r["offer"]):
@@ -514,12 +516,14 @@ def alone(path, change):
 
 
 def main(what, r):
+    r["account"] = f"{r['site']}/{r['owner']}"
     with alone(r["lock"], what.endswith(("create", "update", "remove"))):
         s = Server(r["offer"])
         try:
             return ASKED[what](r, s)
         except Refused as e:
-            raise No("site", "refused", f"the DNS server refused it: {e}") from None
+            known = f" (the server has to know this site's token as {r['site']})" if e.status in (401, 403) else ""
+            raise No("site", "refused", f"the DNS server refused it: {e}{known}") from None
         except (OSError, http.client.HTTPException) as e:
             why = f"the DNS server did not answer: {e or type(e).__name__}"
             raise No("site", *(("unconfirmed", f"{why}; look whether it is changed before trying again") if s.changing

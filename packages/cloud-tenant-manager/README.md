@@ -191,8 +191,9 @@ user's page and the methods'.
 - **A grant is a line of `tenant.yml`** (`domains: [acme.example.com]`), the operator's, never on the door. It is
   refused when it is not under one of the site's `parents`, when it meets a `reserved` name or another tenant's domain
   (one is the other, or is in it), and when the public DNS has the name: our answer would hide it on our own network.
-- **A zone is at the server, and the server says whose it is**: its account is `<environment>/<tenant>`. ctm keeps no list.
-  Several sites' ctms may use one server; a name taken at one is taken at all. Zones do not nest.
+- **A zone is at the server, and the server says whose it is**: its account is `<site>/<environment>/<tenant>`. ctm keeps no list.
+  Several sites' ctms may use one server; a name taken at one is taken at all, by the same tenant's too: at each site it is another
+  owner. The server has to know each site's token by the site's own name (the proxy's clients). Zones do not nest.
 - A tenant that asks for a zone it may not have is told one thing, whether the name is reserved, another's or nobody's.
 - **A record is a name and a type, with all its values**: A, AAAA, CNAME, MX, SRV, TXT; TTL 30 to 86400, else 300; `@` the
   zone itself, `*` a wildcard. What is typed is read and written anew before the server has it.

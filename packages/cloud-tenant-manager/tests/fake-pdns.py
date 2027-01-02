@@ -1,5 +1,5 @@
 """A stand-in for PowerDNS: its HTTP API as the proxy in front of it lets ctm have it (https, ctm's token, the
-zones and nothing else), and its answers by UDP, for an A, a TXT and a zone's SOA. The same port also answers, as a
+zones and nothing else, each site those of its own account), and its answers by UDP, for an A, a TXT and a zone's SOA. The same port also answers, as a
 public resolver would, for the names in "public"; every other it does not serve is not there.
 
   fake-pdns.py <state.json> <cert.pem> <key.pem> <ports file: https, udp> <log>
@@ -18,7 +18,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 STATE, CERT, KEY, PORTS, LOG = sys.argv[1:]
-TOKEN = "dnstokensecret"
+TOKENS = {"dnstokensecret": "lab", "dnstokenfar": "far"}   # each site's, as the proxy knows it
 LOCK = threading.Lock()
 
 
@@ -42,7 +42,8 @@ class Api(BaseHTTPRequestHandler):
                 f.write(f"{self.command} {self.path} {raw.decode()}\n")
             s = state()
             try:
-                if self.headers.get("X-API-Key") != TOKEN:
+                self.client = TOKENS.get(self.headers.get("X-API-Key"))
+                if not self.client:
                     raise No(401, "")
                 m = re.fullmatch(r"/api/v1/servers/localhost/zones(?:/([a-z0-9._-]+\.))?", self.path)
                 if not m:
@@ -73,12 +74,18 @@ class Api(BaseHTTPRequestHandler):
             raise No(404, "Not Found")
         return s["zones"][name]
 
+    def own(self, z):
+        """guard.lua's: a client changes the zones of its own account alone."""
+        if not z.get("account", "").startswith(self.client + "/"):
+            raise No(403, "")
+
     def get(self, s, name, _):
         if not name:
             return 200, [{k: v for k, v in z.items() if k != "rrsets"} for z in s["zones"].values()]
         return 200, self.zone(s, name)
 
     def post(self, s, _, p):
+        self.own(p)
         if p["name"] in s["zones"]:
             raise No(409, "Conflict")
         z = s["zones"][p["name"]] = {"name": p["name"], "kind": p["kind"], "account": p.get("account", ""), "catalog": p.get("catalog", ""), "serial": 1,
@@ -89,6 +96,7 @@ class Api(BaseHTTPRequestHandler):
 
     def patch(self, s, name, p):
         z = self.zone(s, name)
+        self.own(z)
         for x in p["rrsets"]:
             if not ("." + x["name"]).endswith("." + name):
                 raise No(422, f"RRset {x['name']} IN {x['type']}: Name is out of zone")
@@ -99,7 +107,7 @@ class Api(BaseHTTPRequestHandler):
         return 204, None
 
     def delete(self, s, name, _):
-        self.zone(s, name)
+        self.own(self.zone(s, name))
         del s["zones"][name]
         return 204, None
 

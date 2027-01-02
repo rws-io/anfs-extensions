@@ -99,7 +99,8 @@ names once its resolver sends the domain there: on the home network the gateway 
 it, one line for each domain given. An instance asks whom its network names (dns:).
 
 Nothing of it is in ctm's state: the server has the zones, the records, and whose each
-zone is. Sites that are offered the same server share its names.
+zone is. Sites that are offered the same server share its names: one taken at a site is
+taken at all, and a tenant at two sites has its own zones at each.
 
 ON THE DOOR (ctm help door). Each acts at once: no plan, no apply
 

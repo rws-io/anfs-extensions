@@ -73,7 +73,7 @@ given() { ok dns-grant create acme acme.example.com; ok dns-zone create acme acm
 
 @test "dns: a zone is one tenant's: what it may not have is refused in the same words, another's is as one not there" {
   given
-  [ "$(d '.zones."acme.example.com." | [.account, .kind]')" = '["lab/acme","Native"]' ]
+  [ "$(d '.zones."acme.example.com." | [.account, .kind]')" = '["lab/lab/acme","Native"]' ]
   ok dns-zone show acme acme.example.com --json
   [ "$(yq -p=json -o=json -I=0 '[.name, .records, .nameservers]' <<< "$output")" = '["acme.example.com",0,["ns.rws.example.com"]]' ]
   go dns-zone create acme acme.example.com --json; refused 73 "zone taken"
@@ -93,13 +93,53 @@ given() { ok dns-grant create acme acme.example.com; ok dns-zone create acme acm
   ok dns-zone list beta --json; [ "$output" = "[]" ]
   # one in its domain that a ctm of another site made for another tenant is in the way, and not told of
   ok dns-grant create beta beta.example.com
-  d_set '.zones."x.beta.example.com." = {"name": "x.beta.example.com.", "account": "far/gamma", "serial": 1, "rrsets": []}'
+  d_set '.zones."x.beta.example.com." = {"name": "x.beta.example.com.", "account": "far/lab/gamma", "serial": 1, "rrsets": []}'
   go dns-zone create beta beta.example.com --json; refused 1 "zone refused"; [[ "$output$stderr" != *gamma* ]]
   go dns-grant create acme gamma.example.com --json; [ "$status" -eq 0 ]
   # a grant written by hand gives nothing that the site keeps
   yq -i '.domains += ["sin.rws.example.com"]' "$ANFS_CTM_TENANTS_DIR/lab/beta/tenant.yml"
   go dns-zone create beta sin.rws.example.com --json; refused 1 "zone refused"
   for c in 'a b.example.com' 'x;y.example.com' '../zones' '-a.acme.example.com' acme; do go dns-zone create acme --json -- "$c"; refused 1 "zone invalid"; done
+}
+
+@test "dns: whose a zone is has the site first: an environment of another name, and the same tenant at two sites" {
+  given
+  # env is not the site
+  mkdir -p "$ANFS_CTM_TENANTS_DIR/prod"; mv "$ANFS_CTM_TENANTS_DIR/lab/beta" "$ANFS_CTM_TENANTS_DIR/prod/beta"
+  ok dns-grant create prod/beta beta.example.com
+  ok dns-zone create prod/beta beta.example.com; ok dns-record create prod/beta beta.example.com www A --value 192.0.2.1
+  [ "$(d '.zones."beta.example.com.".account')" = '"lab/prod/beta"' ]
+  # another site's ctm, with a tenant of the same environment and name: another owner
+  echo dnstokenfar > "$T/dns-far"; cp "$FAKE_OFFER" "$T/offer.lab"
+  local here="$ANFS_CTM_TENANTS_DIR" c
+  export ANFS_CTM_TENANTS_DIR="$T/far/tenants" ANFS_CTM_STATE_HOME="$T/far/state"
+  mkdir -p "$ANFS_CTM_TENANTS_DIR/lab"; cp -R "$here/lab/acme" "$ANFS_CTM_TENANTS_DIR/lab/acme"
+  mv "$ANFS_CTM_TENANTS_DIR/lab/acme/lab.yml" "$ANFS_CTM_TENANTS_DIR/lab/acme/far.yml"; yq -i '.sites = ["far"]' "$ANFS_CTM_TENANTS_DIR/lab/acme/tenant.yml"
+  T="$T" offer '.site = "far" | .dns.token_file = strenv(T) + "/dns-far"'
+  ok dns-zone list acme --json; [ "$output" = "[]" ]
+  for c in "dns-zone show acme acme.example.com" "dns-zone remove acme acme.example.com --force" "dns-record create acme acme.example.com w A --value 192.0.2.9"; do
+    go $c --json; refused 1 "zone unknown"
+  done
+  go dns-zone create acme acme.example.com --json; refused 1 "zone refused"
+  go dns-grant create acme beta.example.com --json; refused 73 "domain taken"
+  ok dns-grant create acme far.example.com; ok dns-zone create acme far.example.com
+  [ "$(d '.zones."far.example.com.".account')" = '"far/lab/acme"' ]
+  # a token the server knows by another name than the site's
+  offer '.dns.token_file |= sub("dns-far", "dns-token")'
+  ok dns-grant create acme odd.example.com
+  go dns-zone create acme odd.example.com --json; refused 1 "site refused"; [[ "$stderr" == *"token as far"* ]]
+  # the first site's has what it had, and no more; an account without the site (before 0.13.1) is nobody's
+  export ANFS_CTM_TENANTS_DIR="$here"; unset ANFS_CTM_STATE_HOME; cp "$T/offer.lab" "$FAKE_OFFER"
+  ok dns-zone list acme --json; [ "$(yq -p=json -o=json -I=0 '[.[].name]' <<< "$output")" = '["acme.example.com"]' ]
+  d_set '.zones."acme.example.com.".account = "lab/acme"'
+  go dns-zone show acme acme.example.com --json; refused 1 "zone unknown"
+}
+
+@test "dns: a name of the longest environment and tenant is kept whole as the owner" {
+  local env=e234567890123456789012345678901234567890 t=t2345678901234567890
+  mkdir -p "$ANFS_CTM_TENANTS_DIR/$env"; mv "$ANFS_CTM_TENANTS_DIR/lab/beta" "$ANFS_CTM_TENANTS_DIR/$env/$t"; yq -i ".name = \"$t\"" "$ANFS_CTM_TENANTS_DIR/$env/$t/tenant.yml"
+  ok dns-grant create "$env/$t" long.example.com; ok dns-zone create "$env/$t" long.example.com
+  [ "$(d '.zones."long.example.com.".account')" = "\"lab/$env/$t\"" ]
 }
 
 @test "dns: records: made, changed, removed, each type; one of a type for a name; a CNAME alone" {
