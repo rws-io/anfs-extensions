@@ -14,15 +14,6 @@
 # doors' sockets and the data are that account's own, 0600. restart: always, because podman-restart.service starts only
 # those after a boot.
 
-x-pcm:
-  allow_mounts:
-    # ctm's doors, sockets that rws/ctm-doors keeps
-    - ${CONSOLE_DOORS_DIR}
-    # where the copies of the database go: another machine's disk, mounted here
-    - ${CONSOLE_COPIES_DIR}
-    # a directory with certificate.pem in it
-    - ${CONSOLE_CERTIFICATE_DIR}
-
 services:
   app:
     image: ${CONSOLE_IMAGE}:${CONSOLE_TAG}
@@ -73,5 +64,3 @@ services:
     volumes:
       - ${ANFS_PCM_VOLUMES_DIR}/console/storage:/rails/storage
       - ${CONSOLE_COPIES_DIR}:/copies
-    x-pcm:
-      optional: true

@@ -16,13 +16,6 @@
 # those of the host's card when nothing is said, and a question from the host itself then looks like the container's own and is
 # never answered, once the card has more than one.
 
-x-pcm:
-  allow_mounts:
-    # a directory with certificate.pem in it
-    - ${POWERDNS_CERTIFICATE_DIR}
-    # where the copies of the zones go: another machine's disk, mounted here
-    - ${POWERDNS_COPIES_DIR}
-
 services:
   server:
     image: ${POWERDNS_IMAGE}:${POWERDNS_TAG}
@@ -91,5 +84,3 @@ services:
       - ./powerdns-pcm:/powerdns/powerdns-pcm:ro
       - ${ANFS_PCM_VOLUMES_DIR}/powerdns/data:/powerdns/data
       - ${POWERDNS_COPIES_DIR}:/powerdns/copies
-    x-pcm:
-      optional: true

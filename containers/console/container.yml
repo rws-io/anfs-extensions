@@ -6,3 +6,13 @@ url: https://github.com/rws-io
 depends: [rws/ctm-doors]
 # No memory: here. It would be a limit too, and a host whose kernel has no memory controller (a Raspberry Pi as it
 # comes) starts no container with one. It takes about 0.5 GB
+allow_mounts:
+  # ctm's doors, sockets that rws/ctm-doors keeps
+  - ${CONSOLE_DOORS_DIR}
+  # where the copies of the database go: another machine's disk, mounted here
+  - ${CONSOLE_COPIES_DIR}
+  # a directory with certificate.pem in it
+  - ${CONSOLE_CERTIFICATE_DIR}
+services:
+  # its disk may be away without stopping the others
+  copies: {optional: true}
